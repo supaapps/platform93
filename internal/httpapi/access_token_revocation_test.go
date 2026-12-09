@@ -187,7 +187,7 @@ func TestConcurrentRefreshAndPermissionChangePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(t.Context())
-	if _, err := tx.Exec(t.Context(), "UPDATE roles SET permissions=ARRAY[]::text[] WHERE id=$1", f.role); err != nil {
+	if _, err := tx.Exec(t.Context(), "UPDATE roles SET permissions=ARRAY['users:update'] WHERE id=$1", f.role); err != nil {
 		t.Fatal(err)
 	}
 	output := make(chan *httptest.ResponseRecorder, 1)
