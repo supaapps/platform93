@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -372,6 +374,8 @@ func New(app *platform.App, adminAssets string) http.Handler {
 		})
 
 		r.Get("/applications/{application_id}/public-config", s.publicConfig)
+		r.Get("/applications/{application_id}/authorization/revocations", s.accessTokenRevocations)
+		r.With(s.requireApplicationActor).Post("/applications/{application_id}/authorization/verify-token", s.verifyApplicationAccessToken)
 		r.Get("/applications/{application_id}/catalog/products", s.publicCatalog)
 		r.Post("/applications/{application_id}/auth/password/sign-up", s.passwordSignUp)
 		r.Post("/applications/{application_id}/auth/password/sign-in", s.passwordSignIn)
@@ -782,7 +786,11 @@ JOIN users u ON u.id=k.user_id JOIN applications a ON a.id=k.application_id WHER
 			}
 		}
 		var applicationActive bool
-		if err = s.app.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM applications WHERE id=$1 AND deleted_at IS NULL)", applicationID).Scan(&applicationActive); err != nil || !applicationActive {
+		if err = s.app.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM applications WHERE id=$1 AND deleted_at IS NULL)", applicationID).Scan(&applicationActive); err != nil {
+			kernel.WriteProblem(w, r, 503, "authorization_unavailable", "Application authorization is unavailable.")
+			return
+		}
+		if !applicationActive {
 			kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_access_token", "The access token is invalid.")
 			return
 		}
@@ -799,7 +807,11 @@ WHERE s.id=$1 AND s.user_id=$2 AND s.application_id=$3 AND s.revoked_at IS NULL 
 AND (s.delegation_id IS NULL OR EXISTS(SELECT 1 FROM delegations d WHERE d.id=s.delegation_id AND d.exchanged_at IS NOT NULL
 AND d.revoked_at IS NULL AND d.expires_at>now())))`,
 			claims.SessionID, claims.Subject, applicationID).Scan(&live)
-		if err != nil || !live {
+		if err != nil {
+			kernel.WriteProblem(w, r, 503, "authorization_unavailable", "Session authorization is unavailable.")
+			return
+		}
+		if !live {
 			kernel.WriteProblem(w, r, http.StatusUnauthorized, "inactive_user_session", "The user session is no longer active.")
 			return
 		}
@@ -808,10 +820,17 @@ AND d.revoked_at IS NULL AND d.expires_at>now())))`,
 			err = s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM oauth_consents c JOIN clients cl ON cl.id=c.client_id
 WHERE c.application_id=$1 AND c.user_id=$2 AND cl.client_id=$3 AND cl.disabled_at IS NULL AND c.revoked_at IS NULL)`,
 				applicationID, claims.Subject, claims.ClientID).Scan(&consentLive)
-			if err != nil || !consentLive {
+			if err != nil {
+				kernel.WriteProblem(w, r, 503, "authorization_unavailable", "Consent authorization is unavailable.")
+				return
+			}
+			if !consentLive {
 				kernel.WriteProblem(w, r, http.StatusUnauthorized, "oauth_consent_inactive", "The OAuth consent is no longer active.")
 				return
 			}
+		}
+		if !s.checkTrackedAccessToken(w, r, applicationID, "user", claims.Subject, claims) {
+			return
 		}
 		permissions := strings.Fields(claims.Scope)
 		delegatedBy := ""
@@ -868,8 +887,15 @@ func (s *Server) requireApplicationActor(next http.Handler) http.Handler {
 		var clientDatabaseID string
 		err = s.app.DB.QueryRow(r.Context(), `SELECT c.id FROM clients c JOIN applications a ON a.id=c.application_id
 WHERE c.application_id=$1 AND c.client_id=$2 AND c.disabled_at IS NULL AND a.deleted_at IS NULL`, applicationID, claims.Subject).Scan(&clientDatabaseID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			kernel.WriteProblem(w, r, 503, "authorization_unavailable", "Machine authorization is unavailable.")
+			return
+		}
 		if err != nil {
 			kernel.WriteProblem(w, r, http.StatusUnauthorized, "inactive_machine_client", "The machine client is disabled or unavailable.")
+			return
+		}
+		if !s.checkTrackedAccessToken(w, r, applicationID, "client", clientDatabaseID, claims) {
 			return
 		}
 		current := kernel.Actor{Type: "client", ID: clientDatabaseID, ApplicationID: applicationID.String(), Permissions: strings.Fields(claims.Scope)}

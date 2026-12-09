@@ -13,6 +13,7 @@ import (
 // Session carries both OAuth access-token and OpenID Connect ID-token claims.
 // Keeping one serializable type lets Fosite safely restore a grant on any pod.
 type Session struct {
+	PermissionCeiling *string
 	// ResourceScopes is the private consent ceiling, not the current JWT scopes.
 	ResourceScopes []string                       `json:"resource_scopes,omitempty"`
 	AccessClaims   *jwt.JWTClaims                 `json:"access_claims"`

@@ -18,11 +18,12 @@ import (
 )
 
 type Store struct {
-	DB             *pgxpool.Pool
-	Vault          *secure.Vault
-	ApplicationID  uuid.UUID
-	ResourceURI    string
-	ResourceScopes []string
+	DB              *pgxpool.Pool
+	Vault           *secure.Vault
+	ApplicationID   uuid.UUID
+	ResourceURI     string
+	ResourceScopes  []string
+	validateRefresh func(context.Context, fosite.Requester, string) error
 }
 
 var _ fosite.Storage = (*Store)(nil)
@@ -51,8 +52,12 @@ func (s *Store) Transaction(ctx context.Context) (pgx.Tx, bool) {
 // Fosite brackets token consumption and successor persistence with these hooks.
 // Transactions belong to the request context, never to a shared Store field.
 func (s *Store) BeginTX(ctx context.Context) (context.Context, error) {
-	if _, ok := ctx.Value(transactionKey{s}).(pgx.Tx); ok {
-		return nil, errors.New("OAuth transaction is already active")
+	if outer, ok := s.Transaction(ctx); ok {
+		tx, err := outer.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return context.WithValue(ctx, transactionKey{s}, tx), nil
 	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -246,6 +251,17 @@ func (s *Store) GetRefreshTokenSession(ctx context.Context, signature string, _ 
 		return nil, err
 	}
 	if !active {
+		if caller, ok := ctx.Value(fosite.AccessRequestContextKey).(fosite.AccessRequester); ok && caller.GetGrantTypes().ExactOne("refresh_token") {
+			if request.GetClient().GetID() != caller.GetClient().GetID() ||
+				s.validateRefresh != nil && s.validateRefresh(ctx, request, caller.GetRequestForm().Get("refresh_token")) != nil {
+				return nil, fosite.ErrNotFound
+			}
+			if recovery, ok := ctx.Value(refreshRecoveryKey{}).(*RefreshRecovery); ok && recovery.AttemptID != "" {
+				if err := s.recoverRefresh(ctx, recovery, request, caller, signature); err != nil {
+					return nil, err
+				}
+			}
+		}
 		return request, fosite.ErrInactiveToken
 	}
 	return request, nil

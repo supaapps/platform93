@@ -22,7 +22,7 @@ import (
 
 type applicationAdministrationFixture struct {
 	googleProvisionFixture
-	user, target, role, access string
+	user, target, role, access, refresh string
 }
 
 func configureInvitationSMTP(t *testing.T, s *Server, app string) {
@@ -80,12 +80,14 @@ func newApplicationAdministrationFixture(t *testing.T, permissions []string) app
 	response := httptest.NewRecorder()
 	f.server.issueSession(response, requestWithRoute(t, "POST", "/", nil, map[string]string{"application_id": f.app}, kernel.Actor{}), f.user, []string{"pwd"})
 	var tokens struct {
-		Access string `json:"access_token"`
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
 	}
 	if e := json.Unmarshal(response.Body.Bytes(), &tokens); e != nil || tokens.Access == "" {
 		t.Fatalf("session: %d %s", response.Code, response.Body)
 	}
 	f.access = tokens.Access
+	f.refresh = tokens.Refresh
 	return f
 }
 func (f applicationAdministrationFixture) request(t *testing.T, method, path string, body any, token, key, etag string) *httptest.ResponseRecorder {
@@ -146,6 +148,14 @@ func TestApplicationAdministrationPermissionsPostgres(t *testing.T) {
 	if _, e := f.server.app.DB.Exec(t.Context(), `UPDATE roles SET permissions=ARRAY['users:create'] WHERE id=$1`, f.role); e != nil {
 		t.Fatal(e)
 	}
+	stale := f.request(t, "GET", "/users", nil, f.access, "", "")
+	expectAdministrationStatus(t, stale, 401)
+	if !strings.Contains(stale.Body.String(), "authorization_stale") {
+		t.Fatal(stale.Body.String())
+	}
+	renewed := f.request(t, "POST", "/auth/token/refresh", map[string]string{"refresh_token": f.refresh}, "", "", "")
+	expectAdministrationStatus(t, renewed, 200)
+	f.access = decodeTestResponse(t, renewed)["access_token"].(string)
 	expectAdministrationStatus(t, f.request(t, "GET", "/users", nil, f.access, "", ""), 403)
 	expectAdministrationStatus(t, f.request(t, "GET", "/users", nil, f.token, "", ""), 401)
 	other := newApplicationAdministrationFixture(t, []string{"users:read"})
@@ -408,7 +418,7 @@ func TestApplicationInvitationWorkspaceOwnerPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := map[string]any{"email": "member-" + workspace + "@example.test", "workspace_role_keys": []string{"reader"}, "send_email": false, "reason": "Invite a workspace member"}
-	expectAdministrationStatus(t, f.request(t, "POST", "/workspaces/"+workspace+"/invitations", body, f.access, "stale-owner-invitation-key", ""), 403)
+	expectAdministrationStatus(t, f.request(t, "POST", "/workspaces/"+workspace+"/invitations", body, f.access, "stale-owner-invitation-key", ""), 401)
 	response := httptest.NewRecorder()
 	f.server.issueSession(response, requestWithRoute(t, "POST", "/", nil, map[string]string{"application_id": f.app}, kernel.Actor{}), f.user, []string{"pwd"})
 	var refreshed struct {

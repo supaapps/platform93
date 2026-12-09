@@ -11,6 +11,24 @@ import (
 // RunLifecycleSweep records time-driven transitions exactly once and emits their
 // events in the same transaction as the state marker.
 func RunLifecycleSweep(ctx context.Context, app *platform.App) error {
+	if _, err := app.DB.Exec(ctx, `WITH expired AS (
+SELECT application_id,jti FROM application_access_tokens WHERE expires_at<=now()-interval '30 seconds'
+ORDER BY expires_at LIMIT 5000 FOR UPDATE SKIP LOCKED)
+DELETE FROM application_access_tokens t USING expired e WHERE (t.application_id,t.jti)=(e.application_id,e.jti)`); err != nil {
+		return err
+	}
+	if _, err := app.DB.Exec(ctx, `WITH expired AS (
+SELECT id FROM oauth_sessions WHERE refresh_result_until<=now() ORDER BY refresh_result_until LIMIT 5000 FOR UPDATE SKIP LOCKED)
+UPDATE oauth_sessions s SET refresh_result_until=NULL,refresh_attempt_digest=NULL,
+refresh_result_ciphertext=NULL,refresh_successor_digest=NULL FROM expired e WHERE s.id=e.id`); err != nil {
+		return err
+	}
+	if _, err := app.DB.Exec(ctx, `WITH expired AS (
+SELECT id FROM user_sessions WHERE refresh_result_ciphertext IS NOT NULL AND previous_valid_until<=now()
+ORDER BY previous_valid_until LIMIT 5000 FOR UPDATE SKIP LOCKED)
+UPDATE user_sessions s SET refresh_result_ciphertext=NULL FROM expired e WHERE s.id=e.id`); err != nil {
+		return err
+	}
 	for _, table := range []string{"hosted_auth_interactions", "hosted_auth_sessions"} {
 		for {
 			result, err := app.DB.Exec(ctx, `DELETE FROM `+table+` WHERE id IN (SELECT id FROM `+table+` WHERE expires_at<=now() ORDER BY expires_at LIMIT 500)`)

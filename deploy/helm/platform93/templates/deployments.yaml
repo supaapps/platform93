@@ -18,6 +18,7 @@ spec:
         {{- include "platform93.selectorLabels" $ | nindent 8 }}
         app.kubernetes.io/component: {{ $mode }}
       annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
         prometheus.io/scrape: "true"
         prometheus.io/path: "/metrics"
         prometheus.io/port: {{ if eq $mode "api" }}"8093"{{ else }}"9090"{{ end }}
