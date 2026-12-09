@@ -21,12 +21,14 @@ final class ApplicationAdministrationClient
 {
     private readonly Closure $token;
     private readonly ?Closure $transport;
+    private readonly ?Closure $renewStaleToken;
 
-    /** @param callable():string $accessToken @param callable(string,string,list<string>,?string):array<string,mixed>|null $transport */
-    public function __construct(private readonly string $baseUrl, private readonly string $applicationId, callable $accessToken, ?callable $transport = null)
+    /** @param callable():string $accessToken @param callable(string,string,list<string>,?string):array<string,mixed>|null $transport @param (callable(string):string)|null $renewStaleToken */
+    public function __construct(private readonly string $baseUrl, private readonly string $applicationId, callable $accessToken, ?callable $transport = null, ?callable $renewStaleToken = null)
     {
         $this->token = Closure::fromCallable($accessToken);
         $this->transport = $transport === null ? null : Closure::fromCallable($transport);
+        $this->renewStaleToken = $renewStaleToken === null ? null : Closure::fromCallable($renewStaleToken);
     }
 
     /** @return array{items:list<User>,next_cursor:?string} */
@@ -71,17 +73,36 @@ final class ApplicationAdministrationClient
     /** @param array<string,mixed>|null $body @return array<string,mixed> */
     private function request(string $method, string $path, ?array $body=null, ?string $key=null, ?string $etag=null): array
     {
-        $headers=['Accept: application/json','Authorization: Bearer ' . ($this->token)()];
+        $token=($this->token)();
+        $headers=['Accept: application/json','Authorization: Bearer ' . $token];
         if ($key!==null) { $headers[]='Idempotency-Key: ' . $key; }
         if ($etag!==null) { $headers[]='If-Match: ' . $etag; }
         $content=$body===null?null:json_encode($body, JSON_THROW_ON_ERROR);
         if ($content!==null) { $headers[]='Content-Type: application/json'; }
         $url=rtrim($this->baseUrl,'/') . '/v1/applications/' . rawurlencode($this->applicationId) . $path;
+        try {
+            return $this->send($method,$url,$headers,$content);
+        } catch (Platform93HttpException $error) {
+            if ($this->renewStaleToken === null || $error->status !== 401 || $error->problemCode !== 'authorization_stale') {
+                throw $error;
+            }
+        }
+        $headers[1]='Authorization: Bearer ' . ($this->renewStaleToken)($token);
+        return $this->send($method,$url,$headers,$content);
+    }
+
+    /** @param list<string> $headers @return array<string,mixed> */
+    private function send(string $method, string $url, array $headers, ?string $content): array
+    {
         if ($this->transport!==null) { return ($this->transport)($method,$url,$headers,$content); }
         $result=file_get_contents($url,false,stream_context_create(['http'=>['method'=>$method,'header'=>implode("\r\n",$headers),'content'=>$content??'','ignore_errors'=>true,'timeout'=>30,'follow_location'=>0]]));
         $status=0;
         foreach ($http_response_header??[] as $header) { if (preg_match('/^HTTP\/\S+\s+(\d+)/',$header,$match)) { $status=(int)$match[1]; } }
-        if ($result===false||$status<200||$status>=300) { throw new RuntimeException('Platform93 administration request failed with HTTP ' . $status); }
+        if ($result===false||$status<200||$status>=300) {
+            $problem=json_decode(substr((string)$result,0,4096),true);
+            $code=$problem['code']??null;
+            throw new Platform93HttpException($status,is_string($code)?$code:null);
+        }
         return $result===''?[]:json_decode($result,true,512,JSON_THROW_ON_ERROR);
     }
 }

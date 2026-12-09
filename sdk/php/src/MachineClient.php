@@ -28,7 +28,7 @@ use RuntimeException;
  */
 final class MachineClient
 {
-    public function administration(): ApplicationAdministrationClient { return new ApplicationAdministrationClient($this->baseUrl, $this->applicationId, fn(): string => $this->token(), $this->transport); }
+    public function administration(): ApplicationAdministrationClient { return new ApplicationAdministrationClient($this->baseUrl, $this->applicationId, fn(): string => $this->token(), $this->transport, $this->renewStaleToken(...)); }
     private ?string $accessToken = null;
     private int $expiresAt = 0;
     private readonly ?\Closure $transport;
@@ -184,11 +184,16 @@ final class MachineClient
                 throw $error;
             }
         }
-        if ($this->accessToken === $token) {
+        $headers[1] = 'Authorization: Bearer ' . $this->renewStaleToken($token);
+        return $this->http($method, $url, $headers, $content);
+    }
+
+    private function renewStaleToken(string $rejected): string
+    {
+        if ($this->accessToken === $rejected) {
             $this->expiresAt = 0;
         }
-        $headers[1] = 'Authorization: Bearer ' . $this->token();
-        return $this->http($method, $url, $headers, $content);
+        return $this->token();
     }
 
     /** Supply a current machine credential to a live verifier. */
