@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   BFFCookieSessionAdapter,
   BrowserSessionAuthorizationStateStore,
+  BrowserStorageTokenStore,
   ExternalAuthRecoveryError,
   MemoryAuthorizationStateStore,
   MemoryTokenStore,
@@ -62,6 +63,32 @@ test("a temporary refresh failure retains the credential and refresh attempt", a
   assert.equal(await store.loadRefreshToken(), "refresh-original");
   assert.equal(await auth.refresh(), "access-recovered");
   assert.deepEqual(attempts[0], attempts[1]);
+});
+
+test("tabs sharing a store can recover the same committed refresh after a lost response", async () => {
+  const entries = new Map();
+  const storage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: (key) => entries.delete(key),
+  };
+  const first = new BrowserStorageTokenStore(storage);
+  const second = new BrowserStorageTokenStore(storage);
+  await first.saveRefreshToken("refresh-original");
+  const attempts = [];
+  const fetch = async (url, init) => {
+    assert.ok(String(url).endsWith("/auth/token/refresh"));
+    attempts.push(JSON.parse(init.body));
+    if (attempts.length === 1) throw new TypeError("response lost");
+    return Response.json(tokens("recovered"));
+  };
+  const a = recoveryAuth(fetch, undefined, "application", new TokenStoreSessionAdapter(first));
+  const b = recoveryAuth(fetch, undefined, "application", new TokenStoreSessionAdapter(second));
+  await assert.rejects(a.refresh(), /response lost/);
+  assert.equal(await b.refresh(), "access-recovered");
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(await first.loadRefreshToken(), "refresh-recovered");
+  assert.equal(entries.size, 1);
 });
 
 test("email invitation acceptance requires independent proof and retains PKCE", async () => {

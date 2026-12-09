@@ -41,15 +41,25 @@ func (s *Store) refreshAttemptDigest(attemptID, clientID string, form url.Values
 func (s *Store) recoverRefresh(ctx context.Context, recovery *RefreshRecovery, original fosite.Requester, caller fosite.AccessRequester, signature string) error {
 	digest := s.refreshAttemptDigest(recovery.AttemptID, caller.GetClient().GetID(), caller.GetRequestForm())
 	var sealed string
-	err := s.executor(ctx).QueryRow(ctx, `SELECT old.refresh_result_ciphertext FROM oauth_sessions old
-JOIN oauth_sessions successor ON successor.application_id=old.application_id AND successor.request_id=old.request_id
-AND successor.kind='refresh' AND successor.signature_digest=old.refresh_successor_digest
-WHERE old.application_id=$1 AND old.kind='refresh' AND old.signature_digest=$2
-AND old.refresh_attempt_digest=$3 AND old.refresh_result_until>now()
-AND successor.active AND successor.expires_at>now() FOR UPDATE OF successor`,
-		s.ApplicationID, s.Vault.Digest(signature), digest).Scan(&sealed)
+	var successor []byte
+	err := s.executor(ctx).QueryRow(ctx, `SELECT refresh_result_ciphertext,refresh_successor_digest FROM oauth_sessions
+WHERE application_id=$1 AND kind='refresh' AND signature_digest=$2
+AND refresh_attempt_digest=$3 AND refresh_result_until>now()`,
+		s.ApplicationID, s.Vault.Digest(signature), digest).Scan(&sealed, &successor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var live bool
+	err = s.executor(ctx).QueryRow(ctx, `SELECT active FROM oauth_sessions
+WHERE application_id=$1 AND request_id=$2 AND kind='refresh' AND signature_digest=$3 AND expires_at>now() FOR UPDATE`,
+		s.ApplicationID, original.GetID(), successor).Scan(&live)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !live {
+		// The same attempt must not revoke a newer successor. Returning the
+		// spent credential would also be unsafe for the caller.
+		return fosite.ErrNotFound
 	}
 	if err != nil {
 		return err

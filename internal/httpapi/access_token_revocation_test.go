@@ -123,9 +123,15 @@ func TestOAuthAccessTokenRefreshRecoveryPostgres(t *testing.T) {
 		strings.Contains(claims["scope"].(string), "billing/write") || data["expires_in"] != float64(60) {
 		t.Fatal("OAuth renewal did not preserve the session and reduce authorization")
 	}
+	next := f.call("POST", "/oidc/token", f.refreshBody(data["refresh_token"].(string)), "", "192.0.2.1")
+	expectAdministrationStatus(t, next, http.StatusOK)
+	expectAdministrationStatus(t, refresh(), http.StatusBadRequest)
+	latest := decodeTestResponse(t, next)["refresh_token"].(string)
+	stillLive := f.call("POST", "/oidc/token", f.refreshBody(latest), "", "192.0.2.1")
+	expectAdministrationStatus(t, stillLive, http.StatusOK)
 	form.Set("attempt_id", uuid.NewString())
 	expectAdministrationStatus(t, refresh(), http.StatusBadRequest)
-	expectAdministrationStatus(t, f.call("POST", "/oidc/token", f.refreshBody(data["refresh_token"].(string)), "", "192.0.2.1"), http.StatusBadRequest)
+	expectAdministrationStatus(t, f.call("POST", "/oidc/token", f.refreshBody(decodeTestResponse(t, stillLive)["refresh_token"].(string)), "", "192.0.2.1"), http.StatusBadRequest)
 }
 
 func TestMachineAccessTokenVerificationPostgres(t *testing.T) {
