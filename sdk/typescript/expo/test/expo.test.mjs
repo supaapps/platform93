@@ -6,6 +6,32 @@ import { Platform93ExpoAuth, Platform93NativeAuthSessionError } from "../dist/in
 
 const tokens = { access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 300 };
 
+test("native refresh works without Web Crypto and accepts a secure UUID generator for recovery", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "crypto", original);
+    else delete globalThis.crypto;
+  });
+  const bodies = [];
+  const options = {
+    baseUrl: "https://platform93.test",
+    applicationId: "application",
+    redirectUri: "sampleapp://auth/callback",
+    secureStore: { getItemAsync: async () => "old", setItemAsync: async () => {}, deleteItemAsync: async () => {} },
+    webBrowser: { openAuthSessionAsync: async () => ({ type: "cancel" }) },
+    fetch: async (url, init) => {
+      assert.ok(String(url).endsWith("/auth/token/refresh"));
+      bodies.push(JSON.parse(init.body));
+      return Response.json(tokens);
+    },
+  };
+  await new Platform93ExpoAuth(options).initialize();
+  const attempt = "45881f7f-7d6a-4c50-a35c-41d9ff5983dc";
+  await new Platform93ExpoAuth({ ...options, createRefreshAttemptId: () => attempt }).initialize();
+  assert.deepEqual(bodies, [{ refresh_token: "old" }, { refresh_token: "old", attempt_id: attempt }]);
+});
+
 test("Google login opens an auth session and stores the exchanged refresh token", async () => {
   const values = new Map();
   const secureStore = {

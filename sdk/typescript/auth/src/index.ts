@@ -142,15 +142,18 @@ export interface SessionAdapter {
 
 export class TokenStoreSessionAdapter implements SessionAdapter {
   private attempt: { credential: string; id: string } | null = null;
-  constructor(readonly store: TokenStore = new MemoryTokenStore()) {}
+  constructor(
+    readonly store: TokenStore = new MemoryTokenStore(),
+    private readonly createRefreshAttemptId: () => string | undefined = optionalRefreshAttemptID,
+  ) {}
   get sharedAcrossTabs() { return this.store.sharedAcrossTabs ?? false; }
   async accept(tokens: TokenResponse) { await this.store.saveRefreshToken(tokens.refresh_token); this.attempt = null; }
   async refresh(client: Platform93Client, applicationId: string) {
     const refreshToken = await this.store.loadRefreshToken();
     if (!refreshToken) return null;
     if (this.attempt?.credential !== refreshToken) {
-      const id = this.store.refreshAttemptId ? await this.store.refreshAttemptId(refreshToken) : randomAttemptID();
-      this.attempt = { credential: refreshToken, id };
+      const id = this.store.refreshAttemptId ? await this.store.refreshAttemptId(refreshToken) : this.createRefreshAttemptId();
+      this.attempt = id ? { credential: refreshToken, id } : null;
     }
     return client.application(applicationId).refresh(refreshToken, this.attempt?.id);
   }
@@ -653,6 +656,12 @@ function randomAttemptID() {
   bytes[8] = (bytes[8]! & 63) | 128;
   const hex = Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function optionalRefreshAttemptID() {
+  if (typeof globalThis.crypto?.randomUUID === "function" || typeof globalThis.crypto?.getRandomValues === "function") {
+    return randomAttemptID();
+  }
 }
 
 // The SDK reads these claims only to schedule refresh and prevent retries

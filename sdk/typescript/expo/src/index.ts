@@ -44,6 +44,8 @@ export type Platform93ExpoAuthOptions = {
   secureStore: ExpoSecureStore;
   webBrowser: ExpoWebBrowser;
   storageKey?: string;
+  /** Cryptographically random UUIDv4, e.g. expo-crypto randomUUID. */
+  createRefreshAttemptId?: () => string;
   fetch?: typeof globalThis.fetch;
 };
 
@@ -67,7 +69,7 @@ export class Platform93ExpoAuth {
     this.auth = new Platform93Auth({
       baseUrl: options.baseUrl,
       applicationId: options.applicationId,
-      adapter: new TokenStoreSessionAdapter(new ExpoSecureStoreTokenStore(options.secureStore, key)),
+      adapter: new TokenStoreSessionAdapter(new ExpoSecureStoreTokenStore(options.secureStore, key), options.createRefreshAttemptId),
       fetch: options.fetch,
       channelName: false,
     });
