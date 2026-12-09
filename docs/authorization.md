@@ -211,6 +211,71 @@ Applications with many workspace assignments can produce large JWTs. Configure
 ingress proxies and application servers to accept the required Authorization
 header size; do not truncate the header or parse only a prefix.
 
+## Access-token revocation
+
+Ordinary application-user and machine access tokens carry a fresh UUIDv4
+`jti`. Set `access_token_ttl_seconds` in the application's internal settings
+to an integer from 60 through 300 (default 300). The setting applies to new and
+refreshed access tokens, not existing tokens or refresh credentials. Permission
+changes revoke affected unexpired access IDs without ending the user session.
+
+| Backend verification | After local issuer, audience, actor, app, and expiry checks |
+| --- | --- |
+| Offline (default) | No network revocation check. Changed permissions can remain usable until expiry. |
+| Cached | Check the complete UUID array from `GET /v1/applications/{application_id}/authorization/revocations`. The SDK coalesces polling per issuer/application at 30-second intervals and uses ETags. |
+| Live | Check each request against `POST /v1/applications/{application_id}/authorization/verify-token` using a same-application machine client with `authorization:tokens:verify`. Return a temporary service error if verification is unavailable. |
+
+Cached mode's 30-second window assumes successful polling. Failures or
+malformed responses leave the last good list in effect: a known revoked ID is
+still denied, while other otherwise-valid tokens can be accepted until expiry,
+even on cold start. The public feed reveals revocation activity, but includes
+no identity, session, or permission data. It covers permission changes, not
+logout. Live verification also checks session, consent, or machine status.
+Neither mode is a substitute for resource-token, delegation, or PAT validation.
+
+TypeScript backends can opt in using `createRevocationAwareVerifier` from
+`@supaapps/platform93-server`:
+
+```ts
+const verify = createRevocationAwareVerifier({
+  issuer, applicationId, audience: `platform93:application:${applicationId}`,
+  mode: "live", machineToken: () => verifierClient.token(),
+});
+```
+
+In Go use `Verifier.VerifyCached` or `Verifier.VerifyLive`; in PHP and Python
+use `RevocationVerifier`. For PHP-FPM, enable APCu for cached mode or select live
+verification. Long-lived PHP workers can use the process-local cache. Use HTTPS
+and never send API credentials to redirected verification endpoints.
+
+Before any side effects, a consuming API should translate a stale-token error
+to **HTTP 401** with an RFC 9457 JSON problem containing
+`"code": "authorization_stale"`. Use the usual 401 for invalid credentials,
+403 for an authenticated request that lacks permission, and 503 for live
+verification unavailability. Platform93 authenticated request helpers renew and
+retry a stale rejection once, with the original body and idempotency key.
+Applications that supply their own HTTP layer need to apply the same rules;
+do not retry arbitrary 401/403 responses or replay streaming requests.
+
+Browser and native adapters keep refresh attempts across transient errors.
+Explicit shared browser storage uses Web Locks for cross-tab serialization
+and stores a refresh-attempt ID linked to a hash of the current credential.
+Default browser storage remains in-memory. For cookie/BFF integrations, the
+BFF must serialize refresh and preserve its own recovery attempt ID across lost
+responses, and return a definitive `invalid_refresh_token` or `no_session`
+problem (or 204 for no session) only when reauthentication is needed.
+OAuth integrations can send `attempt_id` on ordinary refresh requests. Reuse
+the same random UUIDv4 and request parameters to recover a committed result
+within 30 seconds; a different attempt with the consumed credential is replay.
+
+**Rolling upgrades:** Apply the migration and upgrade all P93 API/worker
+instances while `PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS` is unset. Wait at
+least **five minutes and 30 seconds** after removing the last legacy issuer,
+then set it to `true` on all API instances to reject missing registry entries.
+For Helm, set `requireTrackedAccessTokens: true` only after that wait.
+During the rollout, permission checks still reject registry entries already
+marked revoked. Offline integrations require no rollout change.
+
 ## Connected Applications
 
 Optional [resource authorization](resource-authorization.md) lets an external

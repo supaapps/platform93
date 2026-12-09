@@ -291,12 +291,24 @@ func (c *Client) PublishEvent(ctx context.Context, input CustomEvent, idempotenc
 }
 
 func (c *Client) accessToken(ctx context.Context) (string, error) {
+	return c.machineToken(ctx, "")
+}
+
+// MachineAccessToken supplies a current machine credential to a live verifier.
+func (c *Client) MachineAccessToken(ctx context.Context) (string, error) {
+	if c.AccessToken != nil {
+		return "", fmt.Errorf("live token verification requires a machine client")
+	}
+	return c.machineToken(ctx, "")
+}
+
+func (c *Client) machineToken(ctx context.Context, rejected string) (string, error) {
 	if c.AccessToken != nil {
 		return c.AccessToken(ctx)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.token != "" && time.Now().Before(c.expiresAt.Add(-30*time.Second)) {
+	if c.token != "" && c.token != rejected && time.Now().Before(c.expiresAt.Add(-30*time.Second)) {
 		return c.token, nil
 	}
 	if c.BaseURL == "" || c.ApplicationID == "" || c.ClientID == "" || c.ClientSecret == "" {
@@ -337,19 +349,19 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 }
 
 func (c *Client) request(ctx context.Context, method, path string, input any, idempotencyKey string, output any, headers ...http.Header) error {
-	var body io.Reader
+	var body []byte
 	if input != nil {
 		encoded, err := json.Marshal(input)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(encoded)
+		body = encoded
 	}
 	token, err := c.accessToken(ctx)
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+"/v1/applications/"+url.PathEscape(c.ApplicationID)+path, body)
+	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+"/v1/applications/"+url.PathEscape(c.ApplicationID)+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -371,6 +383,33 @@ func (c *Client) request(ctx context.Context, method, path string, input any, id
 	response, err := c.httpClient().Do(request)
 	if err != nil {
 		return err
+	}
+	if response.StatusCode == http.StatusUnauthorized && c.AccessToken == nil {
+		payload, readErr := io.ReadAll(io.LimitReader(response.Body, 4096))
+		_ = response.Body.Close()
+		if readErr != nil {
+			return readErr
+		}
+		var problem struct{ Code string }
+		if json.Unmarshal(payload, &problem) != nil || problem.Code != "authorization_stale" {
+			response.Body = io.NopCloser(bytes.NewReader(payload))
+			defer response.Body.Close()
+			return responseError(response)
+		}
+		token, err = c.machineToken(ctx, token)
+		if err != nil {
+			return err
+		}
+		retry := request.Clone(ctx)
+		retry.Body, err = request.GetBody()
+		if err != nil {
+			return err
+		}
+		retry.Header.Set("Authorization", "Bearer "+token)
+		response, err = c.httpClient().Do(retry)
+		if err != nil {
+			return err
+		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
