@@ -91,6 +91,42 @@ test("tabs sharing a store can recover the same committed refresh after a lost r
   assert.equal(entries.size, 1);
 });
 
+test("sign-in in another tab restores the shared session", async (t) => {
+  const entries = new Map();
+  const storage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: (key) => entries.delete(key),
+  };
+  const channelName = `p93-test:${crypto.randomUUID()}`;
+  const authTab = () => new Platform93Auth({
+    baseUrl: "https://platform93.test",
+    applicationId: "application",
+    channelName,
+    adapter: new TokenStoreSessionAdapter(new BrowserStorageTokenStore(storage)),
+    fetch: async (url, init) => {
+      if (String(url).endsWith("/auth/password/sign-in")) return Response.json(tokens("shared"));
+      assert.ok(String(url).endsWith("/auth/token/refresh"));
+      assert.equal(JSON.parse(init.body).refresh_token, "refresh-shared");
+      return Response.json(tokens("second-tab"));
+    },
+  });
+  const a = authTab();
+  const b = authTab();
+  t.after(() => { a.destroy(); b.destroy(); });
+  const restored = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("second tab did not restore its session")), 2_000);
+    b.addEventListener("change", () => {
+      if (b.snapshot().status === "authenticated") {
+        clearTimeout(timer);
+        resolve(b.snapshot().accessToken);
+      }
+    });
+  });
+  await a.signIn({ email: "fixture@example.test", password: "example" });
+  assert.equal(await restored, "access-second-tab");
+});
+
 test("email invitation acceptance requires independent proof and retains PKCE", async () => {
   const requests=[];
   const auth=recoveryAuth(async(url,init)=>{

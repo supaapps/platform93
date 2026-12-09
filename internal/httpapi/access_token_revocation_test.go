@@ -112,6 +112,7 @@ func TestOAuthAccessTokenRefreshRecoveryPostgres(t *testing.T) {
 	}
 	updated := refresh()
 	expectAdministrationStatus(t, updated, 200)
+	f.exec("UPDATE roles SET permissions=ARRAY['billing:write'] WHERE application_id=$1", f.application)
 	recovered := refresh()
 	expectAdministrationStatus(t, recovered, 200)
 	if strings.TrimSpace(updated.Body.String()) != strings.TrimSpace(recovered.Body.String()) {
@@ -122,6 +123,10 @@ func TestOAuthAccessTokenRefreshRecoveryPostgres(t *testing.T) {
 	if claims["sid"] != original["sid"] || claims["jti"] == original["jti"] ||
 		strings.Contains(claims["scope"].(string), "billing/write") || data["expires_in"] != float64(60) {
 		t.Fatal("OAuth renewal did not preserve the session and reduce authorization")
+	}
+	stale := f.call("GET", "/oidc/userinfo", nil, data["access_token"].(string), "192.0.2.1")
+	if stale.Code != 401 || decodeTestResponse(t, stale)["code"] != "authorization_stale" {
+		t.Fatal("refresh recovery changed the committed result or accepted a revoked credential")
 	}
 	next := f.call("POST", "/oidc/token", f.refreshBody(data["refresh_token"].(string)), "", "192.0.2.1")
 	expectAdministrationStatus(t, next, http.StatusOK)

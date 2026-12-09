@@ -26,6 +26,7 @@ type revocationSnapshot struct {
 	ids      map[string]bool
 	etag     string
 	nextPoll time.Time
+	inFlight chan struct{}
 }
 
 // VerifyCached checks the application-wide revocation feed after local JWT verification.
@@ -42,52 +43,78 @@ func (v *Verifier) VerifyCached(ctx context.Context, token string) (Claims, erro
 	if err != nil {
 		return Claims{}, err
 	}
-	value, _ := revocationSnapshots.LoadOrStore(v.Issuer+"\x00"+v.ApplicationID, &revocationSnapshot{})
+	if err := ctx.Err(); err != nil {
+		return Claims{}, err
+	}
+	value, _ := revocationSnapshots.LoadOrStore(strings.TrimRight(v.Issuer, "/")+"\x00"+v.ApplicationID, &revocationSnapshot{})
 	snapshot := value.(*revocationSnapshot)
 	snapshot.mu.Lock()
-	defer snapshot.mu.Unlock()
-	if !time.Now().Before(snapshot.nextPoll) {
+	if snapshot.inFlight == nil && !time.Now().Before(snapshot.nextPoll) {
 		snapshot.nextPoll = time.Now().Add(30 * time.Second)
-		snapshot.fetch(ctx, v.revocationClient(), root+"/revocations")
+		snapshot.inFlight = make(chan struct{})
+		go snapshot.refresh(context.WithoutCancel(ctx), v.revocationClient(), root+"/revocations", snapshot.etag)
+	}
+	inFlight := snapshot.inFlight
+	snapshot.mu.Unlock()
+	if inFlight != nil {
+		select {
+		case <-ctx.Done():
+			return Claims{}, ctx.Err()
+		case <-inFlight:
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return Claims{}, err
 	}
-	if snapshot.ids[claims.JWTID] {
+	snapshot.mu.Lock()
+	revoked := snapshot.ids[claims.JWTID]
+	snapshot.mu.Unlock()
+	if revoked {
 		return Claims{}, ErrAuthorizationStale
 	}
 	return claims, nil
 }
 
-func (s *revocationSnapshot) fetch(ctx context.Context, client *http.Client, uri string) {
+func (s *revocationSnapshot) refresh(ctx context.Context, client *http.Client, uri, etag string) {
+	ids, nextTag := fetchRevocations(ctx, client, uri, etag)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ids != nil {
+		s.ids, s.etag = ids, nextTag
+	}
+	close(s.inFlight)
+	s.inFlight = nil
+}
+
+func fetchRevocations(ctx context.Context, client *http.Client, uri, etag string) (map[string]bool, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
-		return
+		return nil, ""
 	}
-	if s.etag != "" {
-		req.Header.Set("If-None-Match", s.etag)
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return
+		return nil, ""
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return
+		return nil, ""
 	}
 	var list []string
 	decoder := json.NewDecoder(resp.Body)
 	if decoder.Decode(&list) != nil || list == nil || decoder.Decode(new(any)) != io.EOF {
-		return
+		return nil, ""
 	}
 	ids := make(map[string]bool, len(list))
 	for _, id := range list {
 		if !workspaceKey.MatchString(id) {
-			return
+			return nil, ""
 		}
 		ids[id] = true
 	}
-	s.ids, s.etag = ids, resp.Header.Get("ETag")
+	return ids, resp.Header.Get("ETag")
 }
 
 // VerifyLive checks ordinary application tokens against current P93 state.
@@ -152,5 +179,5 @@ func (v *Verifier) revocationURL() (string, error) {
 		!workspaceKey.MatchString(v.ApplicationID) || v.Audience != "platform93:application:"+v.ApplicationID {
 		return "", fmt.Errorf("invalid Platform93 verification context")
 	}
-	return "https://" + issuer.Host + "/v1/applications/" + strings.ToLower(v.ApplicationID) + "/authorization", nil
+	return "https://" + issuer.Host + "/v1/applications/" + v.ApplicationID + "/authorization", nil
 }

@@ -256,6 +256,14 @@ export class Platform93Auth extends EventTarget {
       if (event.data.type === "logout" || event.data.type === "signed-in") {
         this.discardAccessToken();
       }
+      if (event.data.type === "signed-in" && this.adapter.sharedAcrossTabs) {
+        const version = this.sessionVersion;
+        // A refresh started under the previous session must settle before the
+        // adapter can read the newly shared credential.
+        void Promise.resolve(this.refreshPromise).catch(() => null).then(() => {
+          if (version === this.sessionVersion) return this.refresh(false);
+        }).catch(() => undefined);
+      }
     };
   }
 
