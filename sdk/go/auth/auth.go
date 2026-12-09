@@ -20,6 +20,7 @@ import (
 type Claims struct {
 	Issuer        string         `json:"iss"`
 	Subject       string         `json:"sub"`
+	JWTID         string         `json:"jti,omitempty"`
 	Audience      []string       `json:"aud"`
 	ExpiresAt     int64          `json:"exp"`
 	IssuedAt      int64          `json:"iat"`

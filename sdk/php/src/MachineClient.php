@@ -28,7 +28,7 @@ use RuntimeException;
  */
 final class MachineClient
 {
-    public function administration(): ApplicationAdministrationClient { return new ApplicationAdministrationClient($this->baseUrl, $this->applicationId, fn(): string => $this->token(), $this->transport); }
+    public function administration(): ApplicationAdministrationClient { return new ApplicationAdministrationClient($this->baseUrl, $this->applicationId, fn(): string => $this->token(), $this->transport, $this->renewStaleToken(...)); }
     private ?string $accessToken = null;
     private int $expiresAt = 0;
     private readonly ?\Closure $transport;
@@ -166,7 +166,8 @@ final class MachineClient
     /** @param array<string,mixed>|null $body @return array<string,mixed> */
     private function request(string $method, string $path, ?array $body = null, ?string $idempotencyKey = null): array
     {
-        $headers = ['Accept: application/json', 'Authorization: Bearer ' . $this->token()];
+        $token = $this->token();
+        $headers = ['Accept: application/json', 'Authorization: Bearer ' . $token];
         $content = null;
         if ($body !== null) {
             $content = json_encode($body, JSON_THROW_ON_ERROR);
@@ -175,7 +176,30 @@ final class MachineClient
         if ($idempotencyKey !== null) {
             $headers[] = 'Idempotency-Key: ' . $idempotencyKey;
         }
-        return $this->http($method, '/v1/applications/' . rawurlencode($this->applicationId) . $path, $headers, $content);
+        $url = '/v1/applications/' . rawurlencode($this->applicationId) . $path;
+        try {
+            return $this->http($method, $url, $headers, $content);
+        } catch (Platform93HttpException $error) {
+            if ($error->status !== 401 || $error->problemCode !== 'authorization_stale') {
+                throw $error;
+            }
+        }
+        $headers[1] = 'Authorization: Bearer ' . $this->renewStaleToken($token);
+        return $this->http($method, $url, $headers, $content);
+    }
+
+    private function renewStaleToken(string $rejected): string
+    {
+        if ($this->accessToken === $rejected) {
+            $this->expiresAt = 0;
+        }
+        return $this->token();
+    }
+
+    /** Supply a current machine credential to a live verifier. */
+    public function machineAccessToken(): string
+    {
+        return $this->token();
     }
 
     private function token(): string
@@ -211,6 +235,7 @@ final class MachineClient
             'header' => implode("\r\n", $headers),
             'content' => $content ?? '',
             'ignore_errors' => true,
+            'follow_location' => 0,
             'timeout' => 30,
         ]]);
         $response = @file_get_contents(rtrim($this->baseUrl, '/') . $path, false, $context);
@@ -218,7 +243,9 @@ final class MachineClient
         preg_match('/\s(\d{3})\s/', $statusLine, $matches);
         $status = (int) ($matches[1] ?? 500);
         if ($response === false || $status < 200 || $status >= 300) {
-            throw new RuntimeException(sprintf('Platform93 request returned HTTP %d: %s', $status, substr((string) $response, 0, 4096)));
+            $problem = json_decode(substr((string) $response, 0, 4096), true);
+            $code = $problem['code'] ?? null;
+            throw new Platform93HttpException($status, is_string($code) ? $code : null);
         }
         if ($response === '') {
             return [];

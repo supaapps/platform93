@@ -21,6 +21,7 @@ services:
     environment: &platform93_application
       PLATFORM93_DATABASE_URL_FILE: /run/secrets/database_url
       PLATFORM93_PUBLIC_URL: ${PLATFORM93_PUBLIC_URL:-http://localhost:8093}
+      PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS: ${PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS:-false}
       PLATFORM93_MASTER_KEY_FILE: /run/secrets/platform93_master_key
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     secrets: [platform93_master_key, database_url]

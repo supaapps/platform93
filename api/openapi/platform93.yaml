@@ -1898,6 +1898,72 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RuntimeConfig'
+  /v1/applications/{application_id}/authorization/revocations:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    get:
+      operationId: listAccessTokenRevocations
+      tags:
+        - Identity
+      security: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Complete application-scoped snapshot of revoked access token IDs.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessTokenRevocationSnapshot'
+        '304':
+          description: Revocation snapshot unchanged
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/authorization/verify-token:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: verifyApplicationAccessToken
+      tags:
+        - Identity
+      security:
+        - bearerAuth: []
+      description: Requires a same-application machine client with authorization:tokens:verify.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessTokenVerificationRequest'
+      responses:
+        '204':
+          description: The target access token is live
+        '401':
+          description: The caller or target access token is invalid, inactive, or stale.
+          headers:
+            X-Platform93-Verification-Target:
+              description: Set to true only after caller authorization succeeds.
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
   /v1/control/applications/{application_id}:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -10026,6 +10092,10 @@ components:
                 type: string
               refresh_token:
                 type: string
+              attempt_id:
+                type: string
+                format: uuid
+                description: Optional random UUIDv4 reused only for recovering the same ordinary refresh request within 30 seconds.
               resource:
                 type: string
                 format: uri
@@ -14576,6 +14646,11 @@ components:
           type: string
           minLength: 1
           writeOnly: true
+        attempt_id:
+          type: string
+          format: uuid
+          writeOnly: true
+          description: Random UUID for recovering the same committed refresh response for 30 seconds.
       additionalProperties: false
     ConfigureAuthProvider:
       type: object
@@ -16266,10 +16341,28 @@ components:
       properties:
         flows:
           $ref: '#/components/schemas/ApplicationFlowConfig'
+    AccessTokenRevocationSnapshot:
+      type: array
+      items:
+        type: string
+        format: uuid
+    AccessTokenVerificationRequest:
+      type: object
+      required: [access_token]
+      additionalProperties: false
+      properties:
+        access_token:
+          type: string
+          writeOnly: true
     ApplicationInternalConfig:
       type: object
       additionalProperties: false
       properties:
+        access_token_ttl_seconds:
+          type: integer
+          minimum: 60
+          maximum: 300
+          default: 300
         email_sender_name:
           type: string
           maxLength: 200

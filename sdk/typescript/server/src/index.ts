@@ -160,6 +160,10 @@ export class Platform93MachineClient {
       applicationId: this.applicationId,
       fetch: this.fetcher,
       accessToken: () => this.token(),
+      renewStaleAccessToken: (rejected) => {
+        if (this.accessToken === rejected) this.expiresAt = 0;
+        return this.token();
+      },
     });
   }
 
@@ -226,3 +230,4 @@ export class Platform93MachineClient {
 }
 
 export { Platform93Error };
+export { AccessTokenStatusError, createRevocationAwareVerifier } from "./revocation.js";

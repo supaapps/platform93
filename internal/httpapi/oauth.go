@@ -1,17 +1,21 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/ory/fosite"
+	platformauthz "github.com/supaapps/platform93/internal/authorization"
+	"github.com/supaapps/platform93/internal/identity"
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/oauthserver"
 )
@@ -253,9 +257,63 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	applicationID, _ := uuid.Parse(chi.URLParam(r, "application_id"))
+	recovery := &oauthserver.RefreshRecovery{}
+	refreshing := r.PostForm.Get("grant_type") == "refresh_token" && resourceFromRequest(r) == nil
+	if refreshing {
+		recovery.AttemptID = r.PostForm.Get("attempt_id")
+		if recovery.AttemptID != "" && !validRefreshAttemptID(recovery.AttemptID) {
+			provider.OAuth.WriteAccessError(r.Context(), w, nil, fosite.ErrInvalidRequest.WithHint("Invalid refresh attempt ID."))
+			return
+		}
+		ctx, err := provider.Store.BeginTX(r.Context())
+		if err != nil {
+			provider.OAuth.WriteAccessError(r.Context(), w, nil, fosite.ErrServerError)
+			return
+		}
+		defer provider.Store.Rollback(ctx)
+		tx, _ := provider.Store.Transaction(ctx)
+		if err := lockTokenIssuance(ctx, tx, applicationID); err != nil {
+			provider.OAuth.WriteAccessError(ctx, w, nil, fosite.ErrServerError)
+			return
+		}
+		signature := provider.RefreshSignature(ctx, r.PostForm.Get("refresh_token"))
+		if err := provider.Store.LockRefreshCredential(ctx, signature); err != nil {
+			provider.OAuth.WriteAccessError(ctx, w, nil, fosite.ErrServerError)
+			return
+		}
+		r = r.WithContext(oauthserver.WithRefreshRecovery(context.WithValue(ctx, tokenTransactionKey{}, tx), recovery))
+	}
 	session := oauthserver.NewSession("", "", provider.KID, s.app.Now().UTC())
 	request, err := provider.OAuth.NewAccessRequest(r.Context(), r, session)
 	if err != nil {
+		if refreshing && provider.Store.Commit(r.Context()) != nil {
+			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrServerError)
+			return
+		}
+		if refreshing {
+			r = r.WithContext(context.WithValue(r.Context(), tokenTransactionKey{}, nil))
+		}
+		if recovery.Request != nil {
+			if !s.allowOAuthTokenAttempt(w, r, clientID, recovery.Request.GetSession().GetSubject(), true) {
+				return
+			}
+			live, err := s.oauthSubjectLiveResult(r, recovery.Request)
+			if err != nil {
+				provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrServerError)
+				return
+			}
+			if !live {
+				provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrInvalidGrant)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Pragma", "no-cache")
+			w.Header().Set("Content-Type", "application/json")
+			refreshRecoveries.WithLabelValues("oauth").Inc()
+			_, _ = w.Write(recovery.Response)
+			return
+		}
 		if !s.allowOAuthTokenAttempt(w, r, clientID, "", false) {
 			return
 		}
@@ -268,26 +326,69 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 			request.GrantScope(scope)
 		}
 	}
-	applicationID, _ := uuid.Parse(chi.URLParam(r, "application_id"))
 	if err := s.prepareResourceToken(r, request); err != nil {
 		provider.OAuth.WriteAccessError(r.Context(), w, request, err)
 		return
 	}
 	storedResource, _ := request.GetSession().(*oauthserver.Session)
 	isResource := storedResource != nil && storedResource.AccessClaims != nil && storedResource.AccessClaims.Extra["token_kind"] == "resource_access"
-	if !isResource {
-		request.GrantAudience(s.app.ApplicationAudience(applicationID))
+	if !s.allowOAuthTokenAttempt(w, r, clientID, request.GetSession().GetSubject(), true) {
+		if refreshing {
+			// Persist the rate-limit charge without rotating any credential.
+			_ = provider.Store.Commit(r.Context())
+		}
+		return
 	}
-	if isResource {
-		// Resource grants retain their consent ceiling instead of inheriting all roles.
-	} else if request.GetGrantTypes().ExactOne("client_credentials") {
+	if !isResource {
+		s.issueTrackedOAuthToken(w, r, provider, request, applicationID, recovery.AttemptID)
+		return
+	}
+	response, err := provider.OAuth.NewAccessResponse(r.Context(), request)
+	if err != nil {
+		provider.OAuth.WriteAccessError(r.Context(), w, request, err)
+		return
+	}
+	provider.OAuth.WriteAccessResponse(r.Context(), w, request, response)
+}
+
+func (s *Server) issueTrackedOAuthToken(w http.ResponseWriter, r *http.Request, provider *oauthserver.Provider, request fosite.AccessRequester, applicationID uuid.UUID, attemptID string) {
+	ctx := r.Context()
+	if _, existing := provider.Store.Transaction(ctx); !existing {
+		var err error
+		ctx, err = provider.Store.BeginTX(ctx)
+		if err != nil {
+			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrServerError)
+			return
+		}
+	}
+	defer provider.Store.Rollback(ctx)
+	tx, _ := provider.Store.Transaction(ctx)
+	r = r.WithContext(context.WithValue(ctx, tokenTransactionKey{}, tx))
+	if err := lockTokenIssuance(ctx, tx, applicationID); err != nil {
+		provider.OAuth.WriteAccessError(ctx, w, request, fosite.ErrServerError)
+		return
+	}
+	ttl, err := s.tokenLifetime(r.Context(), applicationID)
+	if err != nil {
+		provider.OAuth.WriteAccessError(ctx, w, request, fosite.ErrServerError)
+		return
+	}
+	kind, subject := "user", request.GetSession().GetSubject()
+	request.GrantAudience(s.app.ApplicationAudience(applicationID))
+	if request.GetGrantTypes().ExactOne("client_credentials") {
 		clientID := request.GetClient().GetID()
+		kind = "client"
+		if err := tx.QueryRow(ctx, `SELECT id FROM clients WHERE application_id=$1 AND client_id=$2 AND disabled_at IS NULL`, applicationID, clientID).Scan(&subject); err != nil {
+			provider.OAuth.WriteAccessError(ctx, w, request, fosite.ErrInvalidClient)
+			return
+		}
 		effective, accessErr := s.clientEffectiveAccess(r, applicationID, clientID)
 		if accessErr != nil {
 			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrInvalidGrant)
 			return
 		}
 		replaceApplicationScopes(request, effective.Scopes)
+		session := request.GetSession().(*oauthserver.Session)
 		session.Subject = clientID
 		session.AccessClaims.Subject = clientID
 		session.AccessClaims.Extra = map[string]any{
@@ -302,7 +403,12 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrInvalidGrant)
 			return
 		}
-		if !s.oauthSubjectLive(r, request) {
+		live, err := s.oauthSubjectLiveResult(r, request)
+		if err != nil {
+			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrServerError)
+			return
+		}
+		if !live {
 			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrInvalidGrant)
 			return
 		}
@@ -311,6 +417,12 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrInvalidGrant)
 			return
 		}
+		if storedSession.PermissionCeiling == nil {
+			ceiling, _ := storedSession.AccessClaims.Extra["scope"].(string)
+			storedSession.PermissionCeiling = &ceiling
+		}
+		effective.Scopes = platformauthz.Intersect(effective.Scopes, strings.Fields(*storedSession.PermissionCeiling))
+		effective.Roles = oauthRolesWithinScopes(applicationID.String(), effective.Roles, effective.Scopes)
 		replaceApplicationScopes(request, effective.Scopes)
 		customClaims, claimsErr := s.customClaimsForUser(r.Context(), applicationID.String(), storedSession.Subject)
 		if claimsErr != nil {
@@ -330,12 +442,33 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) {
 		storedSession.IDClaims.Extra["roles"] = effective.Roles
 		request.SetSession(storedSession)
 	}
-	if !s.allowOAuthTokenAttempt(w, r, clientID, request.GetSession().GetSubject(), true) {
+	session, ok := request.GetSession().(*oauthserver.Session)
+	if !ok || session.AccessClaims == nil || subject == "" {
+		provider.OAuth.WriteAccessError(ctx, w, request, fosite.ErrInvalidGrant)
 		return
 	}
+	now := s.app.Now().UTC().Truncate(time.Second)
+	expiry := now.Add(ttl)
+	jti := uuid.NewString()
+	session.AccessClaims.JTI, session.AccessClaims.IssuedAt = jti, now
+	session.SetExpiresAt(fosite.AccessToken, expiry)
 	response, err := provider.OAuth.NewAccessResponse(r.Context(), request)
 	if err != nil {
 		provider.OAuth.WriteAccessError(r.Context(), w, request, err)
+		return
+	}
+	response.SetExpiresIn(ttl)
+	if attemptID != "" {
+		successor, _ := response.GetExtra("refresh_token").(string)
+		err := provider.Store.SaveRefreshRecovery(ctx, attemptID, request,
+			provider.RefreshSignature(ctx, r.PostForm.Get("refresh_token")), provider.RefreshSignature(ctx, successor), response)
+		if err != nil {
+			provider.OAuth.WriteAccessError(ctx, w, request, fosite.ErrServerError)
+			return
+		}
+	}
+	if err := registerAccessToken(ctx, tx, applicationID, kind, subject, jti, expiry); err != nil || provider.Store.Commit(ctx) != nil {
+		provider.OAuth.WriteAccessError(ctx, w, request, fosite.ErrServerError)
 		return
 	}
 	provider.OAuth.WriteAccessResponse(r.Context(), w, request, response)
@@ -376,10 +509,17 @@ func (s *Server) oauthIntrospect(w http.ResponseWriter, r *http.Request) {
 		provider.OAuth.WriteIntrospectionError(r.Context(), w, err)
 		return
 	}
-	if response.IsActive() && !s.oauthSubjectLive(r, response.GetAccessRequester()) {
-		w.Header().Set("Cache-Control", "no-store")
-		kernel.WriteJSON(w, http.StatusOK, map[string]any{"active": false})
-		return
+	if response.IsActive() {
+		status, _ := s.oauthTrackedTokenStatus(r, response.GetAccessRequester(), response.GetTokenUse())
+		if status == 503 {
+			provider.OAuth.WriteIntrospectionError(r.Context(), w, fosite.ErrServerError)
+			return
+		}
+		if status != 0 || !s.oauthSubjectLive(r, response.GetAccessRequester()) {
+			w.Header().Set("Cache-Control", "no-store")
+			kernel.WriteJSON(w, http.StatusOK, map[string]any{"active": false})
+			return
+		}
 	}
 	provider.OAuth.WriteIntrospectionResponse(r.Context(), w, response)
 }
@@ -390,10 +530,14 @@ func (s *Server) oauthUserinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := fosite.AccessTokenFromRequest(r)
-	_, request, err := provider.OAuth.IntrospectToken(r.Context(), token, fosite.AccessToken, &oauthserver.Session{})
-	if err != nil || request.GetSession().GetSubject() == "" || !s.oauthSubjectLive(r, request) {
+	tokenUse, request, err := provider.OAuth.IntrospectToken(r.Context(), token, fosite.AccessToken, &oauthserver.Session{})
+	if err != nil || tokenUse != fosite.AccessToken || request.GetSession().GetSubject() == "" || !s.oauthSubjectLive(r, request) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "The access token is invalid or inactive.")
+		return
+	}
+	if status, code := s.oauthTrackedTokenStatus(r, request, tokenUse); status != 0 {
+		kernel.WriteProblem(w, r, status, code, "The access token is no longer authorized.")
 		return
 	}
 	if session, ok := request.GetSession().(*oauthserver.Session); ok && session.AccessClaims.Extra["token_kind"] == "resource_access" {
@@ -412,18 +556,9 @@ FROM users WHERE id=$1 AND application_id=$2`, subject, chi.URLParam(r, "applica
 		return
 	}
 	result := map[string]any{"sub": subject, "is_org_verified": orgVerified}
-	applicationID, applicationErr := uuid.Parse(chi.URLParam(r, "application_id"))
-	if applicationErr != nil {
-		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_token", "The token application is invalid.")
-		return
-	}
-	if effective, accessErr := s.userEffectiveAccess(r, applicationID, subject); accessErr == nil {
-		result["roles"] = effective.Roles
-		result["scope"] = strings.Join(effective.Scopes, " ")
-	} else {
-		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_authorization_data", "The subject authorization data is invalid.")
-		return
-	}
+	session := request.GetSession().(*oauthserver.Session)
+	result["roles"] = session.AccessClaims.Extra["roles"]
+	result["scope"] = session.AccessClaims.Extra["scope"]
 	if customClaims, claimsErr := s.customClaimsForUser(r.Context(), chi.URLParam(r, "application_id"), subject); claimsErr == nil && len(customClaims) > 0 {
 		result["custom_claims"] = customClaims
 	}
@@ -441,10 +576,41 @@ FROM users WHERE id=$1 AND application_id=$2`, subject, chi.URLParam(r, "applica
 	kernel.WriteJSON(w, http.StatusOK, result)
 }
 
+func (s *Server) oauthTrackedTokenStatus(r *http.Request, request fosite.Requester, use fosite.TokenUse) (int, string) {
+	session, ok := request.GetSession().(*oauthserver.Session)
+	if !ok || session.AccessClaims == nil || use != fosite.AccessToken {
+		return 0, ""
+	}
+	kind, _ := session.AccessClaims.Extra["token_kind"].(string)
+	if kind == "resource_access" || session.AccessClaims.Extra["act"] != nil {
+		return 0, ""
+	}
+	applicationID, err := uuid.Parse(chi.URLParam(r, "application_id"))
+	if err != nil {
+		return 401, "invalid_access_token"
+	}
+	subject := session.Subject
+	if kind == "machine" {
+		kind = "client"
+		err = s.app.DB.QueryRow(r.Context(), "SELECT id FROM clients WHERE application_id=$1 AND client_id=$2", applicationID, subject).Scan(&subject)
+		if err != nil {
+			return 503, "authorization_unavailable"
+		}
+	} else {
+		kind = "user"
+	}
+	return s.trackedAccessTokenStatus(r.Context(), applicationID, kind, subject, session.AccessClaims.JTI)
+}
+
 func (s *Server) oauthSubjectLive(r *http.Request, request fosite.Requester) bool {
+	live, err := s.oauthSubjectLiveResult(r, request)
+	return err == nil && live
+}
+
+func (s *Server) oauthSubjectLiveResult(r *http.Request, request fosite.Requester) (bool, error) {
 	session, ok := request.GetSession().(*oauthserver.Session)
 	if !ok || session.AccessClaims == nil {
-		return false
+		return false, nil
 	}
 	tokenKind, _ := session.AccessClaims.Extra["token_kind"].(string)
 	if tokenKind == "resource_access" {
@@ -455,27 +621,27 @@ func (s *Server) oauthSubjectLive(r *http.Request, request fosite.Requester) boo
 			uri = request.GetGrantedAudience()[0]
 		}
 		_, _, live := s.resourceConnectionLive(r, connection, chi.URLParam(r, "application_id"), uri, session.Subject, sid, request.GetClient().GetID())
-		return live
+		return live, nil
 	}
 	if tokenKind == "machine" {
 		var live bool
 		err := s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM clients
 WHERE client_id=$1 AND application_id=$2 AND disabled_at IS NULL)`, session.Subject, chi.URLParam(r, "application_id")).Scan(&live)
-		return err == nil && live
+		return live, err
 	}
 	sessionID, _ := session.AccessClaims.Extra["sid"].(string)
 	if sessionID == "" || session.Subject == "" || session.AccessClaims.Extra["act"] != nil {
-		return false
+		return false, nil
 	}
 	var live bool
-	err := s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id
+	err := s.tokenQueryer(r.Context()).QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id
 JOIN oauth_consents c ON c.application_id=s.application_id AND c.user_id=s.user_id
 JOIN clients cl ON cl.id=c.client_id AND cl.application_id=c.application_id
 WHERE s.id=$1 AND s.user_id=$2 AND s.application_id=$3 AND s.revoked_at IS NULL AND s.expires_at>now()
 AND u.application_id=s.application_id AND u.status='active' AND s.delegation_id IS NULL
 AND c.revoked_at IS NULL AND cl.client_id=$4 AND cl.disabled_at IS NULL)`,
 		sessionID, session.Subject, chi.URLParam(r, "application_id"), request.GetClient().GetID()).Scan(&live)
-	return err == nil && live
+	return live, err
 }
 
 func replaceApplicationScopes(request fosite.Requester, effective []string) {
@@ -498,6 +664,24 @@ func replaceApplicationScopes(request fosite.Requester, effective []string) {
 			typed.GrantScope(scope)
 		}
 	}
+}
+
+func oauthRolesWithinScopes(app string, roles identity.RoleClaims, scopes []string) identity.RoleClaims {
+	retained := identity.RoleClaims{Application: []string{}, Workspaces: map[string][]string{}}
+	prefix := "/applications/" + app
+	for _, role := range roles.Application {
+		if _, ok := slices.BinarySearch(scopes, prefix+"/roles/"+role); ok {
+			retained.Application = append(retained.Application, role)
+		}
+	}
+	for workspace, keys := range roles.Workspaces {
+		for _, role := range keys {
+			if _, ok := slices.BinarySearch(scopes, prefix+"/workspaces/"+workspace+"/roles/"+role); ok {
+				retained.Workspaces[workspace] = append(retained.Workspaces[workspace], role)
+			}
+		}
+	}
+	return retained
 }
 
 func (s *Server) oauthProvider(w http.ResponseWriter, r *http.Request) (*oauthserver.Provider, bool) {

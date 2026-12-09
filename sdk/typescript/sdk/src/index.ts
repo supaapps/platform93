@@ -4,10 +4,15 @@ import { ApplicationAdministrationClient } from "./administration.js";
 export type * from "./resources.js";
 import type { OAuthConnection } from "./resources.js";
 
+export type AuthorizationRetryOutcome = "renewal_failed" | "cancelled" | "retried" | "denied" | "retry_failed";
+
 export type Platform93ClientOptions = {
   baseUrl: string;
   applicationId?: string;
-  accessToken?: () => string | null | Promise<string | null>;
+  accessToken?: (path: string) => string | null | Promise<string | null>;
+  renewStaleAccessToken?: (rejectedToken: string) => Promise<string | null>;
+  sessionVersion?: () => number;
+  onAuthorizationRetry?: (outcome: AuthorizationRetryOutcome) => void;
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
 };
@@ -36,6 +41,9 @@ export class Platform93Client {
   readonly timeoutMs: number;
   private readonly token?: Platform93ClientOptions["accessToken"];
   private readonly fetcher: typeof globalThis.fetch;
+  private readonly renew?: Platform93ClientOptions["renewStaleAccessToken"];
+  private readonly sessionVersion?: Platform93ClientOptions["sessionVersion"];
+  private readonly onAuthorizationRetry?: Platform93ClientOptions["onAuthorizationRetry"];
 
   constructor(options: Platform93ClientOptions) {
     if (!options.baseUrl) throw new Error("Platform93 baseUrl is required");
@@ -43,6 +51,9 @@ export class Platform93Client {
     this.applicationId = options.applicationId;
     this.timeoutMs = options.timeoutMs ?? 15_000;
     this.token = options.accessToken;
+    this.renew = options.renewStaleAccessToken;
+    this.sessionVersion = options.sessionVersion;
+    this.onAuthorizationRetry = options.onAuthorizationRetry;
     this.fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
 
@@ -56,14 +67,18 @@ export class Platform93Client {
     return this.request<GoogleProvisioningResult>("POST", `/v1/control/applications/${encodeURIComponent(applicationId)}/users/provision-google`, input, { idempotencyKey });
   }
 
-  async request<T>(method: string, path: string, body?: unknown, options: { idempotencyKey?: string; signal?: AbortSignal; headers?: Record<string, string> } = {}): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, options: { idempotencyKey?: string; signal?: AbortSignal; headers?: Record<string, string>; skipRenewal?: boolean } = {}): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const abort = () => controller.abort();
+    if (options.signal?.aborted) abort();
     options.signal?.addEventListener("abort", abort, { once: true });
     try {
-      const token = await this.token?.();
-      const response = await this.fetcher(`${this.baseUrl}${path}`, {
+      const version = this.sessionVersion?.();
+      const requestHeaders = { ...options.headers };
+      const key = options.idempotencyKey;
+      const serialized = body === undefined ? undefined : JSON.stringify(body);
+      const send = (token?: string | null) => this.fetcher(`${this.baseUrl}${path}`, {
         method,
         signal: controller.signal,
         credentials: "same-origin",
@@ -71,14 +86,45 @@ export class Platform93Client {
           Accept: "application/json",
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
-          ...options.headers,
+          ...(key ? { "Idempotency-Key": key } : {}),
+          ...requestHeaders,
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: serialized,
       });
-      if (!response.ok) {
+      const readProblem = async (response: Response) => {
         const fallback: Problem = { type: "about:blank", title: response.statusText, status: response.status, code: "http_error" };
-        throw new Platform93Error(await response.json().catch(() => fallback));
+        return await response.json().catch(() => fallback) as Problem;
+      };
+      controller.signal.throwIfAborted();
+      const token = options.skipRenewal ? null : await withRequestAbort(Promise.resolve(this.token?.(path)), controller.signal);
+      if (version !== this.sessionVersion?.()) throw new Error("Platform93 session changed before request");
+      let response = await send(token);
+      if (!response.ok) {
+        const problem = await readProblem(response);
+        const override = Object.keys(requestHeaders).some((key) => key.toLowerCase() === "authorization");
+        const stream = typeof ReadableStream !== "undefined" && body instanceof ReadableStream;
+        if (response.status !== 401 || problem?.code !== "authorization_stale" || !this.renew || !token || override || stream ||
+            version !== this.sessionVersion?.()) throw new Platform93Error(problem);
+        let renewed: string | null;
+        try {
+          renewed = await withRequestAbort(this.renew(token), controller.signal);
+        } catch (error) {
+          this.recordRetry(controller.signal.aborted ? "cancelled" : "renewal_failed");
+          throw error;
+        }
+        controller.signal.throwIfAborted();
+        if (!renewed || renewed === token || version !== this.sessionVersion?.()) {
+          this.recordRetry("cancelled");
+          throw new Platform93Error(problem);
+        }
+        try {
+          response = await send(renewed);
+        } catch (error) {
+          this.recordRetry(controller.signal.aborted ? "cancelled" : "retry_failed");
+          throw error;
+        }
+        this.recordRetry(response.ok ? "retried" : response.status === 403 ? "denied" : "retry_failed");
+        if (!response.ok) throw new Platform93Error(await readProblem(response));
       }
       if (response.status === 204) return undefined as T;
       return response.json() as Promise<T>;
@@ -87,6 +133,19 @@ export class Platform93Client {
       options.signal?.removeEventListener("abort", abort);
     }
   }
+
+  private recordRetry(outcome: AuthorizationRetryOutcome) {
+    try { this.onAuthorizationRetry?.(outcome); } catch { /* Telemetry cannot change authorization behavior. */ }
+  }
+}
+
+function withRequestAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    void promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
 }
 
 export class ApplicationClient {
@@ -98,7 +157,7 @@ export class ApplicationClient {
   listCatalog() { return this.client.request<Page<Product>>("GET", this.path("/catalog/products")); }
   signUp(input: PasswordSignUp) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/password/sign-up"), input); }
   signIn(input: PasswordSignIn) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/password/sign-in"), input); }
-  refresh(refreshToken: string) { return this.client.request<TokenResponse>("POST", this.path("/auth/token/refresh"), { refresh_token: refreshToken }); }
+  refresh(refreshToken: string, attemptId?: string) { return this.client.request<TokenResponse>("POST", this.path("/auth/token/refresh"), { refresh_token: refreshToken, ...(attemptId ? { attempt_id: attemptId } : {}) }, { skipRenewal: true }); }
   startEmail(input: EmailStart) { return this.client.request<{ challenge_id: string; expires_in: number }>("POST", this.path("/auth/email/start"), input); }
   verifyEmail(input: EmailVerify) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/email/verify"), input); }
   startExternalAuth(provider: ExternalAuthProvider, input: ExternalAuthStart) { return this.client.request<ExternalAuthAuthorization>("POST", this.path(`/auth/providers/${provider}/start`), input); }

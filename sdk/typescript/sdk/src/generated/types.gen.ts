@@ -1688,6 +1688,10 @@ export type UpdateManagementApi = {
 
 export type RefreshToken = {
     refresh_token: string;
+    /**
+     * Random UUID for recovering the same committed refresh response for 30 seconds.
+     */
+    attempt_id?: string;
 };
 
 export type ConfigureAuthProvider = {
@@ -2314,7 +2318,14 @@ export type ApplicationAuthConfig = {
     flows?: ApplicationFlowConfig;
 };
 
+export type AccessTokenRevocationSnapshot = Array<string>;
+
+export type AccessTokenVerificationRequest = {
+    access_token: string;
+};
+
 export type ApplicationInternalConfig = {
+    access_token_ttl_seconds?: number;
     /**
      * Application-only email display-name override, including inherited SMTP. Whitespace is trimmed; an empty string restores the selected provider's sender name. Does not change the sender address, credentials, provider inheritance, or control-plane emails. Control characters are rejected.
      */
@@ -3415,6 +3426,10 @@ export type OAuthToken = {
     redirect_uri?: string;
     code_verifier?: string;
     refresh_token?: string;
+    /**
+     * Optional random UUIDv4 reused only for recovering the same ordinary refresh request within 30 seconds.
+     */
+    attempt_id?: string;
     /**
      * Optional registered resource URI for the resource authorization flow.
      */
@@ -5523,6 +5538,79 @@ export type PublicConfigResponses = {
 };
 
 export type PublicConfigResponse = PublicConfigResponses[keyof PublicConfigResponses];
+
+export type ListAccessTokenRevocationsData = {
+    body?: never;
+    headers?: {
+        'If-None-Match'?: string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/authorization/revocations';
+};
+
+export type ListAccessTokenRevocationsErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ListAccessTokenRevocationsError = ListAccessTokenRevocationsErrors[keyof ListAccessTokenRevocationsErrors];
+
+export type ListAccessTokenRevocationsResponses = {
+    /**
+     * Complete application-scoped snapshot of revoked access token IDs.
+     */
+    200: AccessTokenRevocationSnapshot;
+};
+
+export type ListAccessTokenRevocationsResponse = ListAccessTokenRevocationsResponses[keyof ListAccessTokenRevocationsResponses];
+
+export type VerifyApplicationAccessTokenData = {
+    body: AccessTokenVerificationRequest;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/authorization/verify-token';
+};
+
+export type VerifyApplicationAccessTokenErrors = {
+    /**
+     * The caller or target access token is invalid, inactive, or stale.
+     */
+    401: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type VerifyApplicationAccessTokenError = VerifyApplicationAccessTokenErrors[keyof VerifyApplicationAccessTokenErrors];
+
+export type VerifyApplicationAccessTokenResponses = {
+    /**
+     * The target access token is live
+     */
+    204: void;
+};
+
+export type VerifyApplicationAccessTokenResponse = VerifyApplicationAccessTokenResponses[keyof VerifyApplicationAccessTokenResponses];
 
 export type GetApplicationData = {
     body?: never;

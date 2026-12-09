@@ -13,10 +13,11 @@ import (
 )
 
 type Provider struct {
-	OAuth  fosite.OAuth2Provider
-	Store  *Store
-	KID    string
-	Issuer string
+	OAuth            fosite.OAuth2Provider
+	Store            *Store
+	KID              string
+	Issuer           string
+	RefreshSignature func(context.Context, string) string
 }
 
 func NewProvider(ctx context.Context, app *platform.App, applicationID uuid.UUID) (*Provider, error) {
@@ -73,6 +74,7 @@ WHERE application_id=$1 AND client_id=$2 AND disabled_at IS NULL`, applicationID
 	}
 	keyGetter := func(context.Context) (interface{}, error) { return privateKey, nil }
 	hmacStrategy := compose.NewOAuth2HMACStrategy(config)
+	store.validateRefresh = hmacStrategy.ValidateRefreshToken
 	strategy := &compose.CommonStrategy{
 		CoreStrategy:               compose.NewOAuth2JWTStrategy(keyGetter, hmacStrategy, config),
 		OpenIDConnectTokenStrategy: compose.NewOpenIDConnectStrategy(keyGetter, config),
@@ -88,5 +90,5 @@ WHERE application_id=$1 AND client_id=$2 AND disabled_at IS NULL`, applicationID
 		compose.OAuth2TokenRevocationFactory,
 		compose.OAuth2PKCEFactory,
 	)
-	return &Provider{OAuth: provider, Store: store, KID: kid, Issuer: issuer}, nil
+	return &Provider{OAuth: provider, Store: store, KID: kid, Issuer: issuer, RefreshSignature: hmacStrategy.RefreshTokenSignature}, nil
 }

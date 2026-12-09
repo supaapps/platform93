@@ -67,6 +67,8 @@ export type InvitationLink = { applicationId: string; invitationId: string; link
 export interface TokenStore {
   loadRefreshToken(): Promise<string | null>;
   saveRefreshToken(value: string | null): Promise<void>;
+  readonly sharedAcrossTabs?: boolean;
+  refreshAttemptId?(credential: string): Promise<string>;
 }
 
 export interface AuthorizationStateStore {
@@ -108,28 +110,54 @@ export class MemoryTokenStore implements TokenStore {
 
 /** Persistent browser storage is available only through explicit construction. */
 export class BrowserStorageTokenStore implements TokenStore {
+  readonly sharedAcrossTabs = true;
   constructor(private readonly storage: Storage, private readonly key = "platform93.refresh_token") {}
   async loadRefreshToken() { return this.storage.getItem(this.key); }
   async saveRefreshToken(value: string | null) {
     if (value === null) this.storage.removeItem(this.key);
     else this.storage.setItem(this.key, value);
+    this.storage.removeItem(this.key + ".attempt");
+  }
+  async refreshAttemptId(credential: string) {
+    if (typeof window !== "undefined" && !navigator.locks) {
+      throw new Error("Shared Platform93 browser token storage requires Web Locks; use an in-memory or BFF session adapter instead.");
+    }
+    const key = this.key + ".attempt";
+    const digest = await sha256Base64URL(credential);
+    const previous = this.storage.getItem(key)?.split(".");
+    if (previous?.[0] === digest && previous[1]) return previous[1];
+    const id = randomAttemptID();
+    this.storage.setItem(key, digest + "." + id);
+    return id;
   }
 }
 
 export interface SessionAdapter {
+  readonly sharedAcrossTabs?: boolean;
   accept(tokens: TokenResponse): Promise<void>;
+  acceptRefresh?(tokens: TokenResponse): Promise<void>;
   refresh(client: Platform93Client, applicationId: string): Promise<TokenResponse | null>;
   clear(): Promise<void>;
 }
 
 export class TokenStoreSessionAdapter implements SessionAdapter {
-  constructor(readonly store: TokenStore = new MemoryTokenStore()) {}
-  async accept(tokens: TokenResponse) { await this.store.saveRefreshToken(tokens.refresh_token); }
+  private attempt: { credential: string; id: string } | null = null;
+  constructor(
+    readonly store: TokenStore = new MemoryTokenStore(),
+    private readonly createRefreshAttemptId: () => string | undefined = optionalRefreshAttemptID,
+  ) {}
+  get sharedAcrossTabs() { return this.store.sharedAcrossTabs ?? false; }
+  async accept(tokens: TokenResponse) { await this.store.saveRefreshToken(tokens.refresh_token); this.attempt = null; }
   async refresh(client: Platform93Client, applicationId: string) {
     const refreshToken = await this.store.loadRefreshToken();
-    return refreshToken ? client.application(applicationId).refresh(refreshToken) : null;
+    if (!refreshToken) return null;
+    if (this.attempt?.credential !== refreshToken) {
+      const id = this.store.refreshAttemptId ? await this.store.refreshAttemptId(refreshToken) : this.createRefreshAttemptId();
+      this.attempt = id ? { credential: refreshToken, id } : null;
+    }
+    return client.application(applicationId).refresh(refreshToken, this.attempt?.id);
   }
-  async clear() { await this.store.saveRefreshToken(null); }
+  async clear() { this.attempt = null; await this.store.saveRefreshToken(null); }
 }
 
 export type BFFCookieAdapterOptions = {
@@ -145,6 +173,7 @@ export type BFFCookieAdapterOptions = {
  * short-lived access token from its refresh endpoint.
  */
 export class BFFCookieSessionAdapter implements SessionAdapter {
+  readonly sharedAcrossTabs = true;
   private readonly fetcher: typeof globalThis.fetch;
   private readonly sessionPath: string;
   private readonly refreshPath: string;
@@ -163,10 +192,15 @@ export class BFFCookieSessionAdapter implements SessionAdapter {
   }
   async refresh() {
     const response = await this.fetcher(this.refreshPath, { method: "POST", credentials: "same-origin" });
-    if (response.status === 401 || response.status === 404) return null;
+    if (response.status === 204) return null;
+    if (response.status === 401) {
+      const problem = await response.json().catch(() => undefined) as { code?: string } | undefined;
+      if (definitiveRefreshFailure(problem?.code)) return null;
+    }
     if (!response.ok) throw new Error("Platform93 BFF session refresh failed");
     return response.json() as Promise<TokenResponse>;
   }
+  async acceptRefresh() { /* The BFF already committed the replacement cookie. */ }
   async clear() {
     await this.fetcher(this.logoutPath, { method: "DELETE", credentials: "same-origin" }).catch(() => undefined);
   }
@@ -186,7 +220,10 @@ export class Platform93Auth extends EventTarget {
   private accessTokenExpiresAt = 0;
   private status: AuthSnapshot["status"] = "anonymous";
   private refreshPromise: Promise<string | null> | null = null;
+  private localLock: Promise<void> = Promise.resolve();
+  private sessionVersion = 0;
   private readonly adapter: SessionAdapter;
+  private readonly refreshLockName: string;
   private readonly authorizationStateStore: AuthorizationStateStore;
   private readonly channel: BroadcastChannel | null;
   private readonly source = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36);
@@ -203,19 +240,33 @@ export class Platform93Auth extends EventTarget {
     if (!options.applicationId) throw new Error("Platform93 applicationId is required");
     this.applicationId = options.applicationId;
     this.adapter = options.adapter ?? new TokenStoreSessionAdapter();
+    this.refreshLockName = `platform93-refresh:${options.baseUrl.replace(/\/$/, "")}:${options.applicationId}`;
     this.authorizationStateStore = options.authorizationStateStore ?? defaultAuthorizationStateStore();
     this.client = new Platform93Client({
       baseUrl: options.baseUrl,
       applicationId: options.applicationId,
-      accessToken: () => this.accessToken,
+      accessToken: (path) => path.includes("/auth/") || !this.accessToken || Date.now() < this.accessTokenExpiresAt - 5_000
+        ? this.accessToken : this.refresh(),
+      renewStaleAccessToken: async (rejected) => this.accessToken === rejected ? this.refresh() : this.accessToken,
+      sessionVersion: () => this.sessionVersion,
       fetch: options.fetch,
     });
-    const channelName = options.channelName === false ? null : options.channelName ?? `platform93-auth:${options.applicationId}`;
+    const channelName = options.channelName === false ? null : options.channelName ??
+      (this.adapter.sharedAcrossTabs ? this.refreshLockName : null);
     this.channel = channelName && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(channelName) : null;
     if (this.channel) this.channel.onmessage = (event: MessageEvent<{ type?: string; source?: string }>) => {
       if (event.data.source === this.source) return;
-      if (event.data.type === "logout") void this.clear(false);
-      if (event.data.type === "session-changed") void this.refresh(false);
+      if (event.data.type === "logout" || event.data.type === "signed-in") {
+        this.discardAccessToken();
+      }
+      if (event.data.type === "signed-in" && this.adapter.sharedAcrossTabs) {
+        const version = this.sessionVersion;
+        // A refresh started under the previous session must settle before the
+        // adapter can read the newly shared credential.
+        void Promise.resolve(this.refreshPromise).catch(() => null).then(() => {
+          if (version === this.sessionVersion) return this.refresh(false);
+        }).catch(() => undefined);
+      }
     };
   }
 
@@ -440,20 +491,28 @@ export class Platform93Auth extends EventTarget {
     return this.exchangeInvitation({ email, code: code.trim().toUpperCase() });
   }
 
-  async refresh(broadcast = true) {
+  async refresh(_broadcast = true) {
     if (this.refreshPromise) return this.refreshPromise;
+    const version = this.sessionVersion;
     this.refreshPromise = this.withRefreshLock(async () => {
+      if (version !== this.sessionVersion) return null;
       this.setStatus("refreshing");
       try {
         const tokens = await this.adapter.refresh(this.client, this.applicationId);
+        if (version !== this.sessionVersion) return null;
         if (!tokens) {
           await this.clear(false);
           return null;
         }
-        await this.accept(tokens, broadcast);
+        await this.accept(tokens, false, true);
         return tokens.access_token;
       } catch (error) {
-        await this.clear(false);
+        if (version !== this.sessionVersion) throw error;
+        if (error instanceof Platform93Error && error.problem.status === 401 && definitiveRefreshFailure(error.problem.code)) {
+          await this.clear(false);
+        } else {
+          this.setStatus(this.accessToken ? "authenticated" : "anonymous");
+        }
         throw error;
       }
     }).finally(() => { this.refreshPromise = null; });
@@ -462,31 +521,45 @@ export class Platform93Auth extends EventTarget {
 
   async logout() {
     if (this.accessToken) await this.client.application().logout().catch(() => undefined);
-    await this.clear(true);
+    this.discardAccessToken();
+    await this.withRefreshLock(() => this.clear(true));
   }
 
   destroy() { this.channel?.close(); }
 
   private async resolve(result: Promise<AuthenticationResult>): Promise<TokenResponse | MFAChallenge> {
     const value = await result;
-    if ("access_token" in value) await this.accept(value, true);
+    if ("access_token" in value) {
+      this.discardAccessToken();
+      await this.withRefreshLock(() => this.accept(value, true));
+    }
     return value;
   }
 
-  private async accept(tokens: TokenResponse, broadcast: boolean) {
-    await this.adapter.accept(tokens);
+  private async accept(tokens: TokenResponse, broadcast: boolean, refreshed = false) {
+    const previous = tokenTiming(this.accessToken);
+    const current = tokenTiming(tokens.access_token);
+    if (refreshed && this.adapter.acceptRefresh) await this.adapter.acceptRefresh(tokens);
+    else await this.adapter.accept(tokens);
+    if (previous?.sid && previous.sid !== current?.sid) this.sessionVersion++;
     this.accessToken = tokens.access_token;
-    this.accessTokenExpiresAt = Date.now() + tokens.expires_in * 1000;
+    this.accessTokenExpiresAt = Math.min(Date.now() + tokens.expires_in * 1000,
+      typeof current?.exp === "number" ? current.exp * 1000 : Infinity);
     this.setStatus("authenticated");
-    if (broadcast) this.channel?.postMessage({ type: "session-changed", source: this.source });
+    if (broadcast) this.channel?.postMessage({ type: "signed-in", source: this.source });
   }
 
   private async clear(broadcast: boolean) {
+    this.discardAccessToken();
+    await this.adapter.clear();
+    if (broadcast) this.channel?.postMessage({ type: "logout", source: this.source });
+  }
+
+  private discardAccessToken() {
+    this.sessionVersion++;
     this.accessToken = null;
     this.accessTokenExpiresAt = 0;
-    await this.adapter.clear();
     this.setStatus("anonymous");
-    if (broadcast) this.channel?.postMessage({ type: "logout", source: this.source });
   }
 
   private setStatus(status: AuthSnapshot["status"]) {
@@ -565,9 +638,39 @@ export class Platform93Auth extends EventTarget {
 
   private async withRefreshLock<T>(operation: () => Promise<T>): Promise<T> {
     const manager = typeof navigator === "undefined" ? undefined : navigator.locks;
-    if (!manager) return operation();
-    return manager.request(`platform93-refresh:${this.applicationId}`, operation);
+    if (manager && this.adapter.sharedAcrossTabs) return manager.request(this.refreshLockName, operation);
+    const result = this.localLock.then(operation);
+    this.localLock = result.then(() => undefined, () => undefined);
+    return result;
   }
+}
+
+function definitiveRefreshFailure(code?: string) {
+  return ["invalid_refresh_token", "refresh_token_reuse_detected", "account_unavailable", "no_session"].includes(code ?? "");
+}
+
+function randomAttemptID() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 15) | 64;
+  bytes[8] = (bytes[8]! & 63) | 128;
+  const hex = Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function optionalRefreshAttemptID() {
+  if (typeof globalThis.crypto?.randomUUID === "function" || typeof globalThis.crypto?.getRandomValues === "function") {
+    return randomAttemptID();
+  }
+}
+
+// The SDK reads these claims only to schedule refresh and prevent retries
+// across sessions, not to authenticate a token.
+function tokenTiming(token: string | null): { exp?: number; sid?: string } | undefined {
+  try {
+    const payload = token?.split(".")[1];
+    if (payload) return JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/")));
+  } catch { /* Custom adapters may supply opaque tokens. */ }
 }
 
 function defaultAuthorizationStateStore(): AuthorizationStateStore {

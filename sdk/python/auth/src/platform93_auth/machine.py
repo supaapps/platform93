@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 from typing import NotRequired, TypedDict, cast
@@ -189,11 +190,22 @@ class PublishedEvent(TypedDict):
     data: dict[str, JsonValue]
 
 
+def _stale_response(response: httpx.Response) -> bool:
+    if response.status_code != 401:
+        return False
+    try:
+        return response.json().get("code") == "authorization_stale"
+    except (ValueError, AttributeError):
+        return False
+
+
 class MachineClient:
+    """Server-only Platform93 client with cached OAuth client credentials."""
+
     def administration(self):
         from .administration import ApplicationAdministrationClient
-        return ApplicationAdministrationClient(self.base_url, self.application_id, self._access_token, client=self.client)
-    """Server-only Platform93 client with cached OAuth client credentials."""
+        return ApplicationAdministrationClient(self.base_url, self.application_id, self._access_token, client=self.client,
+                                               renew_stale_token=self._access_token)
 
     def __init__(
         self,
@@ -278,9 +290,13 @@ class MachineClient:
             raise ValueError("Platform93 subject type must be user or workspace")
         return f"{subject_type}/{quote(subject_id, safe='')}"
 
-    def _access_token(self) -> str:
+    def access_token(self) -> str:
+        """Supply a current machine credential to a live verifier."""
+        return self._access_token()
+
+    def _access_token(self, rejected: str | None = None) -> str:
         with self._lock:
-            if self._token and time.time() < self._expires_at - 30:
+            if self._token and self._token != rejected and time.time() < self._expires_at - 30:
                 return self._token
             data = {"grant_type": "client_credentials"}
             if self.scopes:
@@ -307,14 +323,17 @@ class MachineClient:
         body: dict[str, object] | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, object]:
-        headers = {"Accept": "application/json", "Authorization": f"Bearer {self._access_token()}"}
+        token = self._access_token()
+        headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
-        response = self.client.request(
-            method,
-            f"{self.base_url}/v1/applications/{quote(self.application_id, safe='')}{path}",
-            json=body,
-            headers=headers,
-        )
+        content = None if body is None else json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
+        if content is not None:
+            headers["Content-Type"] = "application/json"
+        url = f"{self.base_url}/v1/applications/{quote(self.application_id, safe='')}{path}"
+        response = self.client.request(method, url, content=content, headers=headers)
+        if _stale_response(response):
+            headers["Authorization"] = f"Bearer {self._access_token(rejected=token)}"
+            response = self.client.request(method, url, content=content, headers=headers)
         response.raise_for_status()
         return response.json() if response.content else {}

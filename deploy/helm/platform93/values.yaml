@@ -5,6 +5,7 @@ image:
 nameOverride: ""
 fullnameOverride: ""
 publicUrl: https://platform93.example.com
+requireTrackedAccessTokens: false
 database:
   existingSecret: platform93-database
   urlKey: database-url

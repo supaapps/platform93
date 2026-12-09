@@ -14,6 +14,7 @@ import (
 )
 
 type applicationInternalConfig struct {
+	AccessTokenTTLSeconds        int      `json:"access_token_ttl_seconds"`
 	EmailSenderName              string   `json:"email_sender_name,omitempty"`
 	RegistrationMode             string   `json:"registration_mode"`
 	PasswordEnabled              bool     `json:"password_enabled"`
@@ -27,10 +28,11 @@ type applicationInternalConfig struct {
 
 func defaultApplicationInternalConfig() applicationInternalConfig {
 	return applicationInternalConfig{
-		RegistrationMode:     "public",
-		PasswordEnabled:      true,
-		PasswordlessEnabled:  true,
-		CustomTokenClaimKeys: []string{},
+		AccessTokenTTLSeconds: 300,
+		RegistrationMode:      "public",
+		PasswordEnabled:       true,
+		PasswordlessEnabled:   true,
+		CustomTokenClaimKeys:  []string{},
 	}
 }
 
@@ -81,8 +83,9 @@ func (s *Server) updateInternalApplicationConfig(w http.ResponseWriter, r *http.
 		return
 	}
 	allowed := map[string]bool{
-		"email_sender_name": true,
-		"registration_mode": true, "password_enabled": true, "passwordless_enabled": true,
+		"email_sender_name":        true,
+		"access_token_ttl_seconds": true,
+		"registration_mode":        true, "password_enabled": true, "passwordless_enabled": true,
 		"personal_api_keys_enabled": true, "delegation_enabled": true, "user_invitations_enabled": true,
 		"custom_token_claim_keys": true, "resource_authorization_enabled": true,
 	}
@@ -111,6 +114,11 @@ func (s *Server) updateInternalApplicationConfig(w http.ResponseWriter, r *http.
 	previousPersonalAPIKeysEnabled := current.PersonalAPIKeysEnabled
 	for key, value := range raw {
 		switch key {
+		case "access_token_ttl_seconds":
+			if string(value) == "null" || json.Unmarshal(value, &current.AccessTokenTTLSeconds) != nil || current.AccessTokenTTLSeconds < 60 || current.AccessTokenTTLSeconds > 300 {
+				kernel.WriteProblem(w, r, 422, "invalid_access_token_ttl", "Access token lifetime must be an integer between 60 and 300 seconds.")
+				return
+			}
 		case "email_sender_name":
 			if string(value) == "null" || json.Unmarshal(value, &current.EmailSenderName) != nil || !kernel.ValidEmailSenderName(current.EmailSenderName) {
 				kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_email_sender_name", "Email sender name must be a string of at most 200 characters without control characters. Use an empty string to inherit the provider name.")
@@ -238,7 +246,7 @@ func (s *Server) delegationEnabled(r *http.Request) bool {
 
 func (s *Server) customClaimsForUser(ctx context.Context, applicationID, userID string) (map[string]any, error) {
 	var configRaw, attributesRaw []byte
-	if err := s.app.DB.QueryRow(ctx, `SELECT a.internal_config,u.custom_attributes FROM applications a JOIN users u ON u.application_id=a.id
+	if err := s.tokenQueryer(ctx).QueryRow(ctx, `SELECT a.internal_config,u.custom_attributes FROM applications a JOIN users u ON u.application_id=a.id
 WHERE a.id=$1 AND u.id=$2 AND a.deleted_at IS NULL AND u.status='active'`, applicationID, userID).Scan(&configRaw, &attributesRaw); err != nil {
 		return nil, err
 	}

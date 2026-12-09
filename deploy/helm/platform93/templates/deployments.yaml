@@ -33,6 +33,10 @@ spec:
           args: [{{ if eq $mode "api" }}"serve"{{ else }}"{{ $mode }}"{{ end }}]
           envFrom: [{ configMapRef: { name: {{ include "platform93.fullname" $ }}-config } }]
           env:
+            {{- if eq $mode "api" }}
+            - name: PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS
+              value: {{ $.Values.requireTrackedAccessTokens | default false | quote }}
+            {{- end }}
             - name: PLATFORM93_DATABASE_URL
               valueFrom: { secretKeyRef: { name: {{ $.Values.database.existingSecret }}, key: {{ $.Values.database.urlKey }} } }
           volumeMounts: [{ name: master-key, mountPath: /run/platform93, readOnly: true }]

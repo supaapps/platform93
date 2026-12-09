@@ -2381,6 +2381,7 @@ function ApplicationSettings({ application, setMessage, onChanged }: { applicati
 }
 
 type InternalApplicationConfig = {
+  access_token_ttl_seconds: number;
   registration_mode: "public" | "invite_only";
   password_enabled: boolean;
   passwordless_enabled: boolean;
@@ -2393,6 +2394,7 @@ type InternalApplicationConfig = {
 
 const defaultInternalApplicationConfig: InternalApplicationConfig = {
   registration_mode: "public",
+  access_token_ttl_seconds: 300,
   password_enabled: true,
   passwordless_enabled: true,
   personal_api_keys_enabled: false,
@@ -2470,6 +2472,7 @@ function ApplicationConfigurationSettings({ application, setMessage, onChanged }
       <form id="settings-internal" onSubmit={(event) => void saveInternal(event)}>
         <div><span>INTERNAL CONFIG</span><h4>Authentication and access</h4></div>
         <label className="select-setting">Registration<SelectControl label="Registration" value={internal.registration_mode} onValueChange={(selectedValue) => setInternal((value) => ({ ...value, registration_mode: selectedValue as InternalApplicationConfig["registration_mode"] }))}><option value="public">Public registration</option><option value="invite_only">Invite or pre-provision only</option></SelectControl><small>Public registration is the default and allows new email and social sign-ins to create accounts. Invite-only blocks public account creation; existing and administrator-created users can still sign in. Existing same-email accounts require explicit provider linking.</small></label>
+        <label>Access token lifetime (seconds)<input type="number" min={60} max={300} step={1} required value={internal.access_token_ttl_seconds} onChange={(event) => setInternal((value) => ({ ...value, access_token_ttl_seconds: event.target.valueAsNumber }))} /><small>Applies to new user and machine access tokens; does not shorten sign-in sessions.</small></label>
         <label className="toggle-setting"><Toggle checked={internal.password_enabled} onChange={() => toggle("password_enabled")} /><span><strong>Password authentication</strong><small>Allow users with a password identity to sign in.</small></span></label>
         <label className="toggle-setting"><Toggle checked={internal.passwordless_enabled} onChange={() => toggle("passwordless_enabled")} /><span><strong>Email codes and magic links</strong><small>Allow passwordless email challenges for existing users and public signup when enabled.</small></span></label>
         <label className="toggle-setting"><Toggle checked={internal.personal_api_keys_enabled} onChange={() => toggle("personal_api_keys_enabled")} /><span><strong>Personal API keys</strong><small>Users can create opaque keys carrying their live application permissions. Disabling revokes active keys.</small></span></label>

@@ -1,10 +1,33 @@
 import json
 import unittest
 import httpx
-from platform93_auth import ApplicationAdministrationClient
+from platform93_auth import ApplicationAdministrationClient, MachineClient
 
 
 class AdministrationTests(unittest.TestCase):
+    def test_stale_machine_request_retains_body_and_idempotency_key(self):
+        requests = []
+        exchanges = []
+
+        def transport(request):
+            if request.url.path == "/oidc/token":
+                exchanges.append(request)
+                return httpx.Response(200, json={"access_token": f"token-{len(exchanges)}", "expires_in": 300})
+            requests.append(request)
+            if len(requests) == 1:
+                return httpx.Response(401, json={"code": "authorization_stale"})
+            return httpx.Response(201, json={"id": "created"})
+
+        machine = MachineClient(base_url="https://platform93.test", application_id="application",
+                                client_id="machine", client_secret="fixture",
+                                client=httpx.Client(transport=httpx.MockTransport(transport)))
+        machine.administration().create_user({"email": "person@example.test", "reason": "Onboard"}, "stable-key")
+        self.assertEqual(len(exchanges), 2)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0].content, requests[1].content)
+        self.assertEqual(requests[1].headers["Idempotency-Key"], "stable-key")
+        self.assertEqual(requests[1].headers["Authorization"], "Bearer token-2")
+
     def test_user_bearer_versions_and_invitation_copy(self):
         calls = []
 

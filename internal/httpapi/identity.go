@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -513,10 +514,21 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, userID str
 		kernel.WriteProblem(w, r, 400, "invalid_application_id", "The application identifier is invalid.")
 		return
 	}
+	tx, err := s.app.DB.Begin(r.Context())
+	if err != nil {
+		kernel.WriteProblem(w, r, 503, "authorization_unavailable", "The session could not be issued.")
+		return
+	}
+	defer rollback(tx, r.Context())
+	if err := lockTokenIssuance(r.Context(), tx, applicationID); err != nil {
+		kernel.WriteProblem(w, r, 503, "authorization_unavailable", "The token could not be issued.")
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), tokenTransactionKey{}, tx))
 	var email, locale, status string
 	var verified, orgVerified bool
 	var currentEpoch int64
-	err = s.app.DB.QueryRow(r.Context(), `SELECT email,locale,email_verified_at IS NOT NULL,is_org_verified,status,authentication_epoch
+	err = tx.QueryRow(r.Context(), `SELECT email,locale,email_verified_at IS NOT NULL,is_org_verified,status,authentication_epoch
 FROM users WHERE id=$1 AND application_id=$2`, userID, applicationID).Scan(&email, &locale, &verified, &orgVerified, &status, &currentEpoch)
 	expectedEpoch, bound := authenticationEpoch(r)
 	if !bound {
@@ -539,7 +551,7 @@ FROM users WHERE id=$1 AND application_id=$2`, userID, applicationID).Scan(&emai
 	sessionID := kernel.NewID()
 	expires := s.app.Now().Add(30 * 24 * time.Hour)
 	mfaAuthenticated := containsString(amr, "totp") || containsString(amr, "webauthn") || containsString(amr, "recovery_code")
-	result, err := s.app.DB.Exec(r.Context(), `WITH account AS (
+	result, err := tx.Exec(r.Context(), `WITH account AS (
 SELECT id FROM users WHERE application_id=$2 AND id=$3 AND status='active' AND authentication_epoch=$9 FOR SHARE
 ) INSERT INTO user_sessions
 (id,application_id,user_id,refresh_digest,user_agent,authenticated_at,mfa_authenticated_at,amr,expires_at)
@@ -553,7 +565,7 @@ SELECT $1,$2,id,$4,$5,now(),CASE WHEN $6 THEN now() END,$7,$8 FROM account`,
 		kernel.WriteProblem(w, r, 401, "authentication_restarted", "Account credentials changed. Start authentication again.")
 		return
 	}
-	kid, privateKey, err := s.app.ActiveSigningKey(r.Context())
+	kid, privateKey, err := s.app.ActiveSigningKeyWith(r.Context(), tx)
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "signing_key_unavailable", "No active signing key is available.")
 		return
@@ -564,23 +576,42 @@ SELECT $1,$2,id,$4,$5,now(),CASE WHEN $6 THEN now() END,$7,$8 FROM account`,
 		kernel.WriteProblem(w, r, 500, "custom_claims_unavailable", "The configured custom token claims could not be issued.")
 		return
 	}
+	ttl, err := s.tokenLifetime(r.Context(), applicationID)
+	if err != nil {
+		kernel.WriteProblem(w, r, 503, "authorization_unavailable", "The token lifetime could not be loaded.")
+		return
+	}
+	expiry, jti := time.Unix(now.Add(ttl).Unix(), 0), uuid.NewString()
 	accessToken, err := identity.Sign(privateKey, kid, identity.Claims{Issuer: s.app.Issuer(), Subject: userID, Audience: []string{s.app.ApplicationAudience(applicationID)},
-		ExpiresAt: now.Add(5 * time.Minute).Unix(), IssuedAt: now.Unix(), NotBefore: now.Add(-5 * time.Second).Unix(), JWTID: kernel.NewID().String(),
+		ExpiresAt: expiry.Unix(), IssuedAt: now.Unix(), NotBefore: now.Add(-5 * time.Second).Unix(), JWTID: jti,
 		SessionID: sessionID.String(), ApplicationID: applicationID.String(), TokenKind: "access", ActorType: "user", Scope: strings.Join(access.Scopes, " "), Roles: access.Roles, Email: email,
 		Locale: locale, EmailVerified: verified, IsOrgVerified: orgVerified, CustomClaims: customClaims, AMR: amr})
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "token_creation_failed", "The access token could not be created.")
 		return
 	}
-	kernel.WriteJSON(w, http.StatusOK, map[string]any{"access_token": accessToken, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 300, "refresh_expires_at": expires})
+	if err = registerAccessToken(r.Context(), tx, applicationID, "user", userID, jti, expiry); err != nil || tx.Commit(r.Context()) != nil {
+		kernel.WriteProblem(w, r, 503, "authorization_unavailable", "The session could not be issued.")
+		return
+	}
+	kernel.WriteJSON(w, http.StatusOK, map[string]any{"access_token": accessToken, "refresh_token": refresh, "token_type": "Bearer", "expires_in": int(ttl.Seconds()), "refresh_expires_at": expires})
 }
 
 func (s *Server) refreshToken(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		RefreshToken string `json:"refresh_token"`
+		AttemptID    string `json:"attempt_id"`
 	}
 	if !kernel.DecodeJSON(w, r, &request) {
 		return
+	}
+	var attemptDigest []byte
+	if request.AttemptID != "" {
+		if !validRefreshAttemptID(request.AttemptID) {
+			kernel.WriteProblem(w, r, 422, "invalid_refresh_attempt", "The refresh attempt ID must be a random UUID.")
+			return
+		}
+		attemptDigest = s.app.Vault.Digest("refresh-attempt:" + request.AttemptID)
 	}
 	applicationID, err := applicationID(r)
 	if err != nil {
@@ -592,55 +623,116 @@ func (s *Server) refreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
+	if err := lockTokenIssuance(r.Context(), tx, applicationID); err != nil {
+		kernel.WriteProblem(w, r, 503, "authorization_unavailable", "The token could not be issued.")
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), tokenTransactionKey{}, tx))
 	var sessionID, userID string
 	digest := s.app.Vault.Digest(request.RefreshToken)
 	err = tx.QueryRow(r.Context(), `SELECT s.id,s.user_id FROM user_sessions s JOIN users u ON u.id=s.user_id
 WHERE s.application_id=$1 AND s.refresh_digest=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
 AND u.status='active' FOR UPDATE OF s`, applicationID, digest).Scan(&sessionID, &userID)
 	if err != nil {
-		var replayedUserID string
-		replayErr := tx.QueryRow(r.Context(), `SELECT user_id FROM user_sessions WHERE application_id=$1
-AND previous_refresh_digest=$2 AND revoked_at IS NULL FOR UPDATE`, applicationID, digest).Scan(&replayedUserID)
-		if replayErr == nil {
-			_, _ = tx.Exec(r.Context(), "UPDATE user_sessions SET revoked_at=now() WHERE application_id=$1 AND user_id=$2 AND revoked_at IS NULL", applicationID, replayedUserID)
-			_ = tx.Commit(r.Context())
+		if !errors.Is(err, pgx.ErrNoRows) {
+			kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
+			return
+		}
+		var replayedUserID, replayedSessionID string
+		var sameAttempt bool
+		var ciphertext *string
+		replayErr := tx.QueryRow(r.Context(), `SELECT s.user_id,s.id,
+COALESCE(s.refresh_attempt_digest=$3,false),CASE WHEN s.previous_valid_until>now() THEN s.refresh_result_ciphertext END
+FROM user_sessions s JOIN users u ON u.id=s.user_id AND u.application_id=s.application_id
+WHERE s.application_id=$1 AND s.previous_refresh_digest=$2 AND s.revoked_at IS NULL
+AND s.expires_at>now() AND u.status='active' FOR UPDATE OF s`, applicationID, digest, attemptDigest).
+			Scan(&replayedUserID, &replayedSessionID, &sameAttempt, &ciphertext)
+		if replayErr != nil && !errors.Is(replayErr, pgx.ErrNoRows) {
+			kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
+			return
+		}
+		if replayErr == nil && sameAttempt && ciphertext != nil {
+			payload, err := s.app.Vault.Decrypt(*ciphertext, "access-refresh:"+applicationID.String()+":"+replayedSessionID)
+			if err != nil {
+				kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			refreshRecoveries.WithLabelValues("direct").Inc()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(payload)
+			return
+		}
+		if replayErr == nil && !sameAttempt {
+			_, err := tx.Exec(r.Context(), "UPDATE user_sessions SET revoked_at=now() WHERE application_id=$1 AND user_id=$2 AND revoked_at IS NULL", applicationID, replayedUserID)
+			if err != nil || tx.Commit(r.Context()) != nil {
+				kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
+				return
+			}
 			kernel.WriteProblem(w, r, 401, "refresh_token_reuse_detected", "Refresh token reuse was detected and all user sessions were revoked.")
 			return
 		}
 		kernel.WriteProblem(w, r, 401, "invalid_refresh_token", "The refresh token is invalid or has been reused.")
 		return
 	}
-	newRefresh, _ := secure.RandomToken("p93_refresh_", 32)
+	newRefresh, err := secure.RandomToken("p93_refresh_", 32)
+	if err != nil {
+		kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
+		return
+	}
+	response, err := s.prepareRefreshedAccessToken(r, tx, applicationID, userID, sessionID, newRefresh)
+	if err != nil {
+		kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
+		return
+	}
+	var ciphertext *string
+	if attemptDigest != nil {
+		payload, err := json.Marshal(response)
+		if err == nil {
+			sealed, sealErr := s.app.Vault.Encrypt(payload, "access-refresh:"+applicationID.String()+":"+sessionID)
+			err, ciphertext = sealErr, &sealed
+		}
+		if err != nil {
+			kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
+			return
+		}
+	}
 	_, err = tx.Exec(r.Context(), `UPDATE user_sessions SET previous_refresh_digest=refresh_digest,
-previous_valid_until=now()+interval '30 seconds',refresh_digest=$1,last_used_at=now() WHERE id=$2`, s.app.Vault.Digest(newRefresh), sessionID)
+previous_valid_until=now()+interval '30 seconds',refresh_digest=$1,last_used_at=now(),
+refresh_attempt_digest=$3,refresh_result_ciphertext=$4 WHERE id=$2`, s.app.Vault.Digest(newRefresh), sessionID, attemptDigest, ciphertext)
 	if err != nil || tx.Commit(r.Context()) != nil {
 		kernel.WriteProblem(w, r, 500, "refresh_failed", "The session could not be refreshed.")
 		return
 	}
-	s.issueAccessForExistingSession(w, r, applicationID, userID, sessionID, newRefresh)
+	w.Header().Set("Cache-Control", "no-store")
+	kernel.WriteJSON(w, 200, response)
 }
 
-func (s *Server) issueAccessForExistingSession(w http.ResponseWriter, r *http.Request, applicationID uuid.UUID, userID, sessionID, refresh string) {
+func validRefreshAttemptID(value string) bool {
+	id, err := uuid.Parse(value)
+	return err == nil && id.Version() == 4 && id.Variant() == uuid.RFC4122 && id.String() == value
+}
+
+func (s *Server) prepareRefreshedAccessToken(r *http.Request, tx pgx.Tx, applicationID uuid.UUID, userID, sessionID, refresh string) (map[string]any, error) {
 	var email, locale string
 	var verified, orgVerified bool
 	var amr []string
-	err := s.app.DB.QueryRow(r.Context(), `SELECT email,locale,email_verified_at IS NOT NULL,is_org_verified
+	err := tx.QueryRow(r.Context(), `SELECT email,locale,email_verified_at IS NOT NULL,is_org_verified
 FROM users WHERE id=$1 AND application_id=$2 AND status='active'`, userID, applicationID).Scan(&email, &locale, &verified, &orgVerified)
 	if err != nil {
-		kernel.WriteProblem(w, r, 401, "account_unavailable", "The account is unavailable.")
-		return
+		return nil, err
 	}
-	_ = s.app.DB.QueryRow(r.Context(), `SELECT amr FROM user_sessions WHERE id=$1 AND user_id=$2`, sessionID, userID).Scan(&amr)
-	kid, privateKey, err := s.app.ActiveSigningKey(r.Context())
+	if err = tx.QueryRow(r.Context(), `SELECT amr FROM user_sessions WHERE id=$1 AND user_id=$2`, sessionID, userID).Scan(&amr); err != nil {
+		return nil, err
+	}
+	kid, privateKey, err := s.app.ActiveSigningKeyWith(r.Context(), tx)
 	if err != nil {
-		kernel.WriteProblem(w, r, 500, "signing_key_unavailable", "No active signing key is available.")
-		return
+		return nil, err
 	}
 	now := s.app.Now()
 	customClaims, err := s.customClaimsForUser(r.Context(), applicationID.String(), userID)
 	if err != nil {
-		kernel.WriteProblem(w, r, 500, "custom_claims_unavailable", "The configured custom token claims could not be issued.")
-		return
+		return nil, err
 	}
 	tokenAMR := amr
 	if refresh != "" {
@@ -648,19 +740,25 @@ FROM users WHERE id=$1 AND application_id=$2 AND status='active'`, userID, appli
 	}
 	effective, err := s.userEffectiveAccess(r, applicationID, userID)
 	if err != nil {
-		kernel.WriteProblem(w, r, 500, "authorization_data_invalid", "The account authorization data is invalid and no access token was issued.")
-		return
+		return nil, err
 	}
-	access, err := identity.Sign(privateKey, kid, identity.Claims{Issuer: s.app.Issuer(), Subject: userID, Audience: []string{s.app.ApplicationAudience(applicationID)}, ExpiresAt: now.Add(5 * time.Minute).Unix(), IssuedAt: now.Unix(), NotBefore: now.Add(-5 * time.Second).Unix(), JWTID: kernel.NewID().String(), SessionID: sessionID, ApplicationID: applicationID.String(), TokenKind: "access", ActorType: "user", Scope: strings.Join(effective.Scopes, " "), Roles: effective.Roles, Email: email, Locale: locale, EmailVerified: verified, IsOrgVerified: orgVerified, CustomClaims: customClaims, AMR: tokenAMR})
+	ttl, err := s.tokenLifetime(r.Context(), applicationID)
 	if err != nil {
-		kernel.WriteProblem(w, r, 500, "token_creation_failed", "The access token could not be created.")
-		return
+		return nil, err
 	}
-	response := map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 300}
+	expiry, jti := time.Unix(now.Add(ttl).Unix(), 0), uuid.NewString()
+	access, err := identity.Sign(privateKey, kid, identity.Claims{Issuer: s.app.Issuer(), Subject: userID, Audience: []string{s.app.ApplicationAudience(applicationID)}, ExpiresAt: expiry.Unix(), IssuedAt: now.Unix(), NotBefore: now.Add(-5 * time.Second).Unix(), JWTID: jti, SessionID: sessionID, ApplicationID: applicationID.String(), TokenKind: "access", ActorType: "user", Scope: strings.Join(effective.Scopes, " "), Roles: effective.Roles, Email: email, Locale: locale, EmailVerified: verified, IsOrgVerified: orgVerified, CustomClaims: customClaims, AMR: tokenAMR})
+	if err != nil {
+		return nil, err
+	}
+	if err = registerAccessToken(r.Context(), tx, applicationID, "user", userID, jti, expiry); err != nil {
+		return nil, err
+	}
+	response := map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": int(ttl.Seconds())}
 	if refresh != "" {
 		response["refresh_token"] = refresh
 	}
-	kernel.WriteJSON(w, 200, response)
+	return response, nil
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
@@ -1064,7 +1162,7 @@ func (s *Server) scopes(r *http.Request, applicationID uuid.UUID, userID string)
 }
 
 func (s *Server) userEffectiveAccess(r *http.Request, applicationID uuid.UUID, userID string) (effectiveAccess, error) {
-	rows, err := s.app.DB.Query(r.Context(), `SELECT ro.key,ro.scope,ro.permissions,ra.workspace_id::text
+	rows, err := s.tokenQueryer(r.Context()).Query(r.Context(), `SELECT ro.key,ro.scope,ro.permissions,ra.workspace_id::text
 FROM role_assignments ra JOIN roles ro ON ro.id=ra.role_id
 WHERE ra.application_id=$1 AND ra.user_id=$2 ORDER BY ra.created_at,ra.id`, applicationID, userID)
 	if err != nil {
@@ -1112,7 +1210,7 @@ WHERE ra.application_id=$1 AND ra.user_id=$2 ORDER BY ra.created_at,ra.id`, appl
 	if err = s.addDirectGrantScopes(r, applicationID, userID, "", set, &provenance); err != nil {
 		return effectiveAccess{}, err
 	}
-	owned, err := s.app.DB.Query(r.Context(), `SELECT id::text FROM workspaces
+	owned, err := s.tokenQueryer(r.Context()).Query(r.Context(), `SELECT id::text FROM workspaces
 WHERE application_id=$1 AND owner_user_id=$2 AND deleted_at IS NULL ORDER BY id`, applicationID, userID)
 	if err == nil {
 		defer owned.Close()
@@ -1162,7 +1260,12 @@ func (s *Server) clientScopes(r *http.Request, applicationID uuid.UUID, clientID
 }
 
 func (s *Server) clientEffectiveAccess(r *http.Request, applicationID uuid.UUID, clientID string) (effectiveAccess, error) {
-	rows, err := s.app.DB.Query(r.Context(), `SELECT ro.key,ro.scope,ro.permissions,ra.workspace_id::text
+	q := s.tokenQueryer(r.Context())
+	var clientDatabaseID string
+	if err := q.QueryRow(r.Context(), `SELECT id FROM clients WHERE application_id=$1 AND client_id=$2 AND disabled_at IS NULL`, applicationID, clientID).Scan(&clientDatabaseID); err != nil {
+		return effectiveAccess{}, err
+	}
+	rows, err := q.Query(r.Context(), `SELECT ro.key,ro.scope,ro.permissions,ra.workspace_id::text
 FROM clients c JOIN role_assignments ra ON ra.client_id=c.id AND ra.application_id=c.application_id
 JOIN roles ro ON ro.id=ra.role_id AND ro.application_id=ra.application_id
 WHERE c.application_id=$1 AND c.client_id=$2 AND c.disabled_at IS NULL ORDER BY ra.created_at,ra.id`, applicationID, clientID)
@@ -1173,10 +1276,6 @@ WHERE c.application_id=$1 AND c.client_id=$2 AND c.disabled_at IS NULL ORDER BY 
 	set := map[string]struct{}{}
 	provenance := []scopeProvenance{}
 	roles := emptyRoleClaims()
-	var clientDatabaseID string
-	if err = s.app.DB.QueryRow(r.Context(), `SELECT id FROM clients WHERE application_id=$1 AND client_id=$2 AND disabled_at IS NULL`, applicationID, clientID).Scan(&clientDatabaseID); err != nil {
-		return effectiveAccess{}, err
-	}
 	for rows.Next() {
 		var roleKey, roleScope string
 		var permissions []string
@@ -1234,7 +1333,7 @@ WHERE c.application_id=$1 AND c.client_id=$2 AND c.disabled_at IS NULL ORDER BY 
 }
 
 func (s *Server) addDirectGrantScopes(r *http.Request, applicationID uuid.UUID, userID, clientID string, set map[string]struct{}, provenance *[]scopeProvenance) error {
-	rows, err := s.app.DB.Query(r.Context(), `SELECT id::text,permission,canonical_scope,workspace_id::text FROM permission_grants
+	rows, err := s.tokenQueryer(r.Context()).Query(r.Context(), `SELECT id::text,permission,canonical_scope,workspace_id::text FROM permission_grants
 WHERE application_id=$1 AND user_id IS NOT DISTINCT FROM NULLIF($2,'')::uuid
 AND client_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND revoked_at IS NULL ORDER BY created_at,id`, applicationID, userID, clientID)
 	if err != nil {

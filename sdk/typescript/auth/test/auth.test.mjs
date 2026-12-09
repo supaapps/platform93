@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   BFFCookieSessionAdapter,
   BrowserSessionAuthorizationStateStore,
+  BrowserStorageTokenStore,
   ExternalAuthRecoveryError,
   MemoryAuthorizationStateStore,
   MemoryTokenStore,
@@ -19,6 +20,112 @@ const recoveryAuth = (fetch, authorizationStateStore = new MemoryAuthorizationSt
   baseUrl: "https://platform93.test", applicationId, fetch, authorizationStateStore, channelName: false, adapter,
 });
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+
+test("stale authorization renews once, replays the same request, and keeps the session on 403", async () => {
+  const requests = [];
+  let renewals = 0;
+  const auth = recoveryAuth(async (url, init) => {
+    if (String(url).endsWith("/auth/password/sign-in")) return Response.json(tokens("old"));
+    if (String(url).endsWith("/auth/token/refresh")) {
+      renewals++;
+      assert.equal(JSON.parse(init.body).refresh_token, "refresh-old");
+      assert.match(JSON.parse(init.body).attempt_id, /^[0-9a-f-]{36}$/);
+      return Response.json(tokens("fresh"));
+    }
+    requests.push(init);
+    if (init.headers.Authorization === "Bearer access-old") {
+      return Response.json({ code: "authorization_stale", status: 401 }, { status: 401 });
+    }
+    return Response.json({ code: "application_permission_required", status: 403 }, { status: 403 });
+  });
+  await auth.signIn({ email: "fixture@example.test", password: "example" });
+  const call = () => auth.client.request("POST", "/example", { reason: "unchanged" }, { idempotencyKey: "stable-key" });
+  const denied = (error) => error.problem?.code === "application_permission_required";
+  await Promise.all([assert.rejects(call(), denied), assert.rejects(call(), denied)]);
+  assert.equal(renewals, 1);
+  assert.equal(requests.length, 4);
+  assert.equal(new Set(requests.map((request) => request.body)).size, 1);
+  assert.ok(requests.every((request) => request.headers["Idempotency-Key"] === "stable-key"));
+  assert.equal(auth.snapshot().accessToken, "access-fresh");
+});
+
+test("a temporary refresh failure retains the credential and refresh attempt", async () => {
+  const attempts = [];
+  const store = new MemoryTokenStore();
+  await store.saveRefreshToken("refresh-original");
+  const auth = recoveryAuth(async (url, init) => {
+    assert.ok(String(url).endsWith("/auth/token/refresh"));
+    attempts.push(JSON.parse(init.body));
+    if (attempts.length === 1) return Response.json({ code: "refresh_failed", status: 503 }, { status: 503 });
+    return Response.json(tokens("recovered"));
+  }, undefined, "application", new TokenStoreSessionAdapter(store));
+  await assert.rejects(auth.refresh());
+  assert.equal(await store.loadRefreshToken(), "refresh-original");
+  assert.equal(await auth.refresh(), "access-recovered");
+  assert.deepEqual(attempts[0], attempts[1]);
+});
+
+test("tabs sharing a store can recover the same committed refresh after a lost response", async () => {
+  const entries = new Map();
+  const storage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: (key) => entries.delete(key),
+  };
+  const first = new BrowserStorageTokenStore(storage);
+  const second = new BrowserStorageTokenStore(storage);
+  await first.saveRefreshToken("refresh-original");
+  const attempts = [];
+  const fetch = async (url, init) => {
+    assert.ok(String(url).endsWith("/auth/token/refresh"));
+    attempts.push(JSON.parse(init.body));
+    if (attempts.length === 1) throw new TypeError("response lost");
+    return Response.json(tokens("recovered"));
+  };
+  const a = recoveryAuth(fetch, undefined, "application", new TokenStoreSessionAdapter(first));
+  const b = recoveryAuth(fetch, undefined, "application", new TokenStoreSessionAdapter(second));
+  await assert.rejects(a.refresh(), /response lost/);
+  assert.equal(await b.refresh(), "access-recovered");
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(await first.loadRefreshToken(), "refresh-recovered");
+  assert.equal(entries.size, 1);
+});
+
+test("sign-in in another tab restores the shared session", async (t) => {
+  const entries = new Map();
+  const storage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: (key) => entries.delete(key),
+  };
+  const channelName = `p93-test:${crypto.randomUUID()}`;
+  const authTab = () => new Platform93Auth({
+    baseUrl: "https://platform93.test",
+    applicationId: "application",
+    channelName,
+    adapter: new TokenStoreSessionAdapter(new BrowserStorageTokenStore(storage)),
+    fetch: async (url, init) => {
+      if (String(url).endsWith("/auth/password/sign-in")) return Response.json(tokens("shared"));
+      assert.ok(String(url).endsWith("/auth/token/refresh"));
+      assert.equal(JSON.parse(init.body).refresh_token, "refresh-shared");
+      return Response.json(tokens("second-tab"));
+    },
+  });
+  const a = authTab();
+  const b = authTab();
+  t.after(() => { a.destroy(); b.destroy(); });
+  const restored = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("second tab did not restore its session")), 2_000);
+    b.addEventListener("change", () => {
+      if (b.snapshot().status === "authenticated") {
+        clearTimeout(timer);
+        resolve(b.snapshot().accessToken);
+      }
+    });
+  });
+  await a.signIn({ email: "fixture@example.test", password: "example" });
+  assert.equal(await restored, "access-second-tab");
+});
 
 test("email invitation acceptance requires independent proof and retains PKCE", async () => {
   const requests=[];

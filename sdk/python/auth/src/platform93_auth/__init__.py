@@ -1,4 +1,5 @@
 from .verifier import Claims, Verifier
+from .revocation import AccessTokenStatusError, RevocationVerifier
 from .administration import ApplicationAdministrationClient, ManagedUserCreate, ManagedUserUpdate
 from .resource_models import OAuthResource, ResourceCapability, OAuthConnection, ResourceAccessCheckRequest, ResourceAccessCheckResponse
 from .resources import capability_scope, protected_resource_metadata, resource_challenge
@@ -21,6 +22,7 @@ from .machine import (
 )
 
 __all__ = [
+    "AccessTokenStatusError", "RevocationVerifier",
     "ApplicationAdministrationClient", "ManagedUserCreate", "ManagedUserUpdate",
     "OAuthResource", "ResourceCapability", "OAuthConnection", "ResourceAccessCheckRequest", "ResourceAccessCheckResponse",
     "capability_scope", "protected_resource_metadata", "resource_challenge",

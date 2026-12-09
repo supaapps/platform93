@@ -23,7 +23,7 @@ func (s *Server) allowAuthAttempt(w http.ResponseWriter, r *http.Request, flow, 
 	for _, bucket := range keys {
 		var attempts int
 		var expiresAt time.Time
-		err := s.app.DB.QueryRow(r.Context(), `INSERT INTO auth_rate_limits(bucket_digest,attempts,window_started_at,expires_at)
+		err := s.tokenQueryer(r.Context()).QueryRow(r.Context(), `INSERT INTO auth_rate_limits(bucket_digest,attempts,window_started_at,expires_at)
 VALUES($1,1,now(),now()+$2::interval) ON CONFLICT(bucket_digest) DO UPDATE SET
 attempts=CASE WHEN auth_rate_limits.expires_at<=now() THEN 1 ELSE auth_rate_limits.attempts+1 END,
 window_started_at=CASE WHEN auth_rate_limits.expires_at<=now() THEN now() ELSE auth_rate_limits.window_started_at END,

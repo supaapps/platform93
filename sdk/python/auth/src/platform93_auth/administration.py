@@ -1,9 +1,10 @@
 """Application administration using the caller's user or scoped machine token."""
+import json
 from collections.abc import Callable
 from typing import Literal, NotRequired, TypedDict, cast
 from urllib.parse import quote
 import httpx
-from .machine import User, UserPage, InvitationInput, Invitation, InvitationPage
+from .machine import User, UserPage, InvitationInput, Invitation, InvitationPage, _stale_response
 
 
 class ManagedUserCreate(TypedDict):
@@ -78,11 +79,13 @@ UserAction = Literal["suspend", "restore", "verify-email", "unverify-email", "ve
 
 
 class ApplicationAdministrationClient:
-    def __init__(self, base_url: str, application_id: str, access_token: Callable[[], str], *, client: httpx.Client | None = None):
+    def __init__(self, base_url: str, application_id: str, access_token: Callable[[], str], *,
+                 client: httpx.Client | None = None, renew_stale_token: Callable[[str], str] | None = None):
         self.base_url = base_url.rstrip("/")
         self.application_id = application_id
         self.access_token = access_token
         self.client = client or httpx.Client(timeout=30.0)
+        self.renew_stale_token = renew_stale_token
 
     def list_users(self, query: str = "", cursor: str = "", limit: int = 20) -> UserPage:
         return cast(UserPage, self._request("GET", "/users", params={"query": query, "cursor": cursor, "limit": str(limit)}))
@@ -138,11 +141,19 @@ class ApplicationAdministrationClient:
         self._request("DELETE", f"/invitations/{quote(invitation_id, safe='')}", {"reason": reason}, etag=etag)
 
     def _request(self, method: str, path: str, body: dict[str, object] | None = None, *, key: str | None = None, etag: str | None = None, params: dict[str, str] | None = None) -> dict[str, object]:
-        headers = {"Accept": "application/json", "Authorization": f"Bearer {self.access_token()}"}
+        token = self.access_token()
+        headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
         if key is not None:
             headers["Idempotency-Key"] = key
         if etag is not None:
             headers["If-Match"] = etag
-        response = self.client.request(method, f"{self.base_url}/v1/applications/{quote(self.application_id, safe='')}{path}", json=body, params=params, headers=headers)
+        content = None if body is None else json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
+        if content is not None:
+            headers["Content-Type"] = "application/json"
+        url = f"{self.base_url}/v1/applications/{quote(self.application_id, safe='')}{path}"
+        response = self.client.request(method, url, content=content, params=params, headers=headers)
+        if self.renew_stale_token is not None and _stale_response(response):
+            headers["Authorization"] = f"Bearer {self.renew_stale_token(token)}"
+            response = self.client.request(method, url, content=content, params=params, headers=headers)
         response.raise_for_status()
         return response.json() if response.content else {}
