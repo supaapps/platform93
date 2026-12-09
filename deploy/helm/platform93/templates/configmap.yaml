@@ -6,7 +6,6 @@ metadata:
     {{- include "platform93.labels" . | nindent 4 }}
 data:
   PLATFORM93_PUBLIC_URL: {{ .Values.publicUrl | quote }}
-  PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS: {{ .Values.requireTrackedAccessTokens | default false | quote }}
   PLATFORM93_LISTEN_ADDRESS: ":8093"
   PLATFORM93_MASTER_KEY_FILE: /run/platform93/master-key
   PLATFORM93_METRICS_LISTEN_ADDRESS: ":9090"
