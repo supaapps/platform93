@@ -414,6 +414,11 @@ test("validates public configuration and applies internal application policy", a
   await chooseSelect(page.getByLabel("Registration"), "invite_only");
   await page.getByLabel("Personal API keys").check();
   await page.getByLabel("Platform user delegation").check();
+  const tokenLifetime = page.getByLabel("Access token lifetime (seconds)");
+  await expect(tokenLifetime).toHaveValue("300");
+  await tokenLifetime.fill("59");
+  await expect.poll(() => tokenLifetime.evaluate((input) => (input as HTMLInputElement).validity.rangeUnderflow)).toBe(true);
+  await tokenLifetime.fill("120");
   await page.getByRole("button", { name: "Save access policy" }).click();
   await expect.poll(() => internalUpdate).toEqual({
     registration_mode: "invite_only",
@@ -424,6 +429,7 @@ test("validates public configuration and applies internal application policy", a
     user_invitations_enabled: false,
     resource_authorization_enabled: false,
     custom_token_claim_keys: [],
+    access_token_ttl_seconds: 120,
   });
   expect(internalIfMatch).toBe('"v2"');
   await expect(page.locator(".toast-success")).toContainText("Application access policy saved and enforced.");
