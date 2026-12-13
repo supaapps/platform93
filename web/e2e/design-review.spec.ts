@@ -17,6 +17,32 @@ const account = { id: id(9), email: "owner@example.test", display_name: "Jamie T
 const methods = { email_code: true, magic_link: true, password: true, providers: ["google", "apple", "microsoft", "facebook", "linkedin"] };
 const applicationRoute = (section: string, resource: string) => `/?context=application&organization_id=${org.id}&application_id=${app.id}&section=${section}&resource=${resource}`;
 
+test("daily activity compares apps and changes ranges", async ({ page }) => {
+  await mock(page);
+  await page.route("**/v1/control/daily-statistics*", route => route.fulfill({ json: {
+    tracking_started_at: "2026-01-03T11:00:00Z",
+    items: [app, { id: id(10), name: "Second app" }].flatMap((a, index) =>
+      Array.from({ length: 28 }, (_, i) => ({
+        day: "2026-01-" + String(i + 1).padStart(2, "0"), application_id: a.id, name: a.name,
+        active: i + index, signups: 1
+      })))
+  } }));
+  await page.goto("/?context=platform&section=overview");
+  const panel = page.getByRole("region", { name: "Daily activity" });
+  await expect(panel.getByRole("button", { name: /Daily active users 55 today/ })).toBeVisible();
+  await expect(panel.locator(".recharts-line-curve")).toHaveCount(2);
+  await panel.getByLabel("About activity metrics").click();
+  await expect(panel.getByText(/including background refreshes/)).toBeVisible();
+  await panel.getByLabel("About activity metrics").click();
+  await panel.getByText("Daily counts by application").click();
+  await expect(panel.locator("tbody tr")).toHaveCount(56);
+  await panel.getByRole("button", { name: "7 days" }).click();
+  await expect(panel.locator("tbody tr")).toHaveCount(14);
+  await panel.getByRole("button", { name: /New signups 2 today/ }).click();
+  await panel.getByRole("button", { name: /Second app/ }).click();
+  await expect(panel.locator(".recharts-line-curve")).toHaveCount(1);
+});
+
 async function mock(page: Page, mode: "admin" | "login" | "setup" = "admin") {
   await page.route("**/version", (route) => route.fulfill({ json: { version: "0.3.0" } }));
   await page.route("https://api.github.com/**", (route) => route.fulfill({ json: { tag_name: "v0.3.0", draft: false, prerelease: false } }));
@@ -83,7 +109,7 @@ test("overview counts and resource rows explain records rather than repeat UUIDs
   await expect(page.getByLabel("Example Studio usage")).toContainText("1 active apps");
   await expect(page.getByLabel("Example Studio usage")).toContainText("128 users");
   await page.goto(`/?context=organization&organization_id=${org.id}&section=overview`);
-  await expect(page.locator(".application-list")).toContainText("128 active users");
+  await expect(page.locator(".application-list")).toContainText("128 enabled accounts");
   await expect(page.locator(".application-list")).toContainText("12 workspaces");
   expect(requests.filter((path) => path.endsWith("/policy") || path.endsWith("/statistics"))).toEqual([]);
   await page.goto(applicationRoute("audit", "audit-logs"));

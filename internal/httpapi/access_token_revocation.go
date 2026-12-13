@@ -44,8 +44,13 @@ func lockTokenIssuance(ctx context.Context, tx pgx.Tx, app uuid.UUID) error {
 }
 
 func registerAccessToken(ctx context.Context, tx pgx.Tx, app uuid.UUID, kind, subject, jti string, expiry time.Time) error {
-	_, err := tx.Exec(ctx, `INSERT INTO application_access_tokens(application_id,jti,subject_type,subject_id,authorization_state,expires_at)
-VALUES($1,$2,$3,$4,p93_access_token_state($1,$3,$4),$5)`, app, jti, kind, subject, expiry)
+	_, err := tx.Exec(ctx, `WITH issued AS (
+INSERT INTO application_access_tokens(application_id,jti,subject_type,subject_id,authorization_state,expires_at)
+VALUES($1,$2,$3,$4,p93_access_token_state($1,$3,$4),$5)
+RETURNING application_id,subject_type,subject_id)
+INSERT INTO daily_user_activity(application_id,day,user_id)
+SELECT application_id,(now() AT TIME ZONE 'UTC')::date,subject_id FROM issued WHERE subject_type='user'
+ON CONFLICT DO NOTHING`, app, jti, kind, subject, expiry)
 	return err
 }
 

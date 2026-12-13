@@ -12,6 +12,12 @@ import (
 // events in the same transaction as the state marker.
 func RunLifecycleSweep(ctx context.Context, app *platform.App) error {
 	if _, err := app.DB.Exec(ctx, `WITH expired AS (
+SELECT ctid FROM daily_user_activity WHERE day < (now() AT TIME ZONE 'UTC')::date - 27
+ORDER BY day LIMIT 5000 FOR UPDATE SKIP LOCKED)
+DELETE FROM daily_user_activity a USING expired e WHERE a.ctid=e.ctid`); err != nil {
+		return err
+	}
+	if _, err := app.DB.Exec(ctx, `WITH expired AS (
 SELECT application_id,jti FROM application_access_tokens WHERE expires_at<=now()-interval '30 seconds'
 ORDER BY expires_at LIMIT 5000 FOR UPDATE SKIP LOCKED)
 DELETE FROM application_access_tokens t USING expired e WHERE (t.application_id,t.jti)=(e.application_id,e.jti)`); err != nil {

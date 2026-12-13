@@ -623,6 +623,19 @@ export type Application = {
     updated_at?: string;
 };
 
+export type DailyStatistics = {
+    tracking_started_at: string;
+    items: Array<DailyApplicationCounts>;
+};
+
+export type DailyApplicationCounts = {
+    application_id: string;
+    name: string;
+    day: string;
+    signups: number;
+    active: number;
+};
+
 export type ApplicationStatistics = {
     users: {
         total: number;
@@ -5658,6 +5671,26 @@ export type ListApplicationReferenceLabelsResponses = {
 };
 
 export type ListApplicationReferenceLabelsResponse = ListApplicationReferenceLabelsResponses[keyof ListApplicationReferenceLabelsResponses];
+
+export type GetDailyStatisticsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        days?: 7 | 28;
+        organization_id?: string;
+        application_id?: string;
+    };
+    url: '/v1/control/daily-statistics';
+};
+
+export type GetDailyStatisticsResponses = {
+    /**
+     * Daily application account creation and authentication activity in UTC, including today. Omit both IDs for installation scope.
+     */
+    200: DailyStatistics;
+};
+
+export type GetDailyStatisticsResponse = GetDailyStatisticsResponses[keyof GetDailyStatisticsResponses];
 
 export type GetApplicationStatisticsData = {
     body?: never;

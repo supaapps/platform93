@@ -94,6 +94,10 @@ test("creates and renames organization and application boundaries", async ({ pag
   await expect(page.locator(".context-header")).toContainText("Second Organization");
 
   await chooseSelect(page.getByLabel("Access context"), `organization:${organizationID}`);
+  await expect(page.getByLabel("Organization name")).toHaveCount(0);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/section=settings/);
+  await page.reload();
   await page.getByLabel("Organization name").fill("Renamed Organization");
   await page.getByRole("button", { name: "Rename organization" }).click();
   await expect(page.locator(".toast-success")).toContainText("Organization renamed.");
@@ -770,7 +774,7 @@ test("bootstraps a clean installation and creates its first application", async 
   await expect(page.locator(".context-header").getByText("Development", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/context=application.*application_id=/);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(page.getByText("Active users")).toBeVisible();
+  await expect(page.getByText("Enabled accounts")).toBeVisible();
   await expect(page.getByText("Events / 24h")).toBeVisible();
   await expect(page.getByRole("link", { name: "Platform users", exact: true })).toHaveCount(0);
   await expectNoSeriousAccessibilityViolations(page);
@@ -829,7 +833,7 @@ test("bootstraps a clean installation and creates its first application", async 
   await page.getByRole("button", { name: "Refresh metrics", exact: true }).click();
   await sessionRefresh;
   await statisticsReload;
-  await expect(page.getByText("Active users")).toBeVisible();
+  await expect(page.getByText("Enabled accounts")).toBeVisible();
 
   await chooseSelect(page.getByLabel("Access context"), { label: "Platform93 Test" });
   await page.getByPlaceholder("Application name").fill("Testing");

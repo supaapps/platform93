@@ -89,6 +89,7 @@ func New(app *platform.App, adminAssets string) http.Handler {
 			r.Delete("/control/auth/identities/{identity_id}", s.unlinkControlUserIdentity)
 			r.Delete("/control/auth/sessions/{session_id}", s.revokeControlUserSession)
 			r.Post("/control/auth/logout-all", s.logoutAllControlUserSessions)
+			r.Get("/control/daily-statistics", s.dailyStatistics)
 			r.Get("/control/organizations", s.listOrganizations)
 			r.Get("/control/installation/management-api", s.getManagementAPIStatus)
 			r.Patch("/control/installation/management-api", s.updateManagementAPIStatus)

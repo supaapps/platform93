@@ -1,5 +1,6 @@
 "use client";
 import { Toggle } from "./ui/toggle";
+import { DailyActivity } from "./daily-activity";
 import { SelectControl } from "./ui/select";
 import { CredentialNoticeProvider, useCredentialNotice, clearCredentialNotices } from "./credential-notice";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -160,6 +161,7 @@ const platformModules: NavigationModule[] = [
 ];
 const organizationModules: NavigationModule[] = [
   { label: "Overview", group: "Organization" },
+  { label: "Settings", group: "Organization" },
   { label: "Platform users", group: "Access" },
   { label: "Sessions", group: "Access" },
   { label: "Policy", group: "Governance" },
@@ -1063,6 +1065,14 @@ function Workspace({
   }
   if (!application && ["Platform users", "Policy", "Email", "Management API", "Sessions", "Identity"].includes(section))
     return <ControlPlane organization={organization} section={section} installationRole={installationRole} setMessage={setMessage} />;
+  if (!application && organization && section === "Settings")
+    return <OrganizationSettings key={organization.id} organization={organization} setMessage={setMessage}
+      reloadBoundaries={reloadBoundaries}
+      onOrganizationChanged={(updated) => {
+        setOrganization(updated);
+        setOrganizations(organizations.map((item) => item.id === updated.id ? updated : item));
+      }}
+    />;
   if (!application && section === "Providers")
     return <ProviderSettings basePath={organization ? `/v1/control/organizations/${organization.id}` : "/v1/control/installation"} scope={organization ? "organization" : "installation"} setMessage={setMessage} />;
   if (!application)
@@ -1074,6 +1084,7 @@ function Workspace({
             ? "Applications are independent identity and integration boundaries inside this organization. Select one to manage its users, billing, and delivery."
             : "Organizations group applications and control-plane access. Applications are the identity, billing, entitlement, and delivery boundary used by other apps."}
         />
+        {section === "Overview" && (organization || installationRole) && <DailyActivity key={organization?.id ?? "installation"} scope={organization ? "organization_id=" + organization.id : ""} load={loadActivity} />}
         {organization ? <OrganizationUsage key={organization.id} organization={organization} /> : <div className="list-hints"><span><strong>{organizations.length}</strong> accessible organizations</span></div>}
         {organization ? (
           <ApplicationPicker
@@ -1081,10 +1092,6 @@ function Workspace({
             setApplication={setApplication}
             setMessage={setMessage}
             reloadBoundaries={reloadBoundaries}
-            onOrganizationChanged={(updated) => {
-              setOrganization(updated);
-              setOrganizations(organizations.map((item) => item.id === updated.id ? updated : item));
-            }}
           />
         ) : organizations.length === 0 ? (
           <Onboarding
@@ -2251,7 +2258,7 @@ function OrganizationUsage({ organization }: { organization: Organization }) {
 
 function ApplicationUsage({ application }: { application: Application }) {
   const counts = application.usage;
-  return <div className="list-hints">{counts ? <><span><strong>{counts.users}</strong> active users</span><span><strong>{counts.workspaces}</strong> workspaces</span></> : <span>Usage unavailable</span>}</div>;
+  return <div className="list-hints">{counts ? <><span><strong>{counts.users}</strong> enabled accounts</span><span><strong>{counts.workspaces}</strong> workspaces</span></> : <span>Usage unavailable</span>}</div>;
 }
 
 function OrganizationCreator({ onCreated, setMessage }: { onCreated: (organization: Organization) => void; setMessage: (value: string) => void }) {
@@ -2277,6 +2284,8 @@ function OrganizationCreator({ onCreated, setMessage }: { onCreated: (organizati
   </section>;
 }
 
+const loadActivity = (path: string) => api.request<import("./daily-activity").Statistics>("GET", path);
+
 function Dashboard({ application }: { application: Application }) {
   const [statistics, setStatistics] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState("");
@@ -2300,9 +2309,10 @@ function Dashboard({ application }: { application: Application }) {
         help="This application is an isolated identity and integration boundary. Its users, workspaces, catalog, billing, entitlements, providers, and events are scoped independently."
         action={<IconButton label="Refresh metrics" icon="refresh" loading={loading} onClick={() => setRefresh((value) => value + 1)} />}
       />
+      <DailyActivity key={application.id} scope={"application_id=" + application.id} load={loadActivity} refresh={refresh} />
       <section className="metric-grid">
         <article>
-          <span>Active users</span>
+          <span>Enabled accounts</span>
           <strong>{statistics ? String(users?.active ?? 0) : "..."}</strong>
           <p>{statistics ? `${String(users?.suspended ?? 0)} suspended` : "Loading identity counts"}</p>
         </article>
@@ -2486,16 +2496,53 @@ function ApplicationConfigurationSettings({ application, setMessage, onChanged }
   </section>;
 }
 
-function ApplicationPicker({ organization, setApplication, setMessage, reloadBoundaries, onOrganizationChanged }: {
+function OrganizationSettings({ organization, setMessage, reloadBoundaries, onOrganizationChanged }: {
   organization: Organization;
-  setApplication: (value: Application) => void;
   setMessage: (value: string) => void;
   reloadBoundaries: () => Promise<void>;
   onOrganizationChanged: (value: Organization) => void;
 }) {
+  const [renaming, setRenaming] = useState(false);
+  async function renameOrganization(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setRenaming(true);
+    const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
+    try {
+      await api.request("PATCH", `/v1/control/organizations/${organization.id}`, { name }, { headers: { "If-Match": `"v${Number(organization.version ?? 1).toString(16)}"` } });
+      onOrganizationChanged({ ...organization, name, version: Number(organization.version ?? 1) + 1 });
+      setMessage("Organization renamed.");
+      await reloadBoundaries();
+    } catch (error) {
+      setMessage(readError(error));
+    } finally {
+      setRenaming(false);
+    }
+  }
+
+  return (
+    <section className="boundary-settings">
+      <div>
+        <p className="eyebrow">Organization identity</p>
+        <h3>Name and stable key</h3>
+        <p>Renaming changes only the display name. The slug stays the same for integrations.</p>
+      </div>
+      <form onSubmit={(event) => void renameOrganization(event)}>
+        <label>Organization name<input required maxLength={255} name="name" defaultValue={organization.name} /></label>
+        <label>Stable slug<input disabled value={organization.slug} /></label>
+        <button disabled={renaming}>{renaming ? "Renaming..." : "Rename organization"}</button>
+      </form>
+    </section>
+  );
+}
+
+function ApplicationPicker({ organization, setApplication, setMessage, reloadBoundaries }: {
+  organization: Organization;
+  setApplication: (value: Application) => void;
+  setMessage: (value: string) => void;
+  reloadBoundaries: () => Promise<void>;
+}) {
   const [applications, setApplications] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
-  const [renaming, setRenaming] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [applicationAction, setApplicationAction] = useState("");
   useEffect(() => {
@@ -2521,22 +2568,6 @@ function ApplicationPicker({ organization, setApplication, setMessage, reloadBou
     } catch (error) { setMessage(readError(error)); }
   }
 
-  async function renameOrganization(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setRenaming(true);
-    const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
-    try {
-      await api.request("PATCH", `/v1/control/organizations/${organization.id}`, { name }, { headers: { "If-Match": `"v${Number(organization.version ?? 1).toString(16)}"` } });
-      onOrganizationChanged({ ...organization, name, version: Number(organization.version ?? 1) + 1 });
-      setMessage("Organization renamed.");
-      await reloadBoundaries();
-    } catch (error) {
-      setMessage(readError(error));
-    } finally {
-      setRenaming(false);
-    }
-  }
-
   async function setApplicationRetirement(applicationID: string, restore: boolean) {
     const actionKey = `${restore ? "restore" : "archive"}-${applicationID}`;
     setApplicationAction(actionKey);
@@ -2551,7 +2582,6 @@ function ApplicationPicker({ organization, setApplication, setMessage, reloadBou
 
   return <section className="boundary-picker">
     <div className="picker-head"><div><p className="eyebrow">ORGANIZATION</p><h3>{organization.name}</h3></div></div>
-    <section className="boundary-settings"><div><p className="eyebrow">ORGANIZATION SETTINGS</p><h3>Identity</h3><p>The slug remains stable for application configuration. Renaming changes only the display name.</p></div><form onSubmit={(event) => void renameOrganization(event)}><label>Organization name<input required maxLength={255} name="name" defaultValue={organization.name} /></label><label>Stable slug<input disabled value={organization.slug} /></label><button disabled={renaming}>{renaming ? "Renaming..." : "Rename organization"}</button></form></section>
     {loading ? <div className="empty">Loading applications...</div> : <div className="application-list">{applications.map((item) => <article className={item.retired_at ? "retired" : ""} key={item.id}><div><strong>{item.name}</strong><small>{item.retired_at ? "Retired application" : item.slug}</small>{!item.retired_at && <ApplicationUsage application={item} />}</div><ActionGroup label={`${item.name} application actions`}>
       {!item.retired_at && <IconButton label={`Open ${item.name}`} icon="open" href={routeHref({ context: "application", application_id: item.id, organization_id: organization.id, section: "overview" }, true)} disabled={applicationAction !== ""} onClick={() => setApplication(item)} />}
       {item.retired_at
