@@ -82,7 +82,10 @@ jobs:
           for TEST in TestCheckoutEligibilityDatabase TestBillingPolicyPostgresConcurrencyAndRecovery TestBillingPolicyPostgresCancellationAndResubscription TestBillingPolicyPostgresSummaryAndStaleGrace TestBillingPolicyPostgresProviderFailures TestBillingPolicyPostgresEligibilityAndArchive TestBillingPolicyPostgresCheckoutExpiration TestBillingPolicyPostgresResolutionAndArchiveRaces TestBillingPolicyPostgresAbandonedPreparationCancellation TestBillingPolicyPostgresResolutionAuthorizationAndAtomicity TestBillingPolicyPostgresUpgradeFromReleasedSchema TestBillingPolicyPostgresCancelBeforeSubscriptionWebhook; do
             jq -e --arg test "$TEST" 'select(.Action == "pass" and .Test == $test)' /tmp/integration-tests.json >/dev/null
           done
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
+      - name: Check reachable Go vulnerabilities
+        run: |
+          jq -L scripts -ne -f scripts/test-govulncheck-policy.jq
+          bash scripts/check-govulncheck.sh
       - run: go run ./cmd/platform93 migrate
       - run: go run github.com/pressly/goose/v3/cmd/goose@v3.24.3 -dir migrations postgres "$PLATFORM93_DATABASE_URL" down
       - run: go run ./cmd/platform93 migrate
