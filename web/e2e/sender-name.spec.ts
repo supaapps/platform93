@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 
 test("edits and resets an app sender without changing inherited SMTP", async ({ page }) => {
+  await page.route("**/v1/control/daily-statistics*", route => route.fulfill({ json: {
+    tracking_started_at: "2026-01-01T00:00:00Z", items: []
+  } }));
   const organizationID = "01900000-0000-7000-8000-000000000201";
   const applicationID = "01900000-0000-7000-8000-000000000202";
   const base = `/v1/control/applications/${applicationID}`;

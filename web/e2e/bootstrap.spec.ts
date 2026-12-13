@@ -7,6 +7,14 @@ async function expectNoSeriousAccessibilityViolations(page: import("@playwright/
   expect(result.violations.filter((violation) => violation.impact === "critical" || violation.impact === "serious")).toEqual([]);
 }
 
+// Mocked sessions cannot authenticate requests against the live test server.
+const dailyStatistics = "**/v1/control/daily-statistics*";
+test.beforeEach(async ({ page }) => {
+  await page.route(dailyStatistics, route => route.fulfill({ json: {
+    tracking_started_at: "2026-01-01T00:00:00Z", items: []
+  } }));
+});
+
 test("consumes a Platform user magic link and removes it from the URL", async ({ page }) => {
   let verification: Record<string, unknown> | undefined;
   await page.route("**/v1/setup/status", (route) => route.fulfill({
@@ -740,6 +748,7 @@ test("bootstraps a clean installation and creates its first application", async 
   const credential = process.env.PLATFORM93_BOOTSTRAP_TOKEN;
   test.skip(!credential, "PLATFORM93_BOOTSTRAP_TOKEN is required for the destructive clean-install scenario");
   if (!credential) return;
+  await page.unroute(dailyStatistics);
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Make the platform yours." })).toBeVisible();
@@ -775,6 +784,7 @@ test("bootstraps a clean installation and creates its first application", async 
   await expect(page).toHaveURL(/context=application.*application_id=/);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(page.getByText("Enabled accounts")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Daily active users 0 today/ })).toBeVisible();
   await expect(page.getByText("Events / 24h")).toBeVisible();
   await expect(page.getByRole("link", { name: "Platform users", exact: true })).toHaveCount(0);
   await expectNoSeriousAccessibilityViolations(page);
