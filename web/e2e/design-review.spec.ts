@@ -38,9 +38,22 @@ test("daily activity compares apps and changes ranges", async ({ page }) => {
   await expect(panel.locator("tbody tr")).toHaveCount(56);
   await panel.getByRole("button", { name: "7 days" }).click();
   await expect(panel.locator("tbody tr")).toHaveCount(14);
+  const swatch = panel.getByRole("button", { name: /Second app/ }).locator("span");
+  const initialColor = await swatch.getAttribute("style");
   await panel.getByRole("button", { name: /New signups 2 today/ }).click();
+  await expect(swatch).toHaveAttribute("style", initialColor!);
   await panel.getByRole("button", { name: /Second app/ }).click();
   await expect(panel.locator(".recharts-line-curve")).toHaveCount(1);
+});
+
+test("missing tracking date leaves the overview usable", async ({ page }) => {
+  await mock(page);
+  await page.route("**/v1/control/daily-statistics*", route => route.fulfill({ json: {
+    tracking_started_at: null, items: []
+  } }));
+  await page.goto("/?context=platform&section=overview");
+  await expect(page.getByText("Activity unavailable.", { exact: false })).toBeVisible();
+  await expect(page.getByLabel("Example Studio usage")).toBeVisible();
 });
 
 async function mock(page: Page, mode: "admin" | "login" | "setup" = "admin") {

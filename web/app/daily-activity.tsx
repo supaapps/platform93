@@ -26,7 +26,9 @@ export function DailyActivity({ scope, load, refresh }: Props) {
     return () => { current = false; window.clearInterval(timer); };
   }, [scope, load, refresh, retry]);
 
-  if (failed) return <p role="status">Activity unavailable. <button onClick={() => setRetry(retry + 1)}>Retry</button></p>;
+  if (failed || (data && !Number.isFinite(Date.parse(data.tracking_started_at)))) {
+    return <p role="status">Activity unavailable. <button onClick={() => setRetry(retry + 1)}>Retry</button></p>;
+  }
   if (!data) return <p role="status">Loading activity...</p>;
   if (!data.items?.length) return null;
   const start = new Date(data.tracking_started_at).toISOString().slice(0, 10);
@@ -50,6 +52,10 @@ export function DailyActivity({ scope, load, refresh }: Props) {
   const ranked = [...apps].sort((a,b) => b[1].total - a[1].total);
   const focus = apps.has(selected) ? selected : "";
   const series = focus ? ranked.filter(([id]) => id === focus) : ranked.slice(0,6);
+  // Keep the palette independent of the metric, rank and selected line.
+  const palette = new Map([...apps.keys()].sort().map((id, i) =>
+    [id, colors[i] ?? `hsl(${(i * 137.508) % 360} 65% 36%)`] as const
+  ));
   const points = dates.map(day => ({
     day, ...Object.fromEntries(series.map(([id, app]) => [id, metric === "active" && day < start ? null : app.values.get(day)?.[metric]]))
   }));
@@ -88,7 +94,7 @@ export function DailyActivity({ scope, load, refresh }: Props) {
         <XAxis dataKey="day" tickFormatter={day => shortDate.format(new Date(day))} minTickGap={20} fontSize={12} />
         <YAxis allowDecimals={false} width={44} fontSize={12} />
         <Tooltip />
-        {series.map(([id,app],i) => <Line key={id} type="linear" dataKey={id} name={label(id,app.name)} stroke={colors[i]} strokeWidth={2.5} dot={{r:3}} isAnimationActive={false} />)}
+        {series.map(([id,app]) => <Line key={id} type="linear" dataKey={id} name={label(id,app.name)} stroke={palette.get(id)} strokeWidth={2.5} dot={{r:3}} isAnimationActive={false} />)}
       </LineChart>
     </ResponsiveContainer>
     {apps.size > 1 && <div className={styles.legend}>
@@ -96,7 +102,7 @@ export function DailyActivity({ scope, load, refresh }: Props) {
       {ranked.map(([id,app]) => {
         const index = series.findIndex(([key]) => key === id);
         return <button key={id} aria-pressed={focus === id} onClick={() => select(id === focus ? "" : id)}>
-          <span style={{background:colors[index] ?? "#bac4d2"}} />{label(id,app.name)} · {app.values.get(lastDay)?.[metric]} today
+          <span style={{background:index < 0 ? "#bac4d2" : palette.get(id)}} />{label(id,app.name)} · {app.values.get(lastDay)?.[metric]} today
         </button>;
       })}
     </div>}

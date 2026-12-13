@@ -1,9 +1,10 @@
 package httpapi
 
 import (
-	"github.com/google/uuid"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestDailyStatisticsPostgres(t *testing.T) {
@@ -20,6 +21,9 @@ func TestDailyStatisticsPostgres(t *testing.T) {
 		return w
 	}
 	get("", 403)
+	other := newApplicationAdministrationFixture(t, []string{"users:read"})
+	get("organization_id="+other.org, 403)
+	get("application_id="+other.app, 403)
 	get("application_id="+uuid.NewString(), 403)
 	get("days=0", 400)
 	get("organization_id="+f.org+"&application_id="+f.app, 400)
@@ -42,4 +46,6 @@ func TestDailyStatisticsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	get("", 200)
+	get("organization_id="+other.org, 200)
+	get("application_id="+other.app, 200)
 }
