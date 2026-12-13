@@ -7,6 +7,14 @@ async function expectNoSeriousAccessibilityViolations(page: import("@playwright/
   expect(result.violations.filter((violation) => violation.impact === "critical" || violation.impact === "serious")).toEqual([]);
 }
 
+// Mocked sessions cannot authenticate requests against the live test server.
+const dailyStatistics = "**/v1/control/daily-statistics*";
+test.beforeEach(async ({ page }) => {
+  await page.route(dailyStatistics, route => route.fulfill({ json: {
+    tracking_started_at: "2026-01-01T00:00:00Z", items: []
+  } }));
+});
+
 test("consumes a Platform user magic link and removes it from the URL", async ({ page }) => {
   let verification: Record<string, unknown> | undefined;
   await page.route("**/v1/setup/status", (route) => route.fulfill({
@@ -94,6 +102,10 @@ test("creates and renames organization and application boundaries", async ({ pag
   await expect(page.locator(".context-header")).toContainText("Second Organization");
 
   await chooseSelect(page.getByLabel("Access context"), `organization:${organizationID}`);
+  await expect(page.getByLabel("Organization name")).toHaveCount(0);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/section=settings/);
+  await page.reload();
   await page.getByLabel("Organization name").fill("Renamed Organization");
   await page.getByRole("button", { name: "Rename organization" }).click();
   await expect(page.locator(".toast-success")).toContainText("Organization renamed.");
@@ -736,6 +748,7 @@ test("bootstraps a clean installation and creates its first application", async 
   const credential = process.env.PLATFORM93_BOOTSTRAP_TOKEN;
   test.skip(!credential, "PLATFORM93_BOOTSTRAP_TOKEN is required for the destructive clean-install scenario");
   if (!credential) return;
+  await page.unroute(dailyStatistics);
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Make the platform yours." })).toBeVisible();
@@ -770,7 +783,8 @@ test("bootstraps a clean installation and creates its first application", async 
   await expect(page.locator(".context-header").getByText("Development", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/context=application.*application_id=/);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(page.getByText("Active users")).toBeVisible();
+  await expect(page.getByText("Enabled accounts")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Daily active users 0 today/ })).toBeVisible();
   await expect(page.getByText("Events / 24h")).toBeVisible();
   await expect(page.getByRole("link", { name: "Platform users", exact: true })).toHaveCount(0);
   await expectNoSeriousAccessibilityViolations(page);
@@ -829,7 +843,7 @@ test("bootstraps a clean installation and creates its first application", async 
   await page.getByRole("button", { name: "Refresh metrics", exact: true }).click();
   await sessionRefresh;
   await statisticsReload;
-  await expect(page.getByText("Active users")).toBeVisible();
+  await expect(page.getByText("Enabled accounts")).toBeVisible();
 
   await chooseSelect(page.getByLabel("Access context"), { label: "Platform93 Test" });
   await page.getByPlaceholder("Application name").fill("Testing");

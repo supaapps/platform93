@@ -1,5 +1,17 @@
 # Upgrades
 
+## Daily activity (migration 00014)
+
+Apply the migration before updating token issuers. The signup index build blocks
+writes to `users` until the migration commits. Schedule a low-traffic window for
+large installations. Activity starts with updated issuers, so the first day and
+any rolling upgrade period can undercount users.
+
+Daily activity counts each application account once per UTC day on ordinary
+sign-in or refresh, including background refreshes. The sweep retains 28 days.
+Signups count all account creations, including later soft-deleted accounts, not
+net growth. Hard deletion removes the account and its activity history.
+
 ## Stripe webhook acknowledgements and retries
 
 Signed unsupported or clearly unrelated events now return HTTP 200 with a typed
