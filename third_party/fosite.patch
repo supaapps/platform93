@@ -1,0 +1,121 @@
+diff --git a/authorize_request_handler.go b/authorize_request_handler.go
+index 675983f..3961826 100644
+--- a/authorize_request_handler.go
++++ b/authorize_request_handler.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -13 +14 @@ import (
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+diff --git a/client.go b/client.go
+index fc14ae0..e3e6da4 100644
+--- a/client.go
++++ b/client.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -7 +8 @@ import (
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+diff --git a/client_authentication.go b/client_authentication.go
+index 82f3c38..fb707c4 100644
+--- a/client_authentication.go
++++ b/client_authentication.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -19 +20 @@ import (
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+diff --git a/client_authentication_jwks_strategy.go b/client_authentication_jwks_strategy.go
+index 8f410a7..3f81a89 100644
+--- a/client_authentication_jwks_strategy.go
++++ b/client_authentication_jwks_strategy.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -16 +17 @@ import (
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+diff --git a/go.mod b/go.mod
+index 95bb543..913fac0 100644
+--- a/go.mod
++++ b/go.mod
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -7 +8 @@ require (
+-	github.com/go-jose/go-jose/v3 v3.0.3
++	github.com/go-jose/go-jose/v4 v4.1.9
+diff --git a/handler/rfc7523/handler.go b/handler/rfc7523/handler.go
+index 4c7767e..3c22c74 100644
+--- a/handler/rfc7523/handler.go
++++ b/handler/rfc7523/handler.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -13,2 +14,2 @@ import (
+-	"github.com/go-jose/go-jose/v3"
+-	"github.com/go-jose/go-jose/v3/jwt"
++	"github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
+@@ -54 +55 @@ func (c *Handler) HandleTokenEndpointRequest(ctx context.Context, request fosite
+-	token, err := jwt.ParseSigned(assertion)
++	token, err := jwt.ParseSigned(assertion, []jose.SignatureAlgorithm{jose.RS256})
+diff --git a/handler/rfc7523/storage.go b/handler/rfc7523/storage.go
+index 5bf008e..d13da1f 100644
+--- a/handler/rfc7523/storage.go
++++ b/handler/rfc7523/storage.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -10 +11 @@ import (
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+diff --git a/internal/oauth2_auth_jwt_storage.go b/internal/oauth2_auth_jwt_storage.go
+index 80c7278..366240f 100644
+--- a/internal/oauth2_auth_jwt_storage.go
++++ b/internal/oauth2_auth_jwt_storage.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -15 +16 @@ import (
+-	jose "github.com/go-jose/go-jose/v3"
++	jose "github.com/go-jose/go-jose/v4"
+diff --git a/storage/memory.go b/storage/memory.go
+index 82fc28c..94a0702 100644
+--- a/storage/memory.go
++++ b/storage/memory.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -12 +13 @@ import (
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+diff --git a/token/jwt/jwt.go b/token/jwt/jwt.go
+index dc7f96e..97f4eff 100644
+--- a/token/jwt/jwt.go
++++ b/token/jwt/jwt.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -17 +18 @@ import (
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+diff --git a/token/jwt/map_claims.go b/token/jwt/map_claims.go
+index 35b722a..dddfd3c 100644
+--- a/token/jwt/map_claims.go
++++ b/token/jwt/map_claims.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -13 +14 @@ import (
+-	jjson "github.com/go-jose/go-jose/v3/json"
++	jjson "github.com/go-jose/go-jose/v4/json"
+diff --git a/token/jwt/token.go b/token/jwt/token.go
+index 2650c03..2887a74 100644
+--- a/token/jwt/token.go
++++ b/token/jwt/token.go
+@@ -0,0 +1 @@
++// Modified by Platform93: use go-jose v4; signed JWT parsing is RS256 only.
+@@ -12,2 +13,2 @@ import (
+-	"github.com/go-jose/go-jose/v3"
+-	"github.com/go-jose/go-jose/v3/jwt"
++	"github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
+@@ -102 +103 @@ func (t *Token) SignedString(k interface{}) (rawToken string, err error) {
+-	rawToken, err = jwt.Signed(signer).Claims(claims).CompactSerialize()
++	rawToken, err = jwt.Signed(signer).Claims(claims).Serialize()
+@@ -166 +167 @@ func ParseWithClaims(rawToken string, claims MapClaims, keyFunc Keyfunc) (*Token
+-	parsedToken, err := jwt.ParseSigned(rawToken)
++	parsedToken, err := jwt.ParseSigned(rawToken, []jose.SignatureAlgorithm{jose.RS256})
