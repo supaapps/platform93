@@ -2,18 +2,20 @@
 
 ## Temporary OAuth dependency patch
 
-The root module replaces only Fosite v0.49.0 with the library subset in
-`third_party/fosite`. The unmodified base is Ory's Apache-2.0 release
-653c812bc40cbda049857b432ad3346f1a53d42d. Review the small
-`third_party/fosite.patch`, not the upstream snapshot, for local changes.
+The root module replaces only Ory Fosite v0.49.0 (Apache-2.0, base
+`653c812bc40cbda049857b432ad3346f1a53d42d`) with a
+[single backport commit](https://github.com/supaapps/fosite/commit/1452ead1bf9ec63b3219d8712afcc22c48377c9d).
+The fork's default branch is not the patch. Use the reviewed commit, never HEAD.
 The patch uses go-jose v4.1.9 instead of v3, updates compact serialization,
 and limits signed JWT parsing to RS256, the algorithm Platform93 supports.
 It does not enable JWT bearer grants or client assertions.
 
-Run `bash scripts/check-fosite-patch.sh` to reconstruct the subset from
-the checksum-pinned release and verify the patch. The snapshot excludes
-upstream tests, integrations and tool-only files. Keep the upstream license
-and modification notices. Do not edit the module cache.
+For a necessary backport, review the fork diff against the release base and
+run `go test -count=1 ./...` in the fork. Resolve the full reviewed commit with
+`go list -m -json github.com/supaapps/fosite@<commit>`, verify the origin hash,
+pin the returned pseudo-version in the version-specific replacement, then run
+`go mod tidy` and `go mod verify`. Commit both go.mod and go.sum. Check for
+unrelated version changes, and repeat the server tests and scans below.
 
 Use the release binaries, image, or build from a full checkout with
 `go build ./cmd/platform93`. Go does not apply dependency replacements
@@ -31,8 +33,8 @@ At each dependency review:
    the application boundary if upstream supports additional algorithms.
 3. Run unfiltered govulncheck, the PostgreSQL race suite, hosted browser
    and Postal login, SDK consumer tests and the image build. Only after
-   verification remove the snapshot, patch, reconstruction script, CI
-   comparison and Docker COPY together. Do not restore advisory exceptions.
+   verification remove the fork pin and its maintenance note. Retain the CI
+   dependency check. Do not restore advisory exceptions.
 
 ## JavaScript
 

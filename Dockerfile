@@ -18,7 +18,6 @@ RUN pnpm build
 FROM golang:1.26.12-bookworm AS backend
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY third_party/fosite third_party/fosite
 RUN go mod download
 COPY cmd cmd
 COPY internal internal
