@@ -9014,6 +9014,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StorageDownload'
+  /.well-known/oauth-authorization-server/oidc:
+    get:
+      operationId: oauthAuthorizationServerMetadata
+      tags:
+        - Identity
+      security: []
+      responses:
+        '200':
+          description: RFC 8414 metadata for the OIDC issuer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OIDCDiscovery'
   /oidc/.well-known/openid-configuration:
     get:
       operationId: oidcDiscovery
@@ -14267,6 +14280,18 @@ components:
           type: boolean
           enum:
             - true
+        token_endpoint_auth_methods_supported:
+          type: array
+          items:
+            type: string
+        response_modes_supported:
+          type: array
+          items:
+            type: string
+        claims_supported:
+          type: array
+          items:
+            type: string
         issuer:
           type: string
           format: uri

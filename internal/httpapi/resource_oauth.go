@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,30 +84,42 @@ EXISTS(SELECT 1 FROM clients WHERE application_id=$1 AND client_id=$2 AND NOT re
 }
 
 type resourceClientMetadata struct {
-	ClientID                string          `json:"client_id"`
-	ClientName              string          `json:"client_name"`
-	RedirectURIs            []string        `json:"redirect_uris"`
-	GrantTypes              []string        `json:"grant_types"`
-	ResponseTypes           []string        `json:"response_types"`
-	TokenEndpointAuthMethod string          `json:"token_endpoint_auth_method"`
-	ClientSecret            json.RawMessage `json:"client_secret,omitempty"`
-	ClientSecretExpiresAt   json.RawMessage `json:"client_secret_expires_at,omitempty"`
+	ClientID                          string          `json:"client_id"`
+	ClientName                        string          `json:"client_name"`
+	RedirectURIs                      []string        `json:"redirect_uris"`
+	GrantTypes                        []string        `json:"grant_types"`
+	ResponseTypes                     []string        `json:"response_types"`
+	TokenEndpointAuthMethod           string          `json:"token_endpoint_auth_method"`
+	TokenEndpointAuthMethodsSupported json.RawMessage `json:"token_endpoint_auth_methods_supported,omitempty"`
+	ClientSecret                      json.RawMessage `json:"client_secret,omitempty"`
+	ClientSecretExpiresAt             json.RawMessage `json:"client_secret_expires_at,omitempty"`
 }
 
 func validateResourceClientMetadata(expected string, metadata resourceClientMetadata) error {
 	u, err := url.Parse(expected)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Path == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || metadata.ClientID != expected || strings.TrimSpace(metadata.ClientName) == "" || len(metadata.ClientName) > 200 || len(metadata.RedirectURIs) < 1 || len(metadata.RedirectURIs) > 16 || metadata.TokenEndpointAuthMethod != "none" || len(metadata.ClientSecret) > 0 || len(metadata.ClientSecretExpiresAt) > 0 {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Path == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || metadata.ClientID != expected || strings.TrimSpace(metadata.ClientName) == "" || len(metadata.ClientName) > 200 || len(metadata.RedirectURIs) < 1 || len(metadata.RedirectURIs) > 16 || len(metadata.ClientSecret) > 0 || len(metadata.ClientSecretExpiresAt) > 0 {
 		return errors.New("invalid published client metadata")
+	}
+	// The plural field advertises choices; the legacy singular field is only
+	// a preference when both are present. Never infer public client support.
+	var methods []string
+	if raw := metadata.TokenEndpointAuthMethodsSupported; raw != nil {
+		if json.Unmarshal(raw, &methods) != nil || slices.Contains(methods, "") {
+			return errors.New("invalid metadata authentication methods")
+		}
+	} else {
+		methods = []string{metadata.TokenEndpointAuthMethod}
+	}
+	if !slices.Contains(methods, "none") {
+		return errors.New("public client authentication not supported")
 	}
 	for _, segment := range strings.Split(u.Path, "/") {
 		if segment == "." || segment == ".." {
 			return errors.New("invalid metadata identity path")
 		}
 	}
-	for _, value := range metadata.GrantTypes {
-		if value != "authorization_code" && value != "refresh_token" {
-			return errors.New("unsupported metadata grant")
-		}
+	if metadata.GrantTypes != nil && !slices.Contains(metadata.GrantTypes, "authorization_code") {
+		return errors.New("metadata must support authorization code")
 	}
 	for _, value := range metadata.ResponseTypes {
 		if value != "code" {
@@ -176,9 +189,10 @@ func (s *Server) persistResourceMetadataClient(ctx context.Context, resource *OA
 	if err := validateResourceClientMetadata(clientID, metadata); err != nil {
 		return err
 	}
-	grants := metadata.GrantTypes
-	if len(grants) == 0 {
-		grants = []string{"authorization_code"}
+	// Advertised extensions are not a grant of authority.
+	grants := []string{"authorization_code"}
+	if slices.Contains(metadata.GrantTypes, "refresh_token") {
+		grants = append(grants, "refresh_token")
 	}
 	tx, err := s.app.DB.Begin(ctx)
 	if err != nil {

@@ -21,7 +21,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path == "/oidc/.well-known/openid-configuration" || r.URL.Path == "/oidc/jwks.json" {
+		if r.URL.Path == "/oidc/.well-known/openid-configuration" || r.URL.Path == "/.well-known/oauth-authorization-server/oidc" || r.URL.Path == "/oidc/jwks.json" {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			if r.Method == http.MethodOptions {
 				w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")

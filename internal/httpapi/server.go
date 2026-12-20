@@ -569,6 +569,7 @@ func New(app *platform.App, adminAssets string) http.Handler {
 	r.Post("/v1/auth/hosted/interactions/{interaction_id}/return", s.hostedReturnExchange)
 	r.Get("/auth/return/{interaction_id}", s.hostedReturn)
 	r.Get("/auth/invitations/{invitation_id}", s.startHostedInvitation)
+	r.Get("/.well-known/oauth-authorization-server/oidc", s.discovery)
 	r.Get("/oidc/.well-known/openid-configuration", s.discovery)
 	r.Get("/oidc/jwks.json", s.jwks)
 	r.With(s.hostedAuthorizationErrors, s.resolveOAuthApplication).Get("/oidc/authorize", s.oauthAuthorizeInteraction)

@@ -39,17 +39,29 @@ func TestResourceOAuthMetadataValidation(t *testing.T) {
 		})
 	}
 	cases := map[string]func(*resourceClientMetadata){
+		"null method entry": func(m *resourceClientMetadata) { m.TokenEndpointAuthMethodsSupported = json.RawMessage(`[null]`) },
+		"mixed null method": func(m *resourceClientMetadata) {
+			m.TokenEndpointAuthMethodsSupported = json.RawMessage(`["none",null]`)
+		},
 		"missing name":            func(m *resourceClientMetadata) { m.ClientName = "" },
 		"published secret":        func(m *resourceClientMetadata) { m.ClientSecret = json.RawMessage(`"not-a-credential"`) },
 		"published secret expiry": func(m *resourceClientMetadata) { m.ClientSecretExpiresAt = json.RawMessage(`0`) },
 		"identity mismatch":       func(m *resourceClientMetadata) { m.ClientID = "https://other.example.test/client.json" },
 		"confidential auth":       func(m *resourceClientMetadata) { m.TokenEndpointAuthMethod = "client_secret_basic" },
 		"missing auth":            func(m *resourceClientMetadata) { m.TokenEndpointAuthMethod = "" },
-		"machine grant":           func(m *resourceClientMetadata) { m.GrantTypes = []string{"client_credentials"} },
-		"implicit response":       func(m *resourceClientMetadata) { m.ResponseTypes = []string{"token"} },
-		"missing redirects":       func(m *resourceClientMetadata) { m.RedirectURIs = nil },
-		"too many redirects":      func(m *resourceClientMetadata) { m.RedirectURIs = make([]string, 17) },
-		"long name":               func(m *resourceClientMetadata) { m.ClientName = strings.Repeat("x", 201) },
+		"plural excludes public": func(m *resourceClientMetadata) {
+			m.TokenEndpointAuthMethodsSupported = json.RawMessage(`["private_key_jwt"]`)
+		},
+		"empty methods":      func(m *resourceClientMetadata) { m.TokenEndpointAuthMethodsSupported = json.RawMessage(`[]`) },
+		"null methods":       func(m *resourceClientMetadata) { m.TokenEndpointAuthMethodsSupported = json.RawMessage(`null`) },
+		"invalid methods":    func(m *resourceClientMetadata) { m.TokenEndpointAuthMethodsSupported = json.RawMessage(`"none"`) },
+		"refresh alone":      func(m *resourceClientMetadata) { m.GrantTypes = []string{"refresh_token"} },
+		"empty grants":       func(m *resourceClientMetadata) { m.GrantTypes = []string{} },
+		"machine grant":      func(m *resourceClientMetadata) { m.GrantTypes = []string{"client_credentials"} },
+		"implicit response":  func(m *resourceClientMetadata) { m.ResponseTypes = []string{"token"} },
+		"missing redirects":  func(m *resourceClientMetadata) { m.RedirectURIs = nil },
+		"too many redirects": func(m *resourceClientMetadata) { m.RedirectURIs = make([]string, 17) },
+		"long name":          func(m *resourceClientMetadata) { m.ClientName = strings.Repeat("x", 201) },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
