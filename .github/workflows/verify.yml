@@ -82,10 +82,16 @@ jobs:
           for TEST in TestCheckoutEligibilityDatabase TestBillingPolicyPostgresConcurrencyAndRecovery TestBillingPolicyPostgresCancellationAndResubscription TestBillingPolicyPostgresSummaryAndStaleGrace TestBillingPolicyPostgresProviderFailures TestBillingPolicyPostgresEligibilityAndArchive TestBillingPolicyPostgresCheckoutExpiration TestBillingPolicyPostgresResolutionAndArchiveRaces TestBillingPolicyPostgresAbandonedPreparationCancellation TestBillingPolicyPostgresResolutionAuthorizationAndAtomicity TestBillingPolicyPostgresUpgradeFromReleasedSchema TestBillingPolicyPostgresCancelBeforeSubscriptionWebhook; do
             jq -e --arg test "$TEST" 'select(.Action == "pass" and .Test == $test)' /tmp/integration-tests.json >/dev/null
           done
-      - name: Check reachable Go vulnerabilities
+      - name: Verify server JOSE dependencies
         run: |
-          jq -L scripts -ne -f scripts/test-govulncheck-policy.jq
-          bash scripts/check-govulncheck.sh
+          go mod verify
+          go list -deps ./cmd/platform93 > "$RUNNER_TEMP/server-deps"
+          grep -Fxq 'github.com/go-jose/go-jose/v4' "$RUNNER_TEMP/server-deps"
+          if grep -E '^github.com/go-jose/go-jose/v3(/|$)' "$RUNNER_TEMP/server-deps"; then
+            echo "::error::The server still depends on go-jose v3"
+            exit 1
+          fi
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
       - run: go run ./cmd/platform93 migrate
       - run: go run github.com/pressly/goose/v3/cmd/goose@v3.24.3 -dir migrations postgres "$PLATFORM93_DATABASE_URL" down
       - run: go run ./cmd/platform93 migrate
@@ -109,7 +115,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm audit --prod --audit-level high
+      - name: Audit production and development dependencies
+        run: pnpm audit --audit-level high
       - run: pnpm --filter @platform93/admin build
 
   integrations:

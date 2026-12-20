@@ -539,13 +539,14 @@ func TestHostedAuthenticationCodeFlow(t *testing.T) {
 		}
 	})
 	if os.Getenv("PLATFORM93_HOSTED_BROWSER_TEST") == "1" {
-		host := httptest.NewServer(router)
-		defer host.Close()
-		app.PublicURL = host.URL
+		host := httptest.NewUnstartedServer(router)
+		app.PublicURL = "http://" + host.Listener.Addr().String()
+		host.Start()
 		command := exec.Command("pnpm", "exec", "playwright", "test", "e2e/hosted-live.spec.ts")
 		command.Dir = filepath.Join("..", "..", "web")
 		command.Env = append(os.Environ(), "PLATFORM93_E2E_URL="+host.URL, "PLATFORM93_HOSTED_CLIENT="+client, "PLATFORM93_HOSTED_EMAIL="+email)
 		output, err := command.CombinedOutput()
+		host.Close()
 		if err != nil {
 			t.Fatalf("live browser: %v\n%s", err, output)
 		}
