@@ -231,6 +231,72 @@ func TestResourceOAuthPostgresInteraction(t *testing.T) {
 	}
 }
 
+func TestResourceOAuthPostgresDiscovery(t *testing.T) {
+	f := newResourceOAuthFixture(t)
+	var previous map[string]any
+	for _, path := range []string{"/oidc/.well-known/openid-configuration", "/.well-known/oauth-authorization-server/oidc"} {
+		w := f.call("GET", path, nil, "", "192.0.2.1")
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Header().Get("Content-Type"))
+		}
+		doc := decodeTestResponse(t, w)
+		if doc["issuer"] != f.app.Issuer() || doc["client_id_metadata_document_supported"] != true ||
+			doc["authorization_response_iss_parameter_supported"] != true ||
+			!reflect.DeepEqual(doc["code_challenge_methods_supported"], []any{"S256"}) ||
+			previous != nil && !reflect.DeepEqual(doc, previous) {
+			t.Fatalf("%s: inconsistent discovery: %v", path, doc)
+		}
+		previous = doc
+	}
+}
+
+func TestResourceOAuthPostgresPublishedGrantIntersection(t *testing.T) {
+	f := newResourceOAuthFixture(t)
+	ctx := context.Background()
+	s := &Server{app: f.app}
+	const id = "https://client.example.test/metadata"
+	f.exec(`UPDATE oauth_resources SET allow_client_metadata=true,client_ids=ARRAY[$2] WHERE id=$1`, f.resource, id)
+	resource, err := s.loadOAuthResource(ctx, f.application, f.resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, auth := range []string{
+		`"token_endpoint_auth_method":"none"`,
+		`"token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_methods_supported":["none","private_key_jwt"]`,
+		`"token_endpoint_auth_methods_supported":["none"]`,
+	} {
+		var metadata resourceClientMetadata
+		if err := json.Unmarshal([]byte(`{"client_id":"`+id+`","client_name":"Example","redirect_uris":["https://client.example.test/callback"],"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],`+auth+`}`), &metadata); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.persistResourceMetadataClient(ctx, &resource, id, metadata, []byte("fixture")); err != nil {
+			t.Fatal(err)
+		}
+		var grants []string
+		if err := f.app.DB.QueryRow(ctx, `SELECT allowed_grants FROM oauth_resource_clients WHERE resource_id=$1 AND client_id=$2`, f.resource, id).Scan(&grants); err != nil || !reflect.DeepEqual(grants, []string{"authorization_code", "refresh_token"}) {
+			t.Fatalf("grants %v: %v", grants, err)
+		}
+	}
+	form := f.authorizationForm("billing:read", "billing:write")
+	form.Set("client_id", id)
+	form.Set("approved_capabilities", `["billing:read"]`)
+	form.Set("redirect_uri", "https://client.example.test/other")
+	assertResourceTokenRejected(t, f.call("POST", "/oidc/authorize", form, f.accessToken(false), "192.0.2.1"))
+	form.Set("redirect_uri", "https://client.example.test/callback")
+	body := f.exchangeForm(f.resourceCode(form))
+	for i := 0; i < 2; i++ {
+		body.Set("client_id", id)
+		w := f.call("POST", "/oidc/token", body, "", "192.0.2.1")
+		if w.Code != 200 {
+			t.Fatalf("exchange %d: %d %s", i, w.Code, w.Body)
+		}
+		tokens := decodeTestResponse(t, w)
+		f.assertCheck(tokens["access_token"].(string), "billing:read", nil, true)
+		f.assertCheck(tokens["access_token"].(string), "billing:write", nil, false)
+		body = f.resourceRefresh(tokens["refresh_token"].(string))
+	}
+}
+
 func TestResourceOAuthPostgresPublishedClientAcrossApplications(t *testing.T) {
 	f := newResourceOAuthFixture(t)
 	published := "https://metadata.example.test/oauth-client.json"

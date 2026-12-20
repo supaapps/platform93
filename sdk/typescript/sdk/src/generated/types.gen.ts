@@ -1278,6 +1278,9 @@ export type StorageDownload = {
 export type OidcDiscovery = {
     authorization_response_iss_parameter_supported?: true;
     client_id_metadata_document_supported?: true;
+    token_endpoint_auth_methods_supported?: Array<string>;
+    response_modes_supported?: Array<string>;
+    claims_supported?: Array<string>;
     issuer: string;
     authorization_endpoint: string;
     token_endpoint: string;
@@ -13691,6 +13694,22 @@ export type DownloadWorkspaceStorageObjectResponses = {
 };
 
 export type DownloadWorkspaceStorageObjectResponse = DownloadWorkspaceStorageObjectResponses[keyof DownloadWorkspaceStorageObjectResponses];
+
+export type OauthAuthorizationServerMetadataData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/.well-known/oauth-authorization-server/oidc';
+};
+
+export type OauthAuthorizationServerMetadataResponses = {
+    /**
+     * RFC 8414 metadata for the OIDC issuer
+     */
+    200: OidcDiscovery;
+};
+
+export type OauthAuthorizationServerMetadataResponse = OauthAuthorizationServerMetadataResponses[keyof OauthAuthorizationServerMetadataResponses];
 
 export type OidcDiscoveryData = {
     body?: never;

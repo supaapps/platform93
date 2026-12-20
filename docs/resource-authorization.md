@@ -131,8 +131,10 @@ and current permissions must be respected by the server's live decision.
 
 ## OAuth requests and lifecycle
 
-The issuer remains `https://platform.example.test/oidc`, with discovery at
-`/oidc/.well-known/openid-configuration`. A resource server publishes its own
+The issuer remains `https://platform.example.test/oidc`. Both RFC 8414 discovery
+at `/.well-known/oauth-authorization-server/oidc` and OpenID discovery at
+`/oidc/.well-known/openid-configuration` publish the same issuer, endpoints and
+supported methods. Route both paths to the API. A resource server publishes its own
 protected-resource metadata, naming that issuer and its exact registered resource
 URI. The backend SDKs provide metadata and authentication-challenge helpers.
 
@@ -156,6 +158,16 @@ client authentication (`none`). Published identities must be explicitly allowed
 on the resource and are never registered through an unrestricted DCR endpoint.
 Metadata fetches are size/time bounded, reject redirects and non-public network
 targets, and are cached for five minutes. Metadata credentials are not supported.
+
+If a client publishes `token_endpoint_auth_methods_supported`, the list must
+explicitly include `none`, even when the legacy `token_endpoint_auth_method`
+prefers a different method. Without the list, the singular method must be
+`none`. Only public authorization code with S256 PKCE is negotiated. When
+`grant_types` is omitted it defaults to authorization code only; otherwise it
+must include `authorization_code`. Only an explicitly advertised `refresh_token`
+grant is retained alongside it. Additional advertised grants do not enable
+token exchange, JWT bearer grants or client credentials. Clients requiring
+signed assertions without a public-client option are not supported.
 
 Administrator-registered clients take precedence, including HTTPS client IDs.
 Their registered redirects and confidential-client authentication remain in force.
