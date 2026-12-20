@@ -102,11 +102,13 @@ func validateResourceClientMetadata(expected string, metadata resourceClientMeta
 	}
 	// The plural field advertises choices; the legacy singular field is only
 	// a preference when both are present. Never infer public client support.
-	methods := []string{metadata.TokenEndpointAuthMethod}
+	var methods []string
 	if raw := metadata.TokenEndpointAuthMethodsSupported; raw != nil {
-		if json.Unmarshal(raw, &methods) != nil {
+		if json.Unmarshal(raw, &methods) != nil || slices.Contains(methods, "") {
 			return errors.New("invalid metadata authentication methods")
 		}
+	} else {
+		methods = []string{metadata.TokenEndpointAuthMethod}
 	}
 	if !slices.Contains(methods, "none") {
 		return errors.New("public client authentication not supported")

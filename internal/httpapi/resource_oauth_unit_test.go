@@ -39,6 +39,10 @@ func TestResourceOAuthMetadataValidation(t *testing.T) {
 		})
 	}
 	cases := map[string]func(*resourceClientMetadata){
+		"null method entry": func(m *resourceClientMetadata) { m.TokenEndpointAuthMethodsSupported = json.RawMessage(`[null]`) },
+		"mixed null method": func(m *resourceClientMetadata) {
+			m.TokenEndpointAuthMethodsSupported = json.RawMessage(`["none",null]`)
+		},
 		"missing name":            func(m *resourceClientMetadata) { m.ClientName = "" },
 		"published secret":        func(m *resourceClientMetadata) { m.ClientSecret = json.RawMessage(`"not-a-credential"`) },
 		"published secret expiry": func(m *resourceClientMetadata) { m.ClientSecretExpiresAt = json.RawMessage(`0`) },

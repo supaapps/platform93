@@ -134,7 +134,10 @@ and current permissions must be respected by the server's live decision.
 The issuer remains `https://platform.example.test/oidc`. Both RFC 8414 discovery
 at `/.well-known/oauth-authorization-server/oidc` and OpenID discovery at
 `/oidc/.well-known/openid-configuration` publish the same issuer, endpoints and
-supported methods. Route both paths to the API. A resource server publishes its own
+supported methods. Route both paths to the API, including when a reverse proxy
+normally forwards only `/oidc/*`. Discovery describes the whole issuer, not
+the grants or authentication methods allowed for an individual client.
+A resource server publishes its own
 protected-resource metadata, naming that issuer and its exact registered resource
 URI. The backend SDKs provide metadata and authentication-challenge helpers.
 
