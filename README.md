@@ -34,16 +34,22 @@ the gates that remain before a production tag.
 
 ## Local Start
 
-Create `postgres_password`, `database_url`, and `platform93_master_key` files in
-`deploy/compose/secrets`. The database URL uses the PostgreSQL password; the
-master key is the base64 representation of exactly 32 random bytes.
+From a non-root account, initialize a new local stack. The offline init service
+generates the master key and separate maintenance and runtime credentials. Keep
+the secrets directory private and backed up. For existing installations see
+[upgrade instructions](docs/upgrades.md#tenant-isolation-migration-00015).
 
 ```bash
 docker build -t platform93:dev .
-PLATFORM93_IMAGE=platform93:dev docker compose -f deploy/compose/compose.yaml up -d
-docker compose -f deploy/compose/compose.yaml run --rm api bootstrap
+cd deploy/compose
+export PLATFORM93_IMAGE=platform93:dev PLATFORM93_UID="$(id -u)"
+mkdir -p -m 700 secrets
+docker compose run --rm init
+docker compose up -d --wait
+docker compose exec api /app/platform93 bootstrap
 ```
 
+Keep the same image and UID settings for subsequent Compose commands.
 Open `http://localhost:8093` and consume the one-time bootstrap credential.
 
 The Compose PostgreSQL service is available to host-side development tools on

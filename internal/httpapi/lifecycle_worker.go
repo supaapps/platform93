@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"github.com/supaapps/platform93/internal/database"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -85,6 +86,10 @@ ORDER BY expires_at,id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&invitationID, &app
 	if err != nil {
 		return false, err
 	}
+	ctx = database.Application(ctx, applicationID.String())
+	if err = database.Bind(ctx, tx); err != nil {
+		return false, err
+	}
 	if _, err = tx.Exec(ctx, `UPDATE application_invitations SET expiration_recorded_at=now(),updated_at=now() WHERE id=$1`, invitationID); err != nil {
 		return false, err
 	}
@@ -114,6 +119,10 @@ ORDER BY COALESCE(latest.expires_at,g.expires_at),g.id FOR UPDATE OF g SKIP LOCK
 		return false, nil
 	}
 	if err != nil {
+		return false, err
+	}
+	ctx = database.Application(ctx, applicationID.String())
+	if err = database.Bind(ctx, tx); err != nil {
 		return false, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE entitlement_grants SET expiration_recorded_at=now() WHERE id=$1`, grantID); err != nil {

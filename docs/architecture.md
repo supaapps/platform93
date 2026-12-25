@@ -34,8 +34,8 @@ Platform93 is being designed as a modular monolith backed by PostgreSQL.
 - Control-user middleware resolves application ownership through the organization
   membership before any application administration handler runs. Read-only Platform user
   roles cannot perform mutations.
-- PostgreSQL RLS is a required pre-1.0 defense-in-depth layer and is not yet enabled;
-  the current runtime must not be represented as RLS-backed.
+- PostgreSQL [row security](adr/0004-row-level-isolation.md) enforces tenant
+  boundaries alongside application checks. Runtime and migration credentials differ.
 
 ## Token And Workspace Context
 

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/supaapps/platform93/internal/database"
 	"net/http"
 	"net/url"
 	"slices"
@@ -44,7 +45,7 @@ func (s *Server) resolveOAuthApplication(next http.Handler) http.Handler {
 		clientID := oauthRequestClientID(r)
 		application := ""
 		if clientID != "" {
-			_ = s.app.DB.QueryRow(r.Context(), `SELECT application_id FROM clients
+			_ = s.app.DB.QueryRow(database.Installation(r.Context()), `SELECT application_id FROM clients
 WHERE client_id=$1 AND disabled_at IS NULL AND NOT resource_only`, clientID).Scan(&application)
 		}
 		if application == "" {
@@ -65,7 +66,7 @@ WHERE client_id=$1 AND disabled_at IS NULL AND NOT resource_only`, clientID).Sca
 			return
 		}
 		chi.RouteContext(r.Context()).URLParams.Add("application_id", application)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(database.Application(r.Context(), application)))
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/rsa"
+	"github.com/supaapps/platform93/internal/database"
 	"net/http"
 	"strings"
 	"time"
@@ -124,6 +125,11 @@ JOIN installations i ON i.management_api_enabled WHERE c.id=$1 AND c.client_id=$
 		if !actorHasPermission(current, managementOrganizationsScope) {
 			kernel.WriteProblem(w, r, http.StatusForbidden, "management_scope_required", "The active management client is not allowed to manage organizations.")
 			return
+		}
+		if org := chi.URLParam(r, "organization_id"); org != "" {
+			r = r.WithContext(database.Organization(r.Context(), org))
+		} else {
+			r = r.WithContext(database.Installation(r.Context()))
 		}
 		request := r.WithContext(kernel.WithActor(r.Context(), current))
 		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {

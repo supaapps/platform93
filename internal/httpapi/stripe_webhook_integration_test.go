@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/supaapps/platform93/internal/database"
 	"log/slog"
 	"net/http/httptest"
 	"strconv"
@@ -186,14 +187,14 @@ func TestStripeWebhookIgnoredLogsAreRedactedPostgres(t *testing.T) {
 
 func TestStripeWebhookDuplicateConcurrencySingleConnectionPostgres(t *testing.T) {
 	f := newStripeWebhookFixture(t)
-	config := f.app.DB.Config()
+	config := f.httpApp.DB.Config()
 	config.MaxConns = 1
 	pool, err := pgxpool.NewWithConfig(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	f.app.DB = pool
+	f.httpApp.DB.Pool = pool
 	const deliveries = 8
 	results := make(chan *httptest.ResponseRecorder, deliveries)
 	var group sync.WaitGroup
@@ -231,7 +232,7 @@ func TestStripeWebhookDuplicateConcurrencySingleConnectionPostgres(t *testing.T)
 		t.Fatalf("wrong duplicate decisions %d %d", processed, duplicates)
 	}
 	var payments, events, outbox, attempts int
-	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM payments),(SELECT count(*) FROM domain_events WHERE event_type='billing.payment.updated'),(SELECT count(*) FROM outbox),(SELECT attempts FROM provider_events WHERE provider_event_id='evt_concurrent')`).Scan(&payments, &events, &outbox, &attempts); err != nil || payments != 1 || events != 1 || outbox != 1 || attempts != 1 {
+	if err := f.httpApp.DB.QueryRow(database.Application(t.Context(), f.application), `SELECT (SELECT count(*) FROM payments),(SELECT count(*) FROM domain_events WHERE event_type='billing.payment.updated'),(SELECT count(*) FROM outbox),(SELECT attempts FROM provider_events WHERE provider_event_id='evt_concurrent')`).Scan(&payments, &events, &outbox, &attempts); err != nil || payments != 1 || events != 1 || outbox != 1 || attempts != 1 {
 		t.Fatalf("duplicate side effects: %d %d %d %d %v", payments, events, outbox, attempts, err)
 	}
 }

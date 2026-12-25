@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"io"
 	"mime/multipart"
 	"net"
@@ -32,6 +33,7 @@ type smtpConfig struct {
 }
 
 func (r *Runner) deliverNotification(ctx context.Context) (bool, error) {
+	ctx = database.Installation(ctx)
 	tx, err := r.app.DB.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -48,6 +50,14 @@ ORDER BY next_attempt_at,id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &applicat
 		return false, nil
 	}
 	if err != nil {
+		return false, err
+	}
+	if applicationID != nil {
+		ctx = database.Application(ctx, *applicationID)
+	} else if organizationID != nil {
+		ctx = database.Organization(ctx, *organizationID)
+	}
+	if err = database.Bind(ctx, tx); err != nil {
 		return false, err
 	}
 	attemptID := uuid.NewString()

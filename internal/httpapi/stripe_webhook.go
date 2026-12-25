@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"io"
 	"log/slog"
 	"net/http"
@@ -79,6 +80,7 @@ func (s *Server) normalizeStripeCheckoutExpiredTx(ctx context.Context, tx pgx.Tx
 }
 
 func (s *Server) stripeWebhook(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(database.Installation(r.Context()))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if err != nil {
 		kernel.WriteProblem(w, r, 400, "invalid_webhook_body", "The webhook body is invalid.")
@@ -136,6 +138,7 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 		s.ignoreStripeEvent(w, r, connectionID, event, "unrelated_event")
 		return
 	}
+	r = r.WithContext(database.Application(r.Context(), applicationID))
 	cipher, err := s.app.Vault.Encrypt(body, "provider-event:"+connectionID+":"+event.ID)
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "webhook_storage_failed", "The webhook event could not be stored.")

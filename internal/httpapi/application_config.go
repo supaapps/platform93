@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/supaapps/platform93/internal/database"
 	"github.com/supaapps/platform93/internal/kernel"
 )
 
@@ -36,7 +36,7 @@ func defaultApplicationInternalConfig() applicationInternalConfig {
 	}
 }
 
-func loadApplicationInternalConfig(ctx context.Context, queryer *pgxpool.Pool, applicationID string) (applicationInternalConfig, error) {
+func loadApplicationInternalConfig(ctx context.Context, queryer *database.Pool, applicationID string) (applicationInternalConfig, error) {
 	var raw []byte
 	if err := queryer.QueryRow(ctx, "SELECT internal_config FROM applications WHERE id=$1 AND deleted_at IS NULL", applicationID).Scan(&raw); err != nil {
 		return applicationInternalConfig{}, err

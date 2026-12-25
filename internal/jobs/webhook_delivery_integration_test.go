@@ -17,6 +17,7 @@ import (
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/platform"
 	"github.com/supaapps/platform93/internal/secure"
+	"github.com/supaapps/platform93/internal/testdb"
 	"github.com/supaapps/platform93/sdk/go/webhooks"
 )
 
@@ -25,6 +26,7 @@ type deliveryTransport func(*http.Request) (*http.Response, error)
 func (f deliveryTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type deliveryFixture struct {
+	owner                                          *database.Pool
 	runner                                         *Runner
 	applicationID, endpointID, eventID, deliveryID string
 	secret                                         string
@@ -74,7 +76,8 @@ func newDeliveryFixture(t *testing.T, source string) *deliveryFixture {
 		t.Fatal(err)
 	}
 	f := &deliveryFixture{
-		runner:        New(platform.New(db, vault, "https://platform93.test")),
+		owner:         &database.Pool{Pool: db},
+		runner:        New(platform.New(testdb.Runtime(t, db), vault, "https://platform93.test")),
 		applicationID: kernel.NewID().String(), endpointID: kernel.NewID().String(),
 		eventID: kernel.NewID().String(), deliveryID: kernel.NewID().String(),
 		secret: "test-only-webhook-secret",
@@ -124,7 +127,7 @@ func TestWebhookDeliveryReadsPostgresTimestampAndSignsBody(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			f := newDeliveryFixture(t, source)
 			var oldDestination string
-			err := f.runner.app.DB.QueryRow(context.Background(), `SELECT occurred_at FROM domain_events WHERE id=$1`, pgx.QueryResultFormats{pgx.BinaryFormatCode}, f.eventID).Scan(&oldDestination)
+			err := f.owner.QueryRow(context.Background(), `SELECT occurred_at FROM domain_events WHERE id=$1`, pgx.QueryResultFormats{pgx.BinaryFormatCode}, f.eventID).Scan(&oldDestination)
 			if err == nil || !strings.Contains(err.Error(), "cannot scan timestamptz") {
 				t.Fatalf("expected original binary scan failure, got %v", err)
 			}
@@ -154,7 +157,7 @@ func TestWebhookDeliveryReadsPostgresTimestampAndSignsBody(t *testing.T) {
 			var status string
 			var attempts, response int
 			var delivered bool
-			if err = f.runner.app.DB.QueryRow(context.Background(), `SELECT status,attempt_count,response_status,delivered_at IS NOT NULL FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts, &response, &delivered); err != nil {
+			if err = f.owner.QueryRow(context.Background(), `SELECT status,attempt_count,response_status,delivered_at IS NOT NULL FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts, &response, &delivered); err != nil {
 				t.Fatal(err)
 			}
 			if status != "delivered" || attempts != 1 || response != 204 || !delivered || requests != 1 {
@@ -173,7 +176,7 @@ func TestWebhookDeliveryReadsPostgresTimestampAndSignsBody(t *testing.T) {
 func TestDisabledWebhookPausesQueuedDeliveryAndResumes(t *testing.T) {
 	f := newDeliveryFixture(t, "application")
 	ctx := context.Background()
-	if _, err := f.runner.app.DB.Exec(ctx, `UPDATE webhook_endpoints SET disabled_at=now() WHERE id=$1`, f.endpointID); err != nil {
+	if _, err := f.owner.Exec(ctx, `UPDATE webhook_endpoints SET disabled_at=now() WHERE id=$1`, f.endpointID); err != nil {
 		t.Fatal(err)
 	}
 	requests := 0
@@ -186,13 +189,13 @@ func TestDisabledWebhookPausesQueuedDeliveryAndResumes(t *testing.T) {
 	}
 	var status string
 	var attempts int
-	if err := f.runner.app.DB.QueryRow(ctx, `SELECT status,attempt_count FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts); err != nil {
+	if err := f.owner.QueryRow(ctx, `SELECT status,attempt_count FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts); err != nil {
 		t.Fatal(err)
 	}
 	if status != "pending" || attempts != 0 || requests != 0 {
 		t.Fatal("disabled endpoint was attempted")
 	}
-	if _, err := f.runner.app.DB.Exec(ctx, `UPDATE webhook_endpoints SET disabled_at=NULL WHERE id=$1`, f.endpointID); err != nil {
+	if _, err := f.owner.Exec(ctx, `UPDATE webhook_endpoints SET disabled_at=NULL WHERE id=$1`, f.endpointID); err != nil {
 		t.Fatal(err)
 	}
 	f.deliver(t)
@@ -205,7 +208,7 @@ func TestWebhookFailureRetriesAndDeadLettersWithoutBlockingNotifications(t *test
 	f := newDeliveryFixture(t, "application")
 	ctx := context.Background()
 	notificationID := kernel.NewID().String()
-	if _, err := f.runner.app.DB.Exec(ctx, `INSERT INTO notifications(id,application_id,recipient,payload_ciphertext,next_attempt_at) VALUES($1,$2,'test@example.invalid','unavailable','2000-01-01')`, notificationID, f.applicationID); err != nil {
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications(id,application_id,recipient,payload_ciphertext,next_attempt_at) VALUES($1,$2,'test@example.invalid','unavailable','2000-01-01')`, notificationID, f.applicationID); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.client = &http.Client{Transport: deliveryTransport(func(*http.Request) (*http.Response, error) {
@@ -215,7 +218,7 @@ func TestWebhookFailureRetriesAndDeadLettersWithoutBlockingNotifications(t *test
 		t.Fatal(err)
 	}
 	var attempts int
-	if err := f.runner.app.DB.QueryRow(ctx, `SELECT attempt_count FROM notifications WHERE id=$1`, notificationID).Scan(&attempts); err != nil {
+	if err := f.owner.QueryRow(ctx, `SELECT attempt_count FROM notifications WHERE id=$1`, notificationID).Scan(&attempts); err != nil {
 		t.Fatal(err)
 	}
 	// No SMTP provider is configured: a recorded failure proves the email was processed.
@@ -224,17 +227,17 @@ func TestWebhookFailureRetriesAndDeadLettersWithoutBlockingNotifications(t *test
 	}
 	var status string
 	var retryScheduled bool
-	if err := f.runner.app.DB.QueryRow(ctx, `SELECT status,attempt_count,next_attempt_at>now() FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts, &retryScheduled); err != nil {
+	if err := f.owner.QueryRow(ctx, `SELECT status,attempt_count,next_attempt_at>now() FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts, &retryScheduled); err != nil {
 		t.Fatal(err)
 	}
 	if status != "failed" || attempts != 1 || !retryScheduled {
 		t.Fatalf("retry not recorded: %s %d %v", status, attempts, retryScheduled)
 	}
-	if _, err := f.runner.app.DB.Exec(ctx, `UPDATE webhook_deliveries SET attempt_count=9,next_attempt_at='2000-01-01' WHERE id=$1`, f.deliveryID); err != nil {
+	if _, err := f.owner.Exec(ctx, `UPDATE webhook_deliveries SET attempt_count=9,next_attempt_at='2000-01-01' WHERE id=$1`, f.deliveryID); err != nil {
 		t.Fatal(err)
 	}
 	f.deliver(t)
-	if err := f.runner.app.DB.QueryRow(ctx, `SELECT status,attempt_count FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts); err != nil {
+	if err := f.owner.QueryRow(ctx, `SELECT status,attempt_count FROM webhook_deliveries WHERE id=$1`, f.deliveryID).Scan(&status, &attempts); err != nil {
 		t.Fatal(err)
 	}
 	if status != "dead" || attempts != 10 {
@@ -246,18 +249,18 @@ func TestWebhookScanErrorDoesNotSkipNotification(t *testing.T) {
 	f := newDeliveryFixture(t, "application")
 	ctx := context.Background()
 	// Simulate a future decoding defect without sending a request or altering schema.
-	if _, err := f.runner.app.DB.Exec(ctx, `UPDATE domain_events SET occurred_at='infinity' WHERE id=$1`, f.eventID); err != nil {
+	if _, err := f.owner.Exec(ctx, `UPDATE domain_events SET occurred_at='infinity' WHERE id=$1`, f.eventID); err != nil {
 		t.Fatal(err)
 	}
 	notificationID := kernel.NewID().String()
-	if _, err := f.runner.app.DB.Exec(ctx, `INSERT INTO notifications(id,application_id,recipient,payload_ciphertext,next_attempt_at) VALUES($1,$2,'test@example.invalid','unavailable','2000-01-01')`, notificationID, f.applicationID); err != nil {
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications(id,application_id,recipient,payload_ciphertext,next_attempt_at) VALUES($1,$2,'test@example.invalid','unavailable','2000-01-01')`, notificationID, f.applicationID); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&deliverySweepWorker{runner: f.runner}).Work(ctx, nil); err == nil {
 		t.Fatal("webhook decoding error must remain retryable")
 	}
 	var attempts int
-	if err := f.runner.app.DB.QueryRow(ctx, `SELECT attempt_count FROM notifications WHERE id=$1`, notificationID).Scan(&attempts); err != nil {
+	if err := f.owner.QueryRow(ctx, `SELECT attempt_count FROM notifications WHERE id=$1`, notificationID).Scan(&attempts); err != nil {
 		t.Fatal(err)
 	}
 	if attempts != 1 {

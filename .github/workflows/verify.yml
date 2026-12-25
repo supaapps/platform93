@@ -13,6 +13,8 @@ jobs:
         options: --health-cmd "pg_isready -U platform93 -d platform93_test" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       PLATFORM93_DATABASE_URL: postgres://platform93:platform93@localhost:15434/platform93_test?sslmode=disable
+      PLATFORM93_TEST_RUNTIME_URL: postgres://p93_runtime:runtime@localhost:15434/platform93_test?sslmode=disable
+      PLATFORM93_TEST_PASSWORD_AUTH: "1"
       PLATFORM93_MASTER_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       PLATFORM93_TEST_S3_ENDPOINT: http://127.0.0.1:9000
       PLATFORM93_TEST_S3_ACCESS_KEY: platform93
@@ -43,10 +45,12 @@ jobs:
           exit 1
       - run: test -z "$(gofmt -l cmd internal migrations sdk/go)"
       - run: go vet ./...
+      - run: psql "$PLATFORM93_DATABASE_URL" -c "CREATE ROLE p93_runtime LOGIN PASSWORD 'runtime'"
       - run: go test -race -coverprofile=coverage.out -count=1 -p 1 ./...
       - name: Prove PostgreSQL and MinIO integration suites executed
         run: |
-          go test -json -count=1 ./internal/httpapi ./internal/objectstorage ./internal/jobs | tee /tmp/integration-tests.json
+          go test -json -count=1 -p 1 ./internal/httpapi ./internal/objectstorage ./internal/jobs | tee /tmp/integration-tests.json
+          jq -e 'select(.Action == "pass" and .Test == "TestTenantIsolationPostgres")' /tmp/integration-tests.json >/dev/null
           jq -e 'select(.Action == "pass" and .Test == "TestWorkspaceOwnershipAndClientScopeInvariants")' /tmp/integration-tests.json >/dev/null
           for TEST in TestApplicationAdministrationPermissionsPostgres TestApplicationAdministrationRolesAndSensitiveActionsPostgres TestApplicationInvitationsIndependentAuthenticationPostgres TestApplicationInvitationRotationAndRevocationPostgres TestApplicationAdministrationIsolationAndAtomicityPostgres TestApplicationInvitationGoogleIdentityBoundaryPostgres TestApplicationAdministrationResponseContractsPostgres TestApplicationInvitationWorkspaceOwnerPostgres TestApplicationAdministrationIdempotencyEncryptionPostgres TestApplicationInvitationPreRegisteredAccountPostgres TestApplicationInvitationCredentialRecoveryPostgres TestApplicationInvitationRecoveryLoginRacePostgres; do
             jq -e --arg test "$TEST" 'select(.Action == "pass" and .Test == $test)' /tmp/integration-tests.json >/dev/null
@@ -173,6 +177,7 @@ jobs:
         options: --health-cmd "pg_isready -U platform93 -d platform93_browser" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       PLATFORM93_DATABASE_URL: postgres://platform93:platform93@localhost:15434/platform93_browser?sslmode=disable
+      PLATFORM93_TEST_RUNTIME_URL: postgres://p93_runtime:runtime@localhost:15434/platform93_browser?sslmode=disable
       PLATFORM93_MASTER_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       PLATFORM93_PUBLIC_URL: http://127.0.0.1:8093
       PLATFORM93_ADMIN_ASSETS: web/out
@@ -186,13 +191,14 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: go run ./cmd/platform93 migrate
+      - run: psql "$PLATFORM93_DATABASE_URL" -c "CREATE ROLE p93_runtime LOGIN PASSWORD 'runtime'"
+      - run: PLATFORM93_RUNTIME_ROLE=p93_runtime go run ./cmd/platform93 migrate
       - run: |
-          TOKEN="$(go run ./cmd/platform93 bootstrap)"
+          TOKEN="$(PLATFORM93_DATABASE_URL="$PLATFORM93_TEST_RUNTIME_URL" go run ./cmd/platform93 bootstrap)"
           echo "PLATFORM93_BOOTSTRAP_TOKEN=${TOKEN}" >> "$GITHUB_ENV"
       - run: go build -o /tmp/platform93 ./cmd/platform93
       - run: |
-          /tmp/platform93 serve >/tmp/platform93.log 2>&1 &
+          PLATFORM93_DATABASE_URL="$PLATFORM93_TEST_RUNTIME_URL" /tmp/platform93 serve >/tmp/platform93.log 2>&1 &
           for _ in $(seq 1 30); do
             curl --fail --silent http://127.0.0.1:8093/readyz && exit 0
             sleep 1
@@ -314,14 +320,23 @@ jobs:
             kubectl -n platform93 logs deployment/postgres
             exit 1
           fi
-          kubectl -n platform93 create secret generic alpha-database --from-literal=database-url='postgres://platform93:platform93@postgres:5432/platform93_alpha?sslmode=disable'
-          kubectl -n platform93 create secret generic beta-database --from-literal=database-url='postgres://platform93:platform93@postgres:5432/platform93_beta?sslmode=disable'
+          for release in alpha beta; do
+            kubectl -n platform93 create secret generic "$release-database" \
+              --from-literal=database-url="postgres://platform93:platform93@postgres:5432/platform93_$release?sslmode=disable"
+          done
+          kubectl -n platform93 exec deployment/postgres -- psql -U platform93 -d platform93_beta -c "CREATE ROLE runtime_beta LOGIN PASSWORD 'runtime'"
+          kubectl -n platform93 create secret generic beta-runtime --from-literal=database-url="postgres://runtime_beta:runtime@postgres:5432/platform93_beta?sslmode=disable"
           kubectl -n platform93 create secret generic alpha-master --from-literal=master-key='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
           kubectl -n platform93 create secret generic beta-master --from-literal=master-key='BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB='
       - name: Install, upgrade, roll back, and remove two releases
         run: |
           for release in alpha beta; do
+            provisioning=()
+            if [ "$release" = beta ]; then
+              provisioning=(--set database.provisioning=external --set database.runtimeSecret=beta-runtime)
+            fi
             helm install "$release" deploy/helm/platform93 --namespace platform93 --wait --timeout 5m \
+              "${provisioning[@]}" \
               --set image.repository=platform93 --set image.tag=ci --set image.pullPolicy=Never \
               --set database.existingSecret="${release}-database" --set masterKey.existingSecret="${release}-master" \
               --set publicUrl="https://${release}.platform93.test" --set ingress.enabled=true --set ingress.className=traefik \
@@ -330,7 +345,10 @@ jobs:
           done
           kubectl -n platform93 wait --for=condition=ready certificate/alpha-tls certificate/beta-tls --timeout=3m
           kubectl -n platform93 wait --for=condition=available deployment/alpha-platform93-api deployment/beta-platform93-api --timeout=5m
+          version="$(kubectl -n platform93 get secret alpha-platform93-runtime -o jsonpath='{.metadata.resourceVersion}')"
           helm upgrade alpha deploy/helm/platform93 --namespace platform93 --reuse-values --set replicas.worker=1 --wait --timeout 5m
+          test "$version" = "$(kubectl -n platform93 get secret alpha-platform93-runtime -o jsonpath='{.metadata.resourceVersion}')"
+          kubectl -n platform93 exec deployment/beta-platform93-api -- /app/platform93 doctor
           helm rollback alpha 1 --namespace platform93 --wait --timeout 5m
           kubectl -n platform93 exec deployment/alpha-platform93-api -- /app/platform93 doctor
           helm uninstall alpha --namespace platform93 --wait --timeout 3m

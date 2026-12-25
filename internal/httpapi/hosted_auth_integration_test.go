@@ -22,6 +22,7 @@ import (
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/platform"
 	"github.com/supaapps/platform93/internal/secure"
+	"github.com/supaapps/platform93/internal/testdb"
 )
 
 func TestHostedAuthenticationCodeFlow(t *testing.T) {
@@ -84,7 +85,9 @@ func TestHostedAuthenticationCodeFlow(t *testing.T) {
 		_, _ = db.Exec(ctx, `DELETE FROM applications WHERE id=$1`, application)
 		_, _ = db.Exec(ctx, `DELETE FROM organizations WHERE id=$1`, org)
 	}()
-	router := New(app, filepath.Join("..", "..", "web", "out"))
+	httpApp := *app
+	httpApp.DB = &database.Pool{Pool: testdb.Runtime(t, db)}
+	router := New(&httpApp, filepath.Join("..", "..", "web", "out"))
 	var browser *http.Cookie
 	call := func(method, target, body, csrf, accept string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -541,6 +544,7 @@ func TestHostedAuthenticationCodeFlow(t *testing.T) {
 	if os.Getenv("PLATFORM93_HOSTED_BROWSER_TEST") == "1" {
 		host := httptest.NewUnstartedServer(router)
 		app.PublicURL = "http://" + host.Listener.Addr().String()
+		httpApp.PublicURL = app.PublicURL
 		host.Start()
 		command := exec.Command("pnpm", "exec", "playwright", "test", "e2e/hosted-live.spec.ts")
 		command.Dir = filepath.Join("..", "..", "web")
@@ -553,7 +557,7 @@ func TestHostedAuthenticationCodeFlow(t *testing.T) {
 		t.Log(string(output))
 	}
 	if os.Getenv("PLATFORM93_POSTAL_COMPAT_TEST") == "1" {
-		testHostedPostalCompatibility(t, app, router, application, client, email)
+		testHostedPostalCompatibility(t, &httpApp, router, application, client, email)
 	}
 }
 

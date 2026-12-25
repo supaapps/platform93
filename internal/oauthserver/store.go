@@ -11,14 +11,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/ory/fosite"
 	"github.com/ory/fosite/storage"
+	"github.com/supaapps/platform93/internal/database"
 	"github.com/supaapps/platform93/internal/secure"
 )
 
 type Store struct {
-	DB              *pgxpool.Pool
+	DB              *database.Pool
 	Vault           *secure.Vault
 	ApplicationID   uuid.UUID
 	ResourceURI     string
