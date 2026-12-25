@@ -23,5 +23,10 @@ platform93 migrate
 platform93 doctor
 ```
 
+Database dumps do not recreate cluster logins. Back up the runtime Secret
+separately. When moving a database to another cluster, recreate its restricted
+login using the saved credentials or supply a new external login. Rerun
+[provisioning](upgrades.md#tenant-isolation-migration-00015) before startup.
+
 Test restore regularly against an empty recovery database. A backup that has not passed
 a restore drill is not considered a recoverable backup.

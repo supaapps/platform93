@@ -1,6 +1,11 @@
 -- +goose Up
 -- Migrations and maintenance run as owner. Runtime must be an unrelated,
 -- non-BYPASSRLS role. Scope is set by trusted server code, never by clients.
+-- Only maintenance may bind a generated cluster login to this database.
+CREATE TABLE public.platform93_runtime_binding (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ login name NOT NULL
+);
 -- +goose StatementBegin
 CREATE FUNCTION public.p93_scope() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$
  SELECT nullif(current_setting('platform93.scope', true), '')
@@ -177,6 +182,7 @@ CREATE TRIGGER immutable_tenant BEFORE UPDATE OF application_id,organization_id 
 CREATE TRIGGER immutable_tenant BEFORE UPDATE OF application_id ON public.storage_objects FOR EACH ROW EXECUTE FUNCTION public.p93_immutable_tenant();
 
 -- +goose Down
+DROP TABLE public.platform93_runtime_binding;
 DROP FUNCTION public.p93_org_inviter(uuid,uuid);
 DROP TRIGGER immutable_tenant ON public.applications;
 DROP TRIGGER immutable_tenant ON public.provider_connections;

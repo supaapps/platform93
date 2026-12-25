@@ -7,10 +7,12 @@ fullnameOverride: ""
 publicUrl: https://platform93.example.com
 requireTrackedAccessTokens: false
 database:
+  provisioning: automatic
+  # Existing installations keep their owner Secret and key unchanged.
   existingSecret: platform93-database
+  maintenanceSecret: ""
+  runtimeSecret: ""
   urlKey: database-url
-  maintenanceUrlKey: maintenance-url
-  runtimeRoleKey: runtime-role
 masterKey:
   existingSecret: platform93-master-key
   key: master-key

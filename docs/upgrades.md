@@ -2,35 +2,61 @@
 
 ## Tenant isolation (migration 00015)
 
-**Required credential change.** Keep one dedicated database per installation.
-Applications and organizations share it. No export, recreation, or per-application
-role is needed. Take a verified backup and plan a maintenance window: enabling
-policies locks tenant tables. Stop old workers, dispatchers and API processes;
-old owner connections would bypass isolation.
+Keep **one dedicated PostgreSQL database per installation**. No per-application
+roles, data import or rebootstrap. Keep the existing schema owner for maintenance;
+API, worker, dispatcher, bootstrap and recovery now require a restricted login.
+Reserve the public schema for Platform93; runtime receives broad DML grants there
+except for protected maintenance tables.
 
-1. Keep the existing schema owner for maintenance. Create a separate unprivileged
-   login, unique on this PostgreSQL cluster. For example, as a database
-   administrator in psql, run `CREATE ROLE platform93_runtime LOGIN;` followed by
-   `\password platform93_runtime`. Do not grant membership in other roles,
-   database or schema ownership, schema CREATE, TRUNCATE, replication, role or
-   database creation, superuser, or BYPASSRLS. Check inherited PUBLIC privileges
-   on older databases. Use a dedicated database and public schema: migration
-   grants runtime DML on tables there, excluding migration history.
-2. Set `PLATFORM93_DATABASE_URL` (or its `_FILE` equivalent) to the owner URL in
-   the maintenance job. Run `PLATFORM93_RUNTIME_ROLE=platform93_runtime platform93 migrate`,
-   then `platform93 doctor`. Keep the role setting for future migrations, which
-   refresh grants even if the schema is already current. This does not create
-   logins or change passwords. Keep maintenance credentials out of runtime pods.
-3. Use only the restricted login URL for `serve`, `worker`, `dispatcher`,
-   `bootstrap` and `recover`. Check readiness and sign-in, a scoped list, and
-   a test delivery before restoring traffic. For Helm, update the database Secret
-   before upgrading, including `maintenance-url`, `runtime-role` and `database-url`.
-   Do not reuse stale chart values. Compose uses `maintenance_url` and `database_url`
-   and expects role `platform93_runtime`.
-4. If rollout fails, stop new binaries and correct credentials or grants before
-   retrying. Do not disable RLS or give runtime the owner password. To revert the
-   schema, restore the pre-upgrade backup and matching release in isolation;
-   reverting the new scope columns in place would discard attribution.
+Before the first upgrade, back up PostgreSQL, secrets and deployment values.
+Schedule downtime for table locks. Stop old API, worker and dispatcher instances
+before migration (scale them to zero on Kubernetes and suspend autoscaling).
+Old owner connections bypass row security. Use direct PostgreSQL connections
+during provisioning, not a transaction pooler. Choose one mode:
+
+### Automatic (default)
+
+The owner must be able to create a login and grant CONNECT on first provision.
+No existing password is reset. Preserve the generated runtime credential on
+every subsequent upgrade. A different generated login will not be adopted.
+
+- **Compose:** keep the same project, volume and secrets directory. Confirm
+  `postgres_password`, `database_url` (owner) and `platform93_master_key` exist.
+  Stop the old services with `docker compose stop api worker dispatcher`.
+  With the updated Compose file and target image, set `PLATFORM93_UID` to the
+  non-root secret file owner's UID for **every** Compose command. Run
+  `docker compose run --rm init` to add `secrets/runtime_url`, then
+  `docker compose up -d --wait` and `docker compose exec api /app/platform93 doctor`.
+- **Helm:** keep the existing owner Secret and key (default `database-url`).
+  Use a connected Helm upgrade with reviewed values as below. The migration
+  hook needs Kubernetes API access and creates a retained runtime Secret.
+  Back it up. See the [chart notes](../deploy/helm/platform93/README.md).
+
+### External (managed PostgreSQL or pre-created credentials)
+
+Create a unique, unprivileged PostgreSQL login with CONNECT, for example
+`CREATE ROLE platform93_runtime LOGIN;` followed by `\password platform93_runtime`
+in psql. Check inherited and PUBLIC privileges, particularly CREATE on public
+in older installations. Never grant ownership, privileged memberships, TRUNCATE,
+replication, role or database creation, superuser or BYPASSRLS to runtime.
+
+- Compose: supply `secrets/runtime_url` yourself instead of running init on
+  upgrade, and set `PLATFORM93_PROVISIONING=external` consistently.
+- Helm: set `database.provisioning: external` and `database.runtimeSecret` to a
+  separate Secret with the runtime URL. No automatic provisioning RBAC needed.
+- Standalone: run `platform93 migrate` with `PLATFORM93_PROVISIONING=external`,
+  the owner in `PLATFORM93_DATABASE_URL` and restricted URL in
+  `PLATFORM93_RUNTIME_URL` (or corresponding URL file variables).
+  Use only the restricted URL as `PLATFORM93_DATABASE_URL` in runtime processes.
+
+### Verification and recovery
+
+Rerun migration with the same credentials to repair missing grants. Check
+runtime `platform93 doctor`, readiness, sign-in, a scoped list and a test delivery
+before restoring traffic. If provisioning fails, correct credentials or grants
+and retry; the schema may already be current. Never disable RLS or fall back
+to the owner. For rollback across this boundary restore the pre-upgrade backup
+and matching binaries in isolation, not an in-place schema downgrade.
 
 ## Daily activity (migration 00014)
 
@@ -168,8 +194,7 @@ current image digest, and the current Helm values.
 platform93 backup /backups/pre-upgrade.dump
 helm get values platform93 -n platform93 -o yaml > platform93-values.yaml
 helm upgrade platform93 oci://ghcr.io/supaapps/charts/platform93 \
-  --namespace platform93 --version TARGET_VERSION --reuse-values
-kubectl -n platform93 wait --for=condition=complete job/platform93-migrate --timeout=5m
+  --namespace platform93 --version TARGET_VERSION --values platform93-values.yaml --wait
 kubectl -n platform93 rollout status deployment/platform93-api
 kubectl -n platform93 exec deployment/platform93-api -- /app/platform93 doctor
 ```

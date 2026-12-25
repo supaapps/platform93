@@ -34,7 +34,7 @@ spec:
               envFrom: [{ configMapRef: { name: {{ include "platform93.fullname" . }}-config } }]
               env:
                 - name: PLATFORM93_DATABASE_URL
-                  valueFrom: { secretKeyRef: { name: {{ .Values.database.existingSecret }}, key: {{ .Values.database.maintenanceUrlKey }} } }
+                  valueFrom: { secretKeyRef: { name: {{ include "platform93.maintenance" . }}, key: {{ .Values.database.urlKey }} } }
               volumeMounts:
                 - { name: master-key, mountPath: /run/platform93, readOnly: true }
                 - { name: backups, mountPath: /backups }

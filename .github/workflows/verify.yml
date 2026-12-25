@@ -14,6 +14,7 @@ jobs:
     env:
       PLATFORM93_DATABASE_URL: postgres://platform93:platform93@localhost:15434/platform93_test?sslmode=disable
       PLATFORM93_TEST_RUNTIME_URL: postgres://p93_runtime:runtime@localhost:15434/platform93_test?sslmode=disable
+      PLATFORM93_TEST_PASSWORD_AUTH: "1"
       PLATFORM93_MASTER_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       PLATFORM93_TEST_S3_ENDPOINT: http://127.0.0.1:9000
       PLATFORM93_TEST_S3_ACCESS_KEY: platform93
@@ -320,18 +321,22 @@ jobs:
             exit 1
           fi
           for release in alpha beta; do
-            kubectl -n platform93 exec deployment/postgres -- psql -U platform93 -d platform93_alpha -c "CREATE ROLE runtime_$release LOGIN PASSWORD 'runtime'"
             kubectl -n platform93 create secret generic "$release-database" \
-              --from-literal=database-url="postgres://runtime_$release:runtime@postgres:5432/platform93_$release?sslmode=disable" \
-              --from-literal=maintenance-url="postgres://platform93:platform93@postgres:5432/platform93_$release?sslmode=disable" \
-              --from-literal=runtime-role="runtime_$release"
+              --from-literal=database-url="postgres://platform93:platform93@postgres:5432/platform93_$release?sslmode=disable"
           done
+          kubectl -n platform93 exec deployment/postgres -- psql -U platform93 -d platform93_beta -c "CREATE ROLE runtime_beta LOGIN PASSWORD 'runtime'"
+          kubectl -n platform93 create secret generic beta-runtime --from-literal=database-url="postgres://runtime_beta:runtime@postgres:5432/platform93_beta?sslmode=disable"
           kubectl -n platform93 create secret generic alpha-master --from-literal=master-key='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
           kubectl -n platform93 create secret generic beta-master --from-literal=master-key='BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB='
       - name: Install, upgrade, roll back, and remove two releases
         run: |
           for release in alpha beta; do
+            provisioning=()
+            if [ "$release" = beta ]; then
+              provisioning=(--set database.provisioning=external --set database.runtimeSecret=beta-runtime)
+            fi
             helm install "$release" deploy/helm/platform93 --namespace platform93 --wait --timeout 5m \
+              "${provisioning[@]}" \
               --set image.repository=platform93 --set image.tag=ci --set image.pullPolicy=Never \
               --set database.existingSecret="${release}-database" --set masterKey.existingSecret="${release}-master" \
               --set publicUrl="https://${release}.platform93.test" --set ingress.enabled=true --set ingress.className=traefik \
@@ -340,7 +345,10 @@ jobs:
           done
           kubectl -n platform93 wait --for=condition=ready certificate/alpha-tls certificate/beta-tls --timeout=3m
           kubectl -n platform93 wait --for=condition=available deployment/alpha-platform93-api deployment/beta-platform93-api --timeout=5m
+          version="$(kubectl -n platform93 get secret alpha-platform93-runtime -o jsonpath='{.metadata.resourceVersion}')"
           helm upgrade alpha deploy/helm/platform93 --namespace platform93 --reuse-values --set replicas.worker=1 --wait --timeout 5m
+          test "$version" = "$(kubectl -n platform93 get secret alpha-platform93-runtime -o jsonpath='{.metadata.resourceVersion}')"
+          kubectl -n platform93 exec deployment/beta-platform93-api -- /app/platform93 doctor
           helm rollback alpha 1 --namespace platform93 --wait --timeout 5m
           kubectl -n platform93 exec deployment/alpha-platform93-api -- /app/platform93 doctor
           helm uninstall alpha --namespace platform93 --wait --timeout 3m

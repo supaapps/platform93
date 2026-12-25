@@ -35,6 +35,7 @@ a job use `database.Bind` before tenant work. The raw River pool is unscoped.
   predicates, session checks and application authorization. Do not expose the
   runtime login to consumers. New tenant tables require policies in their migration.
 
-To exercise both roles set `PLATFORM93_DATABASE_URL` to a disposable database
-owner with CREATEDB and `PLATFORM93_TEST_RUNTIME_URL` to the restricted login
+For integration tests only, set `PLATFORM93_DATABASE_URL` to a disposable
+cluster administrator URL (tests create roles and databases owned by those
+roles) and `PLATFORM93_TEST_RUNTIME_URL` to the restricted login
 for the same database. Run `go test -race -count=1 -p 1 ./...`. CI supplies both.
