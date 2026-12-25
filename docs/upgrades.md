@@ -1,5 +1,37 @@
 # Upgrades
 
+## Tenant isolation (migration 00015)
+
+**Required credential change.** Keep one dedicated database per installation.
+Applications and organizations share it. No export, recreation, or per-application
+role is needed. Take a verified backup and plan a maintenance window: enabling
+policies locks tenant tables. Stop old workers, dispatchers and API processes;
+old owner connections would bypass isolation.
+
+1. Keep the existing schema owner for maintenance. Create a separate unprivileged
+   login, unique on this PostgreSQL cluster. For example, as a database
+   administrator in psql, run `CREATE ROLE platform93_runtime LOGIN;` followed by
+   `\password platform93_runtime`. Do not grant membership in other roles,
+   database or schema ownership, schema CREATE, TRUNCATE, replication, role or
+   database creation, superuser, or BYPASSRLS. Check inherited PUBLIC privileges
+   on older databases. Use a dedicated database and public schema: migration
+   grants runtime DML on tables there, excluding migration history.
+2. Set `PLATFORM93_DATABASE_URL` (or its `_FILE` equivalent) to the owner URL in
+   the maintenance job. Run `PLATFORM93_RUNTIME_ROLE=platform93_runtime platform93 migrate`,
+   then `platform93 doctor`. Keep the role setting for future migrations, which
+   refresh grants even if the schema is already current. This does not create
+   logins or change passwords. Keep maintenance credentials out of runtime pods.
+3. Use only the restricted login URL for `serve`, `worker`, `dispatcher`,
+   `bootstrap` and `recover`. Check readiness and sign-in, a scoped list, and
+   a test delivery before restoring traffic. For Helm, update the database Secret
+   before upgrading, including `maintenance-url`, `runtime-role` and `database-url`.
+   Do not reuse stale chart values. Compose uses `maintenance_url` and `database_url`
+   and expects role `platform93_runtime`.
+4. If rollout fails, stop new binaries and correct credentials or grants before
+   retrying. Do not disable RLS or give runtime the owner password. To revert the
+   schema, restore the pre-upgrade backup and matching release in isolation;
+   reverting the new scope columns in place would discard attribution.
+
 ## Daily activity (migration 00014)
 
 Apply the migration before updating token issuers. The signup index build blocks

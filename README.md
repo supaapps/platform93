@@ -34,14 +34,19 @@ the gates that remain before a production tag.
 
 ## Local Start
 
-Create `postgres_password`, `database_url`, and `platform93_master_key` files in
-`deploy/compose/secrets`. The database URL uses the PostgreSQL password; the
-master key is the base64 representation of exactly 32 random bytes.
+Create four files under `deploy/compose/secrets`: `postgres_password` (the database
+owner password), `maintenance_url` (owner URL), `database_url` (restricted runtime
+URL) and `platform93_master_key` (base64 of exactly 32 random bytes). Both URLs
+point to `postgres:5432/platform93`; use separate passwords and URL-encode them.
+See [database role setup and upgrades](docs/upgrades.md#tenant-isolation-migration-00015).
 
 ```bash
 docker build -t platform93:dev .
+docker compose -f deploy/compose/compose.yaml up -d --wait postgres
+# Once per cluster: choose the password used in database_url at the prompt.
+docker compose -f deploy/compose/compose.yaml exec postgres createuser -U platform93 -P platform93_runtime
 PLATFORM93_IMAGE=platform93:dev docker compose -f deploy/compose/compose.yaml up -d
-docker compose -f deploy/compose/compose.yaml run --rm api bootstrap
+docker compose -f deploy/compose/compose.yaml exec api /app/platform93 bootstrap
 ```
 
 Open `http://localhost:8093` and consume the one-time bootstrap credential.

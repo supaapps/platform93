@@ -18,20 +18,22 @@ services:
   migrate:
     image: ${PLATFORM93_IMAGE:-ghcr.io/supaapps/platform93:latest}
     command: ["migrate"]
-    environment: &platform93_application
-      PLATFORM93_DATABASE_URL_FILE: /run/secrets/database_url
-      PLATFORM93_PUBLIC_URL: ${PLATFORM93_PUBLIC_URL:-http://localhost:8093}
-      PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS: ${PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS:-false}
-      PLATFORM93_MASTER_KEY_FILE: /run/secrets/platform93_master_key
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
-    secrets: [platform93_master_key, database_url]
+    environment:
+      PLATFORM93_DATABASE_URL_FILE: /run/secrets/maintenance_url
+      PLATFORM93_RUNTIME_ROLE: platform93_runtime
+    secrets: [maintenance_url]
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
   api:
     image: ${PLATFORM93_IMAGE:-ghcr.io/supaapps/platform93:latest}
     command: ["serve"]
-    environment: *platform93_application
+    environment: &platform93_application
+      PLATFORM93_DATABASE_URL_FILE: /run/secrets/database_url
+      PLATFORM93_PUBLIC_URL: ${PLATFORM93_PUBLIC_URL:-http://localhost:8093}
+      PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS: ${PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS:-false}
+      PLATFORM93_MASTER_KEY_FILE: /run/secrets/platform93_master_key
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     secrets: [platform93_master_key, database_url]
     ports: ["8093:8093"]
     depends_on:
@@ -71,5 +73,7 @@ secrets:
     file: ./secrets/platform93_master_key
   database_url:
     file: ./secrets/database_url
+  maintenance_url:
+    file: ./secrets/maintenance_url
 volumes:
   platform93_postgres:

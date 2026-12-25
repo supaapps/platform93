@@ -245,21 +245,15 @@ func enforceApplicationLimit(ctx context.Context, tx pgx.Tx, organizationID stri
 }
 
 func enforceUserLimit(ctx context.Context, tx pgx.Tx, applicationID string) error {
-	var organizationID string
 	var limit *int
-	if err := tx.QueryRow(ctx, `SELECT p.organization_id,p.max_users FROM organization_policies p
-JOIN applications a ON a.organization_id=p.organization_id WHERE a.id=$1 FOR UPDATE OF p`, applicationID).Scan(&organizationID, &limit); err != nil {
+	var count *int
+	if err := tx.QueryRow(ctx, `SELECT max_users,used FROM public.p93_user_quota($1)`, applicationID).Scan(&limit, &count); err != nil {
 		return err
 	}
 	if limit == nil {
 		return nil
 	}
-	var count int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users u JOIN applications a ON a.id=u.application_id
-WHERE a.organization_id=$1 AND u.status<>'deleted'`, organizationID).Scan(&count); err != nil {
-		return err
-	}
-	if count >= *limit {
+	if count == nil || *count >= *limit {
 		return organizationLimitError{"users", *limit}
 	}
 	return nil

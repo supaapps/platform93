@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"net/http"
 	"net/url"
 	"strings"
@@ -85,18 +86,18 @@ func (s *Server) routeExternalAuthCallback(w http.ResponseWriter, r *http.Reques
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_external_auth_state", "The external authentication state is invalid or expired.")
 		return
 	}
-	if s.routeControlExternalCallback(w, r, provider, state) {
+	if s.routeControlExternalCallback(w, r.WithContext(database.Installation(r.Context())), provider, state) {
 		return
 	}
 	var applicationID string
-	err := s.app.DB.QueryRow(r.Context(), `SELECT application_id FROM external_auth_challenges
+	err := s.app.DB.QueryRow(database.Installation(r.Context()), `SELECT application_id FROM external_auth_challenges
 WHERE provider=$1 AND state_digest=$2 AND consumed_at IS NULL AND expires_at>now()`, provider, s.app.Vault.Digest(state)).Scan(&applicationID)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_external_auth_state", "The external authentication state is invalid or expired.")
 		return
 	}
 	chi.RouteContext(r.Context()).URLParams.Add("application_id", applicationID)
-	callback(w, r)
+	callback(w, r.WithContext(database.Application(r.Context(), applicationID)))
 }
 
 func (s *Server) startGoogleLink(w http.ResponseWriter, r *http.Request) {

@@ -260,7 +260,7 @@ func TestApplicationInvitationRotationAndRevocationPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer single.Close()
-	f.server.app.DB = single
+	f.server.app.DB.Pool = single
 	create := map[string]any{"email": "rotate-" + f.target + "@example.test", "send_email": false, "reason": "Onboard colleague"}
 	first := f.request(t, "POST", "/invitations", create, f.access, "rotation-invite-key", "")
 	expectAdministrationStatus(t, first, 201)

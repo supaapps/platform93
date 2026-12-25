@@ -97,7 +97,7 @@ func captureSMTP(t *testing.T) (smtpConfig, <-chan capturedEmail) {
 
 func TestApplicationEmailSenderDeliveryPostgres(t *testing.T) {
 	f := newDeliveryFixture(t, "platform93")
-	db, vault := f.runner.app.DB, f.runner.app.Vault
+	db, vault := f.owner, f.runner.app.Vault
 	ctx := t.Context()
 	config, messages := captureSMTP(t)
 	encoded, _ := json.Marshal(config)

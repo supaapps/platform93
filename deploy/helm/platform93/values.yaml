@@ -9,6 +9,8 @@ requireTrackedAccessTokens: false
 database:
   existingSecret: platform93-database
   urlKey: database-url
+  maintenanceUrlKey: maintenance-url
+  runtimeRoleKey: runtime-role
 masterKey:
   existingSecret: platform93-master-key
   key: master-key

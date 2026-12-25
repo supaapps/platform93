@@ -22,5 +22,7 @@ spec:
           args: ["migrate"]
           env:
             - name: PLATFORM93_DATABASE_URL
-              valueFrom: { secretKeyRef: { name: {{ .Values.database.existingSecret }}, key: {{ .Values.database.urlKey }} } }
+              valueFrom: { secretKeyRef: { name: {{ .Values.database.existingSecret }}, key: {{ .Values.database.maintenanceUrlKey }} } }
+            - name: PLATFORM93_RUNTIME_ROLE
+              valueFrom: { secretKeyRef: { name: {{ .Values.database.existingSecret }}, key: {{ .Values.database.runtimeRoleKey }} } }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }

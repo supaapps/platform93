@@ -9,7 +9,10 @@ platform93 backup /backups/platform93-$(date +%Y%m%d-%H%M%S).dump
 ```
 
 The command writes through a private temporary file and atomically publishes a mode
-`0600` backup. Run it from an API, worker, or one-off pod with a writable backup volume.
+`0600` backup. Run backup and restore from a dedicated maintenance job with the
+database owner's URL and a writable backup volume. Do not mount that credential
+in runtime pods. After restoring, reapply the [runtime grants](upgrades.md#tenant-isolation-migration-00015)
+using the migration command before starting the application.
 
 Stop API, worker, and dispatcher processes before restore. Restore replaces objects in
 the configured database and therefore requires an explicit confirmation argument:

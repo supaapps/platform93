@@ -24,11 +24,13 @@ import (
 	"github.com/supaapps/platform93/internal/oauthserver"
 	"github.com/supaapps/platform93/internal/platform"
 	"github.com/supaapps/platform93/internal/secure"
+	"github.com/supaapps/platform93/internal/testdb"
 )
 
 type oauthSecurityFixture struct {
 	t                                               *testing.T
 	app                                             *platform.App
+	httpApp                                         *platform.App
 	router                                          http.Handler
 	application, user, session, client, controlUser string
 }
@@ -91,7 +93,10 @@ func newOAuthSecurityFixture(t *testing.T) *oauthSecurityFixture {
 	f.exec(`INSERT INTO clients(id,application_id,client_id,name,client_type,redirect_uris,allowed_grants,allowed_scopes,secret_digest,pkce_required)
 VALUES($1,$2,$1::uuid::text,'OAuth test','confidential',ARRAY['https://client.example.test/callback'],ARRAY['authorization_code','refresh_token'],
 ARRAY['openid','email','profile','offline_access',$4,$5,$6],$3,false)`, f.client, f.application, vault.Digest("fixture-secret"), f.scope("billing/read"), f.scope("billing/write"), f.scope("roles/billing"))
-	f.router = New(app, "")
+	httpApp := *app
+	httpApp.DB = &database.Pool{Pool: testdb.Runtime(t, db)}
+	f.httpApp = &httpApp
+	f.router = New(f.httpApp, "")
 	return f
 }
 

@@ -7,12 +7,17 @@ secret is required for the public release image.
 
 Create the required secrets before installation. The master key is the base64 text
 representation of exactly 32 random bytes; it must remain unchanged for the lifetime
-of the installation.
+of the installation. Provision a separate restricted login per installation
+before the first migration (see [tenant isolation](../../../docs/upgrades.md#tenant-isolation-migration-00015)).
+Only migration and backup jobs receive the maintenance URL. When upgrading older
+releases, supply all three keys and adopt the new chart defaults.
 
 ```sh
 kubectl create namespace platform93
 kubectl -n platform93 create secret generic platform93-database \
-  --from-literal=database-url='postgres://USER:PASSWORD@HOST:5432/platform93?sslmode=require'
+  --from-literal=database-url='postgres://platform93_runtime:RUNTIME_PASSWORD@HOST:5432/platform93?sslmode=require' \
+  --from-literal=maintenance-url='postgres://OWNER:OWNER_PASSWORD@HOST:5432/platform93?sslmode=require' \
+  --from-literal=runtime-role=platform93_runtime
 kubectl -n platform93 create secret generic platform93-master-key \
   --from-literal=master-key="$(openssl rand -base64 32)"
 ```

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"io"
 	"net/http"
 	"net/url"
@@ -115,6 +116,7 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, challengeID, config.ID, provider, flow,
 }
 
 func (s *Server) loadControlAuthProvider(r *http.Request, provider string) (externalAuthProviderConfig, error) {
+	r = r.WithContext(database.Installation(r.Context()))
 	var value externalAuthProviderConfig
 	var ciphertext string
 	err := s.app.DB.QueryRow(r.Context(), `SELECT id,provider,client_id,config_ciphertext,inheritable,control_login_enabled

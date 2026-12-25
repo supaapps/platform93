@@ -43,7 +43,13 @@ func run() error {
 		}
 		switch command {
 		case "migrate":
-			return database.Migrate(databaseURL)
+			if err := database.Migrate(databaseURL); err != nil {
+				return err
+			}
+			if role := os.Getenv("PLATFORM93_RUNTIME_ROLE"); role != "" {
+				return database.GrantRuntime(context.Background(), databaseURL, role)
+			}
+			return nil
 		case "doctor":
 			if err := database.Status(databaseURL); err != nil {
 				return err
@@ -72,7 +78,7 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	pool, err := database.OpenRuntime(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
@@ -101,7 +107,7 @@ func run() error {
 	}
 	switch command {
 	case "bootstrap", "recover":
-		token, err := app.CreateBootstrapCredential(ctx, command == "recover")
+		token, err := app.CreateBootstrapCredential(database.Installation(ctx), command == "recover")
 		if err != nil {
 			return err
 		}

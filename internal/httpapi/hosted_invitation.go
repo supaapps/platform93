@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/supaapps/platform93/internal/database"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,7 +40,9 @@ func (s *Server) startHostedInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var app, clientDatabaseID, callback, onboarding string
+	r = r.WithContext(database.Installation(r.Context()))
 	err := s.app.DB.QueryRow(r.Context(), `SELECT application_id,hosted_client_id,hosted_redirect_uri,onboarding_method FROM application_invitations WHERE id=$1 AND link_credential_digest=$2 AND hosted_client_id IS NOT NULL AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>now()`, id, s.app.Vault.Digest(r.URL.Query().Get("link_token"))).Scan(&app, &clientDatabaseID, &callback, &onboarding)
+	r = r.WithContext(database.Application(r.Context(), app))
 	client, _, policyErr := s.hostedInvitationClient(r.Context(), app, clientDatabaseID, callback)
 	if err != nil || policyErr != nil {
 		kernel.WriteProblem(w, r, 401, "hosted_invitation_unavailable", "The invitation is invalid, expired or already accepted. Start sign-in from your application.")

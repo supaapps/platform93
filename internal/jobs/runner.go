@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"io"
 	"log/slog"
 	"net/http"
@@ -81,7 +82,7 @@ func (r *Runner) RunWorker(ctx context.Context) error {
 	river.AddWorker(workers, &storageSweepWorker{runner: r})
 	river.AddWorker(workers, &lifecycleSweepWorker{runner: r})
 	river.AddWorker(workers, &appleRevocationWorker{runner: r})
-	client, err := river.NewClient(riverpgxv5.New(r.app.DB), &river.Config{
+	client, err := river.NewClient(riverpgxv5.New(r.app.DB.Pool), &river.Config{
 		ID:              r.instanceID,
 		Workers:         workers,
 		Queues:          map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}, "apple_revocations": {MaxWorkers: 1}},
@@ -142,7 +143,7 @@ type appleRevocationWorker struct {
 }
 
 func (w *appleRevocationWorker) Work(ctx context.Context, _ *river.Job[appleRevocationArgs]) error {
-	return httpapi.RunAppleRevocations(ctx, w.runner.app)
+	return httpapi.RunAppleRevocations(database.Installation(ctx), w.runner.app)
 }
 
 func (lifecycleSweepArgs) Kind() string { return "platform93_lifecycle_sweep" }
@@ -153,7 +154,7 @@ type lifecycleSweepWorker struct {
 }
 
 func (w *lifecycleSweepWorker) Work(ctx context.Context, _ *river.Job[lifecycleSweepArgs]) error {
-	return httpapi.RunLifecycleSweep(ctx, w.runner.app)
+	return httpapi.RunLifecycleSweep(database.Installation(ctx), w.runner.app)
 }
 
 type storageSweepWorker struct {
@@ -162,7 +163,7 @@ type storageSweepWorker struct {
 }
 
 func (w *storageSweepWorker) Work(ctx context.Context, _ *river.Job[storageSweepArgs]) error {
-	return httpapi.RunStorageSweep(ctx, w.runner.app)
+	return httpapi.RunStorageSweep(database.Installation(ctx), w.runner.app)
 }
 
 type deliverySweepWorker struct {
@@ -195,7 +196,7 @@ func sweepDeliveries(ctx context.Context, deliver func(context.Context) (bool, e
 }
 
 func (r *Runner) dispatchOne(ctx context.Context) (bool, error) {
-	tx, err := r.app.DB.Begin(ctx)
+	tx, err := r.app.DB.Begin(database.Installation(ctx))
 	if err != nil {
 		return false, err
 	}
@@ -210,6 +211,10 @@ func (r *Runner) dispatchOne(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if applicationID != nil {
+		ctx = database.Application(ctx, *applicationID)
+		if err = database.Bind(ctx, tx); err != nil {
+			return false, err
+		}
 		rows, queryErr := tx.Query(ctx, `SELECT id FROM webhook_endpoints WHERE application_id=$1 AND disabled_at IS NULL AND (cardinality(event_filters)=0 OR $2=ANY(event_filters))`, *applicationID, eventType)
 		if queryErr != nil {
 			return false, queryErr
@@ -247,7 +252,7 @@ func (r *Runner) dispatchOne(ctx context.Context) (bool, error) {
 }
 
 func (r *Runner) deliverWebhook(ctx context.Context) (bool, error) {
-	tx, err := r.app.DB.Begin(ctx)
+	tx, err := r.app.DB.Begin(database.Installation(ctx))
 	if err != nil {
 		return false, err
 	}
@@ -256,13 +261,22 @@ func (r *Runner) deliverWebhook(ctx context.Context) (bool, error) {
 	var occurred time.Time
 	var subject, correlationID, causationID *string
 	var actor, data []byte
-	err = tx.QueryRow(ctx, `SELECT d.id,w.id,w.uri,w.secret_ciphertext,e.id,e.event_type,e.schema_version,e.contract_source,e.application_id,e.occurred_at,e.subject,e.actor,e.correlation_id,e.causation_id,e.data
-FROM webhook_deliveries d JOIN webhook_endpoints w ON w.id=d.webhook_endpoint_id JOIN domain_events e ON e.id=d.event_id
+	err = tx.QueryRow(ctx, `SELECT d.id,d.application_id FROM webhook_deliveries d JOIN webhook_endpoints w ON w.id=d.webhook_endpoint_id AND w.application_id=d.application_id
 WHERE w.disabled_at IS NULL AND d.status IN ('pending','failed') AND d.next_attempt_at<=now() AND d.attempt_count<10
-ORDER BY d.next_attempt_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1`).Scan(&deliveryID, &endpointID, &uri, &secretCipher, &eventID, &eventType, &schemaVersion, &contractSource, &applicationID, &occurred, &subject, &actor, &correlationID, &causationID, &data)
+ORDER BY d.next_attempt_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1`).Scan(&deliveryID, &applicationID)
 	if err == pgx.ErrNoRows {
 		return false, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	ctx = database.Application(ctx, applicationID)
+	if err = database.Bind(ctx, tx); err != nil {
+		return false, err
+	}
+	err = tx.QueryRow(ctx, `SELECT w.id,w.uri,w.secret_ciphertext,e.id,e.event_type,e.schema_version,e.contract_source,e.occurred_at,e.subject,e.actor,e.correlation_id,e.causation_id,e.data
+FROM webhook_deliveries d JOIN webhook_endpoints w ON w.id=d.webhook_endpoint_id AND w.application_id=d.application_id
+JOIN domain_events e ON e.id=d.event_id AND e.application_id=d.application_id WHERE d.id=$1 AND w.disabled_at IS NULL`, deliveryID).Scan(&endpointID, &uri, &secretCipher, &eventID, &eventType, &schemaVersion, &contractSource, &occurred, &subject, &actor, &correlationID, &causationID, &data)
 	if err != nil {
 		return false, err
 	}
