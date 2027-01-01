@@ -47,15 +47,31 @@ END $$;
 CREATE TRIGGER custom_card_guard BEFORE INSERT OR UPDATE OF id,order_id,subject_type,subject_id,price_id,policy_snapshot,custom_customer_id,provider_connection_id,provider_session_id
  ON public.checkout_sessions FOR EACH ROW EXECUTE FUNCTION public.guard_custom_card();
 
+-- Computed on read so a stopped worker cannot hide missed recording windows.
+CREATE VIEW public.custom_card_tax_review WITH (security_invoker=true) AS
+ SELECT x.application_id,x.order_id,x.attempt_id,p.id AS payment_id,l.created_at AS captured_at,
+        CASE WHEN p.captured_minor<>p.authorized_minor THEN 'partial_capture' ELSE 'window_elapsed' END AS reason
+ FROM public.custom_checkouts x
+ JOIN public.payments p ON p.application_id=x.application_id AND p.checkout_session_id=x.attempt_id
+  AND p.provider_connection_id=x.provider_connection_id AND p.provider_payment_id=x.intent_id
+ JOIN public.billing_orders o ON o.application_id=x.application_id AND o.id=x.order_id AND o.snapshot_id=p.authorization_snapshot_id
+ LEFT JOIN public.payment_lifecycle l ON l.application_id=p.application_id AND l.payment_id=p.id AND l.event_type='payment.captured'
+ WHERE p.status='succeeded' AND x.tax_transaction_id IS NULL
+ AND (p.captured_minor<>p.authorized_minor OR l.created_at<=clock_timestamp()-interval '20 hours');
+
 -- +goose Down
 -- +goose StatementBegin
 DO $$ BEGIN
+ IF EXISTS(SELECT FROM public.checkout_sessions WHERE price_id IS NULL) THEN
+   RAISE EXCEPTION 'cannot discard custom card history or configuration: checkout sessions without a price';
+ END IF;
  IF EXISTS(SELECT FROM public.billing_orders WHERE policy_snapshot @> '{"source":"custom_checkout","capture_method":"manual"}')
  OR EXISTS(SELECT FROM public.custom_checkout_policies WHERE allow_manual_capture) THEN
    RAISE EXCEPTION 'cannot discard custom card history or configuration';
  END IF;
 END $$;
 -- +goose StatementEnd
+DROP VIEW public.custom_card_tax_review;
 DROP TRIGGER custom_card_guard ON public.checkout_sessions;
 DROP FUNCTION public.guard_custom_card();
 DROP TRIGGER order_attempt_guard ON public.checkout_sessions;

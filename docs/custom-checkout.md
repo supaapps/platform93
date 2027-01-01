@@ -169,7 +169,65 @@ records the approved Stripe Tax calculation independently of collection.
 is `review_required`. Reconcile the transaction by order reference and
 resolve tax against the actual supplied lines separately. The service never
 records the full calculation for a partial payment or retries collection to
-resolve tax. Downgrade refuses to discard enabled policies or manual orders.
+resolve tax.
+
+### Monitor and recover manual card tax
+
+The retry window starts at the local `payment.captured` lifecycle timestamp,
+not the authorization or first tax request. At 20 hours the worker stops
+starting requests. Billing administrators can read `tax_recording` on both
+the list and detail endpoints under
+`/v1/control/applications/{application_id}/billing/orders`. There is no
+dedicated dashboard alert. A settled payment is not proof of tax recording.
+
+Alert on increases in the worker Prometheus counter
+`platform93_custom_card_tax_unconfirmed_total`. This counts unsuccessful
+attempts, not distinct orders. A partial capture or an outage spanning the
+window can require review without any attempt. Also schedule this read-only
+query as a backlog gauge and alert on nonzero counts, even when the worker
+is down:
+
+```sql
+SELECT reason, count(*) AS orders_requiring_review
+FROM public.custom_card_tax_review
+GROUP BY reason;
+```
+
+The view uses the caller's permissions and tenant scope. Use an authorized
+monitoring connection with read access to the view and underlying relations.
+Verify scope before interpreting an empty result. For triage select
+`application_id, order_id, payment_id, captured_at, reason` from the same
+view. Reasons are `window_elapsed` and `partial_capture`.
+
+1. Match the seller, provider account and mode, order reference, payment,
+   captured amount and supplied lines. Search provider tax transactions by
+   the order reference. A timeout may have occurred after provider acceptance.
+2. If a matching transaction exists, retain its ID and evidence with the
+   order. If the result is ambiguous, escalate to the provider rather than
+   replaying the request. Never reset the window, recapture or create a
+   replacement order to clear the alert.
+3. If absence is confirmed and automatic attempts have stopped, have the
+   merchant reconcile the actual supplied lines through its tax process.
+   Track the disposition externally by application and order ID. External
+   remediation does not mark the local order recorded or remove it from the
+   queue. Do not write a placeholder transaction ID.
+
+### Migration 48 rollout
+
+Adding the stored generated `custom_attempt_id` rewrites `checkout_sessions`
+under `ACCESS EXCLUSIVE`, blocking ordinary reads and writes until commit.
+The same ALTER relaxes `price_id` nullability. The foreign key uses the
+existing unique constraint on `custom_checkouts(application_id, attempt_id)`
+from migration 36. Rehearse on a representative copy, budget disk and WAL
+for the rewrite and index rebuilds, and check replica lag. Schedule a
+maintenance window, drain checkout traffic and workers, check long-running
+transactions and use a bounded lock timeout. If lock acquisition fails,
+reschedule rather than leaving requests queued behind the migration.
+
+Downgrade refuses enabled manual policies, manual custom orders or any
+checkout session without a price. Check these before rollback; disabling
+the policy does not erase history. Preserve historical rows and roll
+forward if the guard refuses downgrade.
 
 ## Confirm and reconcile
 

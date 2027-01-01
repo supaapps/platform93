@@ -4,17 +4,30 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/supaapps/platform93/internal/billingorder"
 )
 
+var customCardTaxUnconfirmed = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "platform93_custom_card_tax_unconfirmed_total",
+	Help: "Manual custom card tax recording attempts without confirmed local persistence.",
+})
+
 // Tax recording is independent of collection. Never report a partial
 // payment as the full approved calculation, or replay beyond the retry window.
-func (s *Server) recordCustomCardTax(ctx context.Context, p cardPoll, secret string) error {
+func (s *Server) recordCustomCardTax(ctx context.Context, p cardPoll, secret string) (err error) {
+	defer func() {
+		if err != nil {
+			customCardTaxUnconfirmed.Inc()
+		}
+	}()
 	var calculation, order string
-	err := s.app.DB.QueryRow(ctx, `SELECT x.calculation_id,x.order_id FROM custom_checkouts x
+	err = s.app.DB.QueryRow(ctx, `SELECT x.calculation_id,x.order_id FROM custom_checkouts x
  JOIN payments pay ON pay.application_id=x.application_id AND pay.checkout_session_id=x.attempt_id
  AND pay.provider_connection_id=x.provider_connection_id AND pay.provider_payment_id=x.intent_id
  JOIN payment_lifecycle l ON l.application_id=pay.application_id AND l.payment_id=pay.id
@@ -26,10 +39,14 @@ func (s *Server) recordCustomCardTax(ctx context.Context, p cardPoll, secret str
 	}
 	c := customStripe{secret: secret, version: p.version, key: "custom:" + p.checkout}
 	var result struct{ ID string }
-	if err = c.post(ctx, "tax/transactions/create_from_calculation", url.Values{"calculation": {calculation}, "reference": {order}}, &result); err != nil || result.ID == "" {
+	if err = c.post(ctx, "tax/transactions/create_from_calculation", url.Values{"calculation": {calculation}, "reference": {order}}, &result); err != nil || strings.TrimSpace(result.ID) == "" {
 		return errCustomProvider
 	}
-	_, err = s.app.DB.Exec(ctx, `UPDATE custom_checkouts SET tax_transaction_id=$3 WHERE application_id=$1 AND attempt_id=$2 AND tax_transaction_id IS NULL`, p.app, p.checkout, result.ID)
+	tag, err := s.app.DB.Exec(ctx, `UPDATE custom_checkouts SET tax_transaction_id=$3
+ WHERE application_id=$1 AND attempt_id=$2 AND (tax_transaction_id IS NULL OR tax_transaction_id=$3)`, p.app, p.checkout, result.ID)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errStripeAssociation
+	}
 	return err
 }
 
