@@ -31,6 +31,12 @@ and `posted` is their sum: a hold does not settle a charge. The three
 not a credit authorization. `accounts` exposes each individual projection,
 including revenue and receivables. Empty history returns empty arrays.
 
+Internal `invoice_transfer` entries move amounts between `postpaid_receivable`
+and `postpaid_invoiced`. They affect account totals and reconciliation but are
+omitted from `items`, so summing visible entries cannot reconstruct that split.
+They still emit `billing.ledger.posted` with only `entry_id` in the event data.
+Looking up that ID in history returns no item, not a second charge.
+
 ## Check projections
 
 Run this one-shot job with the restricted runtime database URL in

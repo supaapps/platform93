@@ -149,8 +149,11 @@ func TestPaymentOperationRace(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		if err = goose.Down(db, "."); err == nil {
-			t.Fatal("lost replay fence on downgrade")
+		if err = goose.DownTo(db, ".", 38); err != nil {
+			t.Fatal(err)
+		}
+		if err = goose.Down(db, "."); err == nil || !strings.Contains(err.Error(), "cannot discard payment decisions") {
+			t.Fatalf("expected payment replay fence on downgrade, got %v", err)
 		}
 	})
 }

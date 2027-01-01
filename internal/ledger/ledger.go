@@ -73,6 +73,9 @@ func (c Command) valid() bool {
 		return c.OriginalID == uuid.Nil && c.Amount > 0 && c.From == "customer" && (c.To == "refund" || c.To == "chargeback")
 	}
 	switch c.Kind {
+	case invoiceTransfer:
+		return c.OrderID != uuid.Nil && c.OriginalID == uuid.Nil && c.Amount > 0 && strings.HasPrefix(c.IdempotencyKey, "invoice:") &&
+			(c.From == "postpaid_receivable" && c.To == "postpaid_invoiced" || c.To == "postpaid_receivable" && c.From == "postpaid_invoiced")
 	case prepaidCredit:
 		return strings.HasPrefix(c.IdempotencyKey, "prepaid:") && c.OriginalID == uuid.Nil && c.Amount > 0 && c.To == "customer" &&
 			(c.From == "promotional" || ((c.From == "purchased" || c.From == "adjusted") && c.prepaidExpiry.IsZero()))
@@ -147,6 +150,9 @@ func (s Service) post(ctx context.Context, db interface {
 		if err == nil && (c.Kind == Reservation || c.Kind == Charge) && c.From == "customer" && (strings.HasPrefix(c.Unit, "UNIT_") || strings.HasPrefix(c.Unit, "MONEY_")) {
 			return s.creditNotices(ctx, tx, c.Partition, id, false)
 		}
+		if err == nil && c.OriginalID != uuid.Nil && c.OrderID != uuid.Nil && (c.From == "postpaid_receivable" || c.To == "postpaid_receivable") {
+			return s.adjustInvoiced(ctx, tx, c, id)
+		}
 		return err
 	})
 	if err != nil {
@@ -203,6 +209,7 @@ func (c *Command) compensate(ctx context.Context, tx pgx.Tx) error {
 	err := tx.QueryRow(ctx, `SELECT e.to_account,e.from_account,e.amount,e.order_id,e.attempt_id
  FROM billing_ledger_entries e WHERE e.id=$1 AND e.application_id=$2 AND e.merchant_id=$3
  AND e.subject_type=$4 AND e.subject_id=$5 AND e.unit=$6
+ AND e.kind<>'invoice_transfer'
  AND ($7='reversal' OR ($7='original_payment_refund' AND e.kind='payment')
  OR ($7='postpaid_waiver' AND e.kind='charge'))
  AND NOT EXISTS (SELECT FROM billing_ledger_entries x WHERE x.original_id=e.id)`,

@@ -3725,6 +3725,82 @@ paths:
                 $ref: '#/components/schemas/EntitlementGrantPage'
         '403':
           $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/external-invoices:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: importExternalInvoice
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Import a document issued by accounting. Replaying the same import returns the stored record. Review records do not allocate lines. Requires billing administration access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalInvoiceImport'
+      responses:
+        '200':
+          description: Stored invoice or credit note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalInvoiceRecord'
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/control/applications/{application_id}/billing/external-invoices/{invoice_id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: invoice_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getExternalInvoice
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Read document metadata and run line links. Requires billing administration access.
+      responses:
+        '200':
+          description: Stored invoice or credit note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalInvoiceRecord'
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/control/applications/{application_id}/billing/external-invoices/{invoice_id}/original:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: invoice_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getExternalInvoiceOriginal
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Download the private original or protected HTTPS reference. The server does not fetch external links. Requires billing administration access.
+      responses:
+        '200':
+          description: Private attachment
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+            application/xml:
+              schema: {type: string, format: binary}
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExternalInvoiceReference'
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
   /v1/control/applications/{application_id}/billing/runs/preview:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -11942,6 +12018,87 @@ components:
           schema:
             $ref: '#/components/schemas/OwnershipTransferResult'
   schemas:
+    ExternalInvoiceReference:
+      type: object
+      additionalProperties: false
+      required: [reference]
+      properties:
+        reference: {type: string, format: uri}
+    ExternalInvoiceLine:
+      type: object
+      additionalProperties: false
+      required: [line_id, external_line_id, net_minor, tax_minor, gross_minor]
+      properties:
+        line_id: {type: string, minLength: 1, maxLength: 255}
+        external_line_id: {type: string, minLength: 1, maxLength: 255}
+        net_minor: {type: integer, format: int64}
+        tax_minor: {type: integer, format: int64}
+        gross_minor: {type: integer, format: int64}
+    ExternalInvoiceDocument:
+      type: object
+      additionalProperties: false
+      required: [run_id, merchant_id, profile_id, source, external_id, number, kind, issued_on, currency, net_minor, tax_minor, gross_minor, lines]
+      properties:
+        run_id: {type: string, format: uuid}
+        merchant_id: {type: string, format: uuid}
+        profile_id: {type: string, format: uuid}
+        source: {type: string, pattern: '^[a-z][a-z0-9._-]{0,62}$'}
+        external_id: {type: string, minLength: 1, maxLength: 255}
+        number: {type: string, minLength: 1, maxLength: 255}
+        kind: {type: string, enum: [invoice, credit_note]}
+        corrects_id: {type: string, format: uuid}
+        issued_on: {type: string, format: date}
+        due_on: {type: string, format: date}
+        currency: {type: string, pattern: '^[A-Z]{3}$'}
+        net_minor: {type: integer, format: int64}
+        tax_minor: {type: integer, format: int64}
+        gross_minor: {type: integer, format: int64}
+        lines: {type: array, minItems: 1, maxItems: 1000, items: {$ref: '#/components/schemas/ExternalInvoiceLine'}}
+    ExternalInvoiceImport:
+      type: object
+      additionalProperties: false
+      required: [run_id, merchant_id, profile_id, source, external_id, number, kind, issued_on, currency, net_minor, tax_minor, gross_minor, lines, format]
+      properties:
+        run_id: {type: string, format: uuid}
+        merchant_id: {type: string, format: uuid}
+        profile_id: {type: string, format: uuid}
+        source: {type: string, pattern: '^[a-z][a-z0-9._-]{0,62}$'}
+        external_id: {type: string, minLength: 1, maxLength: 255}
+        number: {type: string, minLength: 1, maxLength: 255}
+        kind: {type: string, enum: [invoice, credit_note]}
+        corrects_id: {type: string, format: uuid}
+        issued_on: {type: string, format: date}
+        due_on: {type: string, format: date}
+        currency: {type: string, pattern: '^[A-Z]{3}$'}
+        net_minor: {type: integer, format: int64}
+        tax_minor: {type: integer, format: int64}
+        gross_minor: {type: integer, format: int64}
+        lines: {type: array, minItems: 1, maxItems: 1000, items: {$ref: '#/components/schemas/ExternalInvoiceLine'}}
+        format: {type: string, enum: [pdf, xrechnung, zugferd, reference]}
+        content_base64: {type: string, format: byte, description: Original bytes up to 8 MiB for non-reference formats}
+        reference: {type: string, format: uri, maxLength: 4096, description: Required only for reference format}
+    ExternalInvoiceLink:
+      type: object
+      additionalProperties: false
+      required: [line_id, order_id, order_line_id, snapshot_id, charge_id]
+      properties:
+        line_id: {type: string, minLength: 1, maxLength: 255}
+        order_id: {type: string, format: uuid}
+        order_line_id: {type: string, format: uuid}
+        snapshot_id: {type: string, format: uuid}
+        charge_id: {type: string, format: uuid}
+    ExternalInvoiceRecord:
+      type: object
+      additionalProperties: false
+      required: [id, document, format, sha256, status, discrepancies, links]
+      properties:
+        id: {type: string, format: uuid}
+        document: {$ref: '#/components/schemas/ExternalInvoiceDocument'}
+        format: {type: string, enum: [pdf, xrechnung, zugferd, reference]}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        status: {type: string, enum: [matched, review]}
+        discrepancies: {type: array, items: {type: string}}
+        links: {type: array, items: {$ref: '#/components/schemas/ExternalInvoiceLink'}}
     BillingRunFilter:
       type: object
       additionalProperties: false

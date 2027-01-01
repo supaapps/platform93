@@ -4,6 +4,81 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type ExternalInvoiceReference = {
+    reference: string;
+};
+
+export type ExternalInvoiceLine = {
+    line_id: string;
+    external_line_id: string;
+    net_minor: number;
+    tax_minor: number;
+    gross_minor: number;
+};
+
+export type ExternalInvoiceDocument = {
+    run_id: string;
+    merchant_id: string;
+    profile_id: string;
+    source: string;
+    external_id: string;
+    number: string;
+    kind: 'invoice' | 'credit_note';
+    corrects_id?: string;
+    issued_on: string;
+    due_on?: string;
+    currency: string;
+    net_minor: number;
+    tax_minor: number;
+    gross_minor: number;
+    lines: Array<ExternalInvoiceLine>;
+};
+
+export type ExternalInvoiceImport = {
+    run_id: string;
+    merchant_id: string;
+    profile_id: string;
+    source: string;
+    external_id: string;
+    number: string;
+    kind: 'invoice' | 'credit_note';
+    corrects_id?: string;
+    issued_on: string;
+    due_on?: string;
+    currency: string;
+    net_minor: number;
+    tax_minor: number;
+    gross_minor: number;
+    lines: Array<ExternalInvoiceLine>;
+    format: 'pdf' | 'xrechnung' | 'zugferd' | 'reference';
+    /**
+     * Original bytes up to 8 MiB for non-reference formats
+     */
+    content_base64?: string;
+    /**
+     * Required only for reference format
+     */
+    reference?: string;
+};
+
+export type ExternalInvoiceLink = {
+    line_id: string;
+    order_id: string;
+    order_line_id: string;
+    snapshot_id: string;
+    charge_id: string;
+};
+
+export type ExternalInvoiceRecord = {
+    id: string;
+    document: ExternalInvoiceDocument;
+    format: 'pdf' | 'xrechnung' | 'zugferd' | 'reference';
+    sha256: string;
+    status: 'matched' | 'review';
+    discrepancies: Array<string>;
+    links: Array<ExternalInvoiceLink>;
+};
+
 export type BillingRunFilter = {
     merchant_id: string;
     profile_id: string;
@@ -8906,6 +8981,129 @@ export type ServiceGetSubjectEntitlementsResponses = {
 };
 
 export type ServiceGetSubjectEntitlementsResponse = ServiceGetSubjectEntitlementsResponses[keyof ServiceGetSubjectEntitlementsResponses];
+
+export type ImportExternalInvoiceData = {
+    body: ExternalInvoiceImport;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/external-invoices';
+};
+
+export type ImportExternalInvoiceErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ImportExternalInvoiceError = ImportExternalInvoiceErrors[keyof ImportExternalInvoiceErrors];
+
+export type ImportExternalInvoiceResponses = {
+    /**
+     * Stored invoice or credit note
+     */
+    200: ExternalInvoiceRecord;
+};
+
+export type ImportExternalInvoiceResponse = ImportExternalInvoiceResponses[keyof ImportExternalInvoiceResponses];
+
+export type GetExternalInvoiceData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        invoice_id: string;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/external-invoices/{invoice_id}';
+};
+
+export type GetExternalInvoiceErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type GetExternalInvoiceError = GetExternalInvoiceErrors[keyof GetExternalInvoiceErrors];
+
+export type GetExternalInvoiceResponses = {
+    /**
+     * Stored invoice or credit note
+     */
+    200: ExternalInvoiceRecord;
+};
+
+export type GetExternalInvoiceResponse = GetExternalInvoiceResponses[keyof GetExternalInvoiceResponses];
+
+export type GetExternalInvoiceOriginalData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        invoice_id: string;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/external-invoices/{invoice_id}/original';
+};
+
+export type GetExternalInvoiceOriginalErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type GetExternalInvoiceOriginalError = GetExternalInvoiceOriginalErrors[keyof GetExternalInvoiceOriginalErrors];
+
+export type GetExternalInvoiceOriginalResponses = {
+    /**
+     * Private attachment
+     */
+    200: ExternalInvoiceReference;
+};
+
+export type GetExternalInvoiceOriginalResponse = GetExternalInvoiceOriginalResponses[keyof GetExternalInvoiceOriginalResponses];
 
 export type PreviewBillingRunsData = {
     body: BillingRunFilter;
