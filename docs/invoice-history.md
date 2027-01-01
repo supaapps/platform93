@@ -27,8 +27,16 @@ ID, invoice number and settlement status under Billing > Customers > Manage
 or GET `/v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}/invoices`.
 The admin history also includes imports under review. Invoice totals come
 from `invoice_settlement_status` (migration 00042). Migration 00043 indexes
-history and allocation lookups. A missing invoice projection shows review,
-not an inferred payment. Matched credit notes show as credited with signed
+history and allocation lookups.
+
+Both history GETs need a writable database. For matched invoices imported
+before migration 00042, the first read can restore missing settlement lines
+from encrypted metadata under shared profile and invoice locks. This affects
+only the returned page, not the next cursor's rows. It creates no payment or
+event. If the restored balances do not reconcile to the invoice gross, the
+request fails rather than reporting an estimated balance.
+
+Matched credit notes show as credited with signed
 document amounts and null settlement totals. Count settlement amounts only
 on the original invoice: a credit note documenting a waiver does not reduce
 the outstanding amount again.

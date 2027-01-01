@@ -17,6 +17,25 @@ func sample(net, tax, gross int64) Import {
 		Lines: []Line{{ID: "service", External: "line", Totals: t}}}, Format: "pdf", Bytes: []byte("%PDF-1.7")}
 }
 
+func TestRegisterLinesRejectsIncompleteMetadata(t *testing.T) {
+	for name, tweak := range map[string]func(*Record){
+		"missing link":       func(r *Record) { r.Links = nil },
+		"wrong line":         func(r *Record) { r.Links[0].ID = "other" },
+		"invalid order line": func(r *Record) { r.Links[0].OrderLine = "invalid" },
+		"missing gross":      func(r *Record) { r.Document.Lines[0].Gross = nil },
+		"wrong total":        func(r *Record) { r.Document.Gross = r.Document.Net },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := Record{ID: uuid.New(), Status: "matched", Document: sample(10, 2, 12).Document,
+				Links: []Link{{ID: "service", OrderLine: uuid.NewString()}}}
+			tweak(&rec)
+			if err := RegisterLines(t.Context(), nil, uuid.New(), rec); err != ErrInvalid {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestOriginalAndMetadataValidation(t *testing.T) {
 	for name, tweak := range map[string]func(*Import){
 		"two originals":   func(x *Import) { x.Reference = "https://example.test/record" },

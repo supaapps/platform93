@@ -147,7 +147,7 @@ func Store(ctx context.Context, app *platform.App, tenant, actor uuid.UUID, in I
 		if in.Kind == "credit_note" {
 			return app.EmitInvoiceStatus(ctx, tx, tenant, *in.Corrects)
 		}
-		if err = registerLines(ctx, tx, tenant, rec); err != nil {
+		if err = RegisterLines(ctx, tx, tenant, rec); err != nil {
 			return err
 		}
 		return app.EmitInvoiceStatus(ctx, tx, tenant, rec.ID)

@@ -169,6 +169,22 @@ func TestInvoiceHistoryWaiverEvidence(t *testing.T) {
 	f.profileCall("POST", invoicePath+"/download", token, body, 200)
 }
 
+func TestInvoiceHistoryFullWaiverEvidence(t *testing.T) {
+	f := newSettlement(t)
+	note := f.note("evidence", 2000)
+	note.Waiver = f.settle(waiver("full", 2200), 200).Entry
+	saved := f.ingest(note, 200)
+	f.expect("waived", 0, 0, 0, 2200)
+	f.invoiceBalance(3000, 0, 1)
+	page := f.customerAdmin("GET", f.path+"/invoices", nil, 200)
+	items := page["items"].([]any)
+	credit, original := items[0].(map[string]any), items[1].(map[string]any)
+	if credit["id"] != saved.ID.String() || credit["status"] != "credited" || original["status"] != "waived" ||
+		original["credited_minor"] != "0" || original["waived_minor"] != "2200" {
+		t.Fatal(items)
+	}
+}
+
 func TestInvoiceHistoryAuthority(t *testing.T) {
 	f, r := invoiceFixture(t)
 	rec := f.ingest(invoiceBody(r, 0, "personal"), 200)
