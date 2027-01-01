@@ -4611,7 +4611,11 @@ paths:
         '200':
           $ref: '#/components/responses/Tokens'
         '202':
-          $ref: '#/components/responses/AuthenticationContinuation'
+          description: Pending change or further proof required. No session issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordResetContinuation'
   /v1/applications/{application_id}/auth/providers:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -6350,6 +6354,65 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChallengeAccepted'
+  /v1/applications/{application_id}/account-changes/{change_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: change_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    get:
+      operationId: previewAccountChangeCancellation
+      security: []
+      tags:
+        - Identity
+      responses:
+        '200':
+          $ref: '#/components/responses/AccountChangePreview'
+    post:
+      operationId: cancelAccountChangeByCode
+      security: []
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AccountChangeCancellation'
+      responses:
+        '200':
+          $ref: '#/components/responses/AccountChangeCancelled'
+  /v1/applications/{application_id}/me/account-changes:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    get:
+      operationId: listMyAccountChanges
+      tags:
+        - Identity
+      responses:
+        '200':
+          description: Latest 50 requests, most recent first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountChanges'
+  /v1/applications/{application_id}/me/account-changes/{change_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: change_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    post:
+      operationId: cancelMyAccountChange
+      tags:
+        - Identity
+      responses:
+        '204':
+          description: Account change cancelled
   /v1/applications/{application_id}/me/email-change/verify:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -6364,6 +6427,12 @@ paths:
             schema:
               $ref: '#/components/schemas/AccountChallenge'
       responses:
+        '202':
+          description: Pending change. No new credential is active yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountChange'
         '204':
           description: Email changed and other sessions revoked
   /v1/applications/{application_id}/me/password/change:
@@ -6380,6 +6449,12 @@ paths:
             schema:
               $ref: '#/components/schemas/PasswordChange'
       responses:
+        '202':
+          description: Pending change. No new credential is active yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountChange'
         '204':
           description: Password changed and other sessions revoked
         '401':
@@ -6528,6 +6603,12 @@ paths:
       tags:
         - Identity
       responses:
+        '202':
+          description: Pending change. No new credential is active yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountChange'
         '204':
           description: MFA method disabled
   /v1/applications/{application_id}/me/mfa/recovery-codes/regenerate:
@@ -6651,6 +6732,12 @@ paths:
       tags:
         - Identity
       responses:
+        '202':
+          description: Pending change. No new credential is active yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountChange'
         '204':
           description: Linked identity removed while preserving a usable login method
         '403':
@@ -10706,6 +10793,18 @@ components:
                 type: string
                 writeOnly: true
   responses:
+    AccountChangePreview:
+      description: Confirmation form. Opening this page has no effect.
+      content:
+        text/html:
+          schema:
+            type: string
+    AccountChangeCancelled:
+      description: Cancelled without authentication
+      content:
+        text/plain:
+          schema:
+            type: string
     CreationConflict:
       description: >-
         A resource key, account identity, pending invitation, or template version conflicts with existing state; organization limits may also prevent creation.
@@ -17669,10 +17768,87 @@ components:
         access_token:
           type: string
           writeOnly: true
+    PasswordResetContinuation:
+      oneOf:
+        - $ref: '#/components/schemas/AccountChange'
+        - $ref: '#/components/schemas/AuthenticationContinuation'
+    AccountChangeCancellation:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          writeOnly: true
+    AccountChange:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - action
+        - status
+        - apply_after
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        action:
+          type: string
+          enum:
+            - email
+            - password
+            - recovery
+            - mfa_removal
+            - unlink
+        status:
+          type: string
+          enum:
+            - pending
+            - cancelled
+            - applied
+        apply_after:
+          type: string
+          format: date-time
+    AccountChanges:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountChange'
+    AccountChangeDelays:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: integer
+          minimum: 0
+          maximum: 31536000
+        password:
+          type: integer
+          minimum: 0
+          maximum: 31536000
+        recovery:
+          type: integer
+          minimum: 0
+          maximum: 31536000
+        mfa_removal:
+          type: integer
+          minimum: 0
+          maximum: 31536000
+        unlink:
+          type: integer
+          minimum: 0
+          maximum: 31536000
     ApplicationInternalConfig:
       type: object
       additionalProperties: false
       properties:
+        account_change_delays:
+          $ref: '#/components/schemas/AccountChangeDelays'
         access_token_ttl_seconds:
           type: integer
           minimum: 60

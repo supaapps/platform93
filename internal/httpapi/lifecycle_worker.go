@@ -12,6 +12,9 @@ import (
 // RunLifecycleSweep records time-driven transitions exactly once and emits their
 // events in the same transaction as the state marker.
 func RunLifecycleSweep(ctx context.Context, app *platform.App) error {
+	if err := (&Server{app: app}).sweepChanges(ctx); err != nil {
+		return err
+	}
 	if _, err := app.DB.Exec(ctx, `WITH expired AS (
 SELECT ctid FROM daily_user_activity WHERE day < (now() AT TIME ZONE 'UTC')::date - 27
 ORDER BY day LIMIT 5000 FOR UPDATE SKIP LOCKED)

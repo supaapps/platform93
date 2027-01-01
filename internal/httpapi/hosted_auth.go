@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/supaapps/platform93/internal/database"
 	"io"
 	"net/http"
@@ -764,7 +765,11 @@ func (s *Server) hostedAction(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 500, "hosted_state_failed", "Sign-in state could not be saved.")
 		return
 	}
-	s.writeHostedView(w, r, i, browser, nil)
+	var notice any
+	if input.Action == "reset_verify" && result["status"] == "pending" {
+		notice = "Password reset pending. The new password will not work before " + fmt.Sprint(result["apply_after"]) + ". Check your security alert for cancellation instructions."
+	}
+	s.writeHostedView(w, r, i, browser, notice)
 }
 
 func (s *Server) acceptHostedAuthentication(r *http.Request, i *hostedInteraction, browser string, result map[string]any) error {

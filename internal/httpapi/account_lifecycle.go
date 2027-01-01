@@ -90,6 +90,9 @@ func (s *Server) emailChangeVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
+	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "email", Target: normalized, ProofID: request.ChallengeID}) {
+		return
+	}
 	result, err := tx.Exec(r.Context(), `UPDATE users SET email=$1,normalized_email=$1,email_verified_at=now(),version=version+1,updated_at=now()
 WHERE id=$2 AND application_id=$3 AND status='active'`, normalized, actor(r).ID, chi.URLParam(r, "application_id"))
 	if err != nil || result.RowsAffected() != 1 {
@@ -158,6 +161,14 @@ func (s *Server) passwordResetVerify(w http.ResponseWriter, r *http.Request) {
 	defer rollback(tx, r.Context())
 	var userID string
 	var epoch int64
+	err = tx.QueryRow(r.Context(), `SELECT u.id FROM users u JOIN login_challenges c ON c.application_id=u.application_id AND c.requested_by_user_id=u.id WHERE u.application_id=$1 AND c.id=$2 AND u.normalized_email=$3 AND u.status='active' FOR UPDATE OF u`, chi.URLParam(r, "application_id"), request.ChallengeID, normalized).Scan(&userID)
+	if err != nil {
+		kernel.WriteProblem(w, r, 401, "invalid_challenge", "The reset challenge is invalid or expired.")
+		return
+	}
+	if s.holdChange(w, r, tx, userID, changeEvidence{Action: "recovery", Hash: hash, ProofID: request.ChallengeID}) {
+		return
+	}
 	err = tx.QueryRow(r.Context(), `UPDATE users SET password_hash=$1,version=version+1,updated_at=now()
 WHERE application_id=$2 AND normalized_email=$3 AND status='active' RETURNING id,authentication_epoch`, hash, chi.URLParam(r, "application_id"), normalized).Scan(&userID, &epoch)
 	if err != nil {
@@ -200,11 +211,17 @@ func (s *Server) passwordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
-	if err = s.lockCredentialMutation(r, tx, actor(r).ID); credentialSessionProblem(w, r, err) {
-		return
-	}
+	var matched bool
+	err = tx.QueryRow(r.Context(), `SELECT password_hash IS NOT DISTINCT FROM $3 FROM users WHERE application_id=$1 AND id=$2 FOR UPDATE`, chi.URLParam(r, "application_id"), actor(r).ID, currentHash).Scan(&matched)
 	if err != nil {
 		kernel.WriteProblem(w, r, 503, "password_change_failed", "The password could not be changed.")
+		return
+	}
+	if !matched {
+		kernel.WriteProblem(w, r, 401, "authentication_restarted", "Account credentials changed. Sign in again.")
+		return
+	}
+	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "password", Hash: newHash, ProofID: fmt.Sprintf("%x", s.app.Vault.Digest("password-change:"+request.NewPassword))}) {
 		return
 	}
 	result, err := tx.Exec(r.Context(), `UPDATE users SET password_hash=$1,version=version+1,updated_at=now() WHERE id=$2 AND application_id=$3 AND password_hash=$4`, newHash, actor(r).ID, chi.URLParam(r, "application_id"), currentHash)

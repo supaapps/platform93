@@ -2419,7 +2419,33 @@ export type AccessTokenVerificationRequest = {
     access_token: string;
 };
 
+export type PasswordResetContinuation = AccountChange | AuthenticationContinuation;
+
+export type AccountChangeCancellation = {
+    code: string;
+};
+
+export type AccountChange = {
+    id: Uuid;
+    action: 'email' | 'password' | 'recovery' | 'mfa_removal' | 'unlink';
+    status: 'pending' | 'cancelled' | 'applied';
+    apply_after: string;
+};
+
+export type AccountChanges = {
+    items: Array<AccountChange>;
+};
+
+export type AccountChangeDelays = {
+    email?: number;
+    password?: number;
+    recovery?: number;
+    mfa_removal?: number;
+    unlink?: number;
+};
+
 export type ApplicationInternalConfig = {
+    account_change_delays?: AccountChangeDelays;
     access_token_ttl_seconds?: number;
     /**
      * Application-only email display-name override, including inherited SMTP. Whitespace is trimmed; an empty string restores the selected provider's sender name. Does not change the sender address, credentials, provider inheritance, or control-plane emails. Control characters are rejected.
@@ -3300,6 +3326,8 @@ export type AcceptControlUserInvitationWritable = {
     invitation_token: string;
     display_name?: string;
 };
+
+export type PasswordResetContinuationWritable = AccountChange | AuthenticationContinuationWritable;
 
 export type PasswordSignInWritable = {
     email: string;
@@ -8781,9 +8809,9 @@ export type PasswordResetVerifyResponses = {
      */
     200: TokenResponse;
     /**
-     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     * Pending change or further proof required. No session issued.
      */
-    202: AuthenticationContinuation;
+    202: PasswordResetContinuation;
 };
 
 export type PasswordResetVerifyResponse = PasswordResetVerifyResponses[keyof PasswordResetVerifyResponses];
@@ -10632,6 +10660,81 @@ export type EmailChangeStartResponses = {
 
 export type EmailChangeStartResponse = EmailChangeStartResponses[keyof EmailChangeStartResponses];
 
+export type PreviewAccountChangeCancellationData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        change_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/account-changes/{change_id}/cancel';
+};
+
+export type PreviewAccountChangeCancellationResponses = {
+    /**
+     * Confirmation form. Opening this page has no effect.
+     */
+    200: string;
+};
+
+export type PreviewAccountChangeCancellationResponse = PreviewAccountChangeCancellationResponses[keyof PreviewAccountChangeCancellationResponses];
+
+export type CancelAccountChangeByCodeData = {
+    body: AccountChangeCancellation;
+    path: {
+        application_id: Uuid;
+        change_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/account-changes/{change_id}/cancel';
+};
+
+export type CancelAccountChangeByCodeResponses = {
+    /**
+     * Cancelled without authentication
+     */
+    200: string;
+};
+
+export type CancelAccountChangeByCodeResponse = CancelAccountChangeByCodeResponses[keyof CancelAccountChangeByCodeResponses];
+
+export type ListMyAccountChangesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/account-changes';
+};
+
+export type ListMyAccountChangesResponses = {
+    /**
+     * Latest 50 requests, most recent first
+     */
+    200: AccountChanges;
+};
+
+export type ListMyAccountChangesResponse = ListMyAccountChangesResponses[keyof ListMyAccountChangesResponses];
+
+export type CancelMyAccountChangeData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        change_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/account-changes/{change_id}/cancel';
+};
+
+export type CancelMyAccountChangeResponses = {
+    /**
+     * Account change cancelled
+     */
+    204: void;
+};
+
+export type CancelMyAccountChangeResponse = CancelMyAccountChangeResponses[keyof CancelMyAccountChangeResponses];
+
 export type EmailChangeVerifyData = {
     body: AccountChallengeWritable;
     path: {
@@ -10642,6 +10745,10 @@ export type EmailChangeVerifyData = {
 };
 
 export type EmailChangeVerifyResponses = {
+    /**
+     * Pending change. No new credential is active yet.
+     */
+    202: AccountChange;
     /**
      * Email changed and other sessions revoked
      */
@@ -10673,6 +10780,10 @@ export type PasswordChangeErrors = {
 export type PasswordChangeError = PasswordChangeErrors[keyof PasswordChangeErrors];
 
 export type PasswordChangeResponses = {
+    /**
+     * Pending change. No new credential is active yet.
+     */
+    202: AccountChange;
     /**
      * Password changed and other sessions revoked
      */
@@ -10828,6 +10939,10 @@ export type DisableMfaMethodData = {
 };
 
 export type DisableMfaMethodResponses = {
+    /**
+     * Pending change. No new credential is active yet.
+     */
+    202: AccountChange;
     /**
      * MFA method disabled
      */
@@ -10986,6 +11101,10 @@ export type UnlinkMyIdentityErrors = {
 export type UnlinkMyIdentityError = UnlinkMyIdentityErrors[keyof UnlinkMyIdentityErrors];
 
 export type UnlinkMyIdentityResponses = {
+    /**
+     * Pending change. No new credential is active yet.
+     */
+    202: AccountChange;
     /**
      * Linked identity removed while preserving a usable login method
      */
