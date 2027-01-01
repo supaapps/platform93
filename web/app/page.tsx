@@ -19,6 +19,8 @@ import { ApplicationAssurance } from "./application-assurance";
 import { ApplicationEmailSender } from "./application-email-sender";
 import { OAuthResources, type ResourceRequest } from "./oauth-resources";
 import { BillingCustomers } from "./billing-customers";
+import { PaymentHistory, PaymentDetail } from "./payment-history";
+import type { generated } from "@supaapps/platform93-sdk";
 import { ListHints, ResourceLabels, ResourceSummary } from "./resource-summary";
 import { renderTemplatePreview } from "./template-preview.mjs";
 
@@ -1030,7 +1032,7 @@ function Workspace({
       setItems([]);
       return;
     }
-    if (["oauth-resources", "billing/customers"].includes(selectedResource.path)) { setLoading(false); return; }
+    if (["oauth-resources", "billing/customers", "billing/payments"].includes(selectedResource.path)) { setLoading(false); return; }
     let current = true;
     setLoading(true);
     api
@@ -1159,7 +1161,8 @@ function Workspace({
         ))}
       </div>
       <div className="resource-view" key={selectedResource.path}>
-        {selectedResource.path === "billing/customers" ? <BillingCustomers key={application.id} applicationID={application.id} api={api} /> :
+        {selectedResource.path === "billing/customers" ? <BillingCustomers key={application.id} applicationID={application.id} api={api} onPayment={id => navigate({ resource: "billing/payments", id })} /> :
+        selectedResource.path === "billing/payments" ? <PaymentHistory key={application.id} base={`/v1/control/applications/${application.id}/billing`} api={api} revision={refresh} onInspect={id => void inspect({ id })} /> :
         selectedResource.path === "oauth-resources" ? <OAuthResources key={application.id} applicationID={application.id} enabled={application.internal_config?.resource_authorization_enabled === true} request={resourceRequest} /> : <>
         {section === "Audit" && <AuditExport application={application} setMessage={setMessage} />}
         {selectedResource.path === "event-types" && <EventTypeCreator application={application} setMessage={setMessage} onCreated={() => setRefresh((value) => value + 1)} />}
@@ -1174,8 +1177,8 @@ function Workspace({
             <ResourceRow key={String(item.id ?? index)} item={item} resource={selectedResource.path} application={application} setMessage={setMessage} onInspect={() => inspect(item)} onChanged={() => setRefresh((value) => value + 1)} />
           ))}
         </section></ResourceLabels>
-        {detail && <DetailPanel detail={detail} resource={selectedResource.path} application={application} setMessage={setMessage} onClose={closeDetail} onChanged={() => setRefresh((value) => value + 1)} />}
         </>}
+        {detail && <DetailPanel detail={detail} resource={selectedResource.path} application={application} setMessage={setMessage} onClose={closeDetail} onChanged={() => setRefresh((value) => value + 1)} />}
       </div>
     </>
   );
@@ -1410,7 +1413,7 @@ function DetailPanel({ detail, resource, application, setMessage, onClose, onCha
     <header><div><p className="eyebrow">RESOURCE DETAIL</p><h2>{String(detail.name ?? detail.email ?? detail.key ?? detail.type ?? id)}</h2></div><button className="outline" onClick={onClose}>Close</button></header>
     {resource === "products" && (detail.fulfillment_mode ?? "entitlement") === "entitlement" && <ProductEntitlementEditor key={String(detail.version ?? 1)} product={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
     {resource === "products" && <PriceCreator productID={id} fulfillment={String(detail.fulfillment_mode ?? "entitlement")} application={application} setMessage={setMessage} onChanged={onChanged} />}
-    {resource === "billing/payments" && detail.status === "requires_capture" && !!detail.authorization_snapshot_id && <CardDecision key={id} payment={detail} application={application} onChanged={onChanged} />}
+    {resource === "billing/payments" && <PaymentDetail key={id} api={api} base={`/v1/control/applications/${application.id}/billing`} payment={detail as unknown as generated.Payment} onChanged={onChanged} />}
     {resource === "roles" && <RoleEditor role={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
     {resource === "clients" && <OAuthClientEditor client={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
     {resource === "workspaces" && <WorkspaceMembers workspaceID={id} application={application} setMessage={setMessage} />}
@@ -1419,7 +1422,8 @@ function DetailPanel({ detail, resource, application, setMessage, onClose, onCha
     {resource === "notification-templates" && <NotificationTemplateEditor template={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
     {resource === "webhooks" && <WebhookEditor webhook={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
     {resource === "event-types" && <EventTypeEditor definition={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
-    {resource !== "notification-templates" && <pre>{JSON.stringify(detail, null, 2)}</pre>}
+    {resource !== "notification-templates" && resource !== "billing/payments" && <pre>{JSON.stringify(detail, null, 2)}</pre>}
+    {resource === "billing/payments" && <details><summary>Payment record</summary><pre>{JSON.stringify(detail, null, 2)}</pre></details>}
   </section></div></ViewportPortal>;
 }
 
@@ -1812,58 +1816,7 @@ function ProductEntitlementEditor({ product, application, setMessage, onChanged 
   return <form className="detail-form product-entitlements" onSubmit={(event) => void submit(event)}><strong>Product entitlement defaults</strong><p className="full-field">Define access by feature key, not product name. Every new immutable price snapshots these defaults; existing prices and subscriptions remain unchanged.</p><label className="full-field"><span>Entitlement configuration (JSON)</span><textarea name="entitlement_config" defaultValue={JSON.stringify(product.entitlement_config ?? {}, null, 2)} /></label>{loading ? <span>Loading feature definitions...</span> : features.length === 0 ? <p className="full-field">Create application features first, then assign their values here.</p> : features.map((feature) => { const current = assigned.get(feature.id); if (feature.value_type === "free_form") return <FreeFormValueEditor key={feature.id} feature={feature} value={current?.free_form_value} />; return <label key={feature.id}><span>{feature.name} ({feature.key})</span>{feature.value_type === "boolean" ? <SelectControl label={`${feature.name} (${feature.key})`} name={`feature:${feature.id}`} defaultValue={current?.boolean_value === undefined ? "" : String(current.boolean_value)}><option value="">Not included</option><option value="true">Enabled</option><option value="false">Disabled</option></SelectControl> : <input name={`feature:${feature.id}`} type="number" min="0" defaultValue={current?.quantity_value === undefined ? "" : String(current.quantity_value)} placeholder="Not included" />}</label>; })}<button>Save entitlement defaults</button></form>;
 }
 
-function CardDecision({ payment, application, onChanged }: { payment: Record<string, unknown>; application: Application; onChanged: () => void }) {
-  const [action, setAction] = useState(String(payment.decision_action ?? "capture"));
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const capture = action === "capture";
-  const available = Number(payment.capturable_minor);
-  const partial = payment.allow_partial_capture === true;
-  const deadline = Date.parse(String(payment.capture_before));
-  const [openedAt] = useState(() => Date.now());
-  const expired = !(deadline > openedAt);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!(deadline > Date.now())) {
-      setMessage("The authorization deadline has passed. Refresh the payment status.");
-      return;
-    }
-    const form = new FormData(event.currentTarget);
-    const reason = String(form.get("reason")).trim();
-    const amount = form.get("amount");
-    const fulfill = capture && form.has("fulfill");
-    const minor = amount ? Number(amount) : Number(payment.authorized_minor);
-    if (!reason || (capture && (!Number.isSafeInteger(minor) || minor < 1 || minor > available))) {
-      setMessage("Enter a reason and a valid amount within the remaining authorization.");
-      return;
-    }
-    const summary = capture ? `Capture ${minor} minor units of ${payment.currency} and release the remainder? ${fulfill ? "Grant the full entitlement." : "No access will be granted."}` : "Release this authorization without collecting funds?";
-    if (!window.confirm(summary)) return;
-    setBusy(true);
-    try {
-      await api.request("POST", `/v1/control/applications/${application.id}/billing/payments/${payment.id}/${action}`,
-        capture ? { reason, fulfillEntitlement: fulfill, ...(amount ? { amount_minor: minor } : {}) } : { reason },
-        { idempotencyKey: `card-decision:${payment.id}` });
-      setMessage(capture ? "Capture confirmed." : "Release confirmed.");
-      onChanged();
-    } catch (error) { setMessage(readError(error)); setBusy(false); }
-  }
-  return <form className="detail-form" onSubmit={(event) => void submit(event)}>
-    <strong>Card authorization</strong>
-    <p className="full-field">{available} minor units of {String(payment.currency)} available until {String(payment.capture_before)}. Recent administrator authentication required.</p>
-    <label>Action<SelectControl label="Action" value={action} onValueChange={setAction}>
-      <option value="capture">Capture</option><option value="release">Release</option>
-    </SelectControl></label>
-    {capture && partial && <label>Amount in minor units<input name="amount" type="number" min={1} max={available} placeholder="Full authorization" /></label>}
-    {capture && payment.fulfillment_eligible === true
-      ? <label className="checkbox-field"><Toggle name="fulfill" />Grant full entitlement on success (owner only)</label>
-      : <p>No entitlement will be granted.</p>}
-    {capture && <small className="full-field">Capture is final. Any remainder is released. Access is never prorated.</small>}
-    <label>Reason<input name="reason" required maxLength={500} /></label>
-    <button disabled={busy || expired || (capture && payment.fulfillment_mode === "credit_balance")}>{capture ? "Review capture" : "Review release"}</button>
-    {message && <p role="status">{message}</p>}
-  </form>;
-}
+
 
 function PriceCreator({ productID, fulfillment, application, setMessage, onChanged }: { productID: string; fulfillment: string; application: Application; setMessage: (value: string) => void; onChanged: () => void }) {
   const [mode, setMode] = useState("recurring");

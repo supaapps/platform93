@@ -19,43 +19,9 @@ import (
 type paymentOwnerKey struct{}
 
 func (s *Server) servicePayments(w http.ResponseWriter, r *http.Request) {
-	if !requireApplicationPermission(w, r, "billing/read") {
-		return
+	if requireApplicationPermission(w, r, "billing/read") {
+		s.readPayments(w, r, false)
 	}
-	id := chi.URLParam(r, "payment_id")
-	before := r.URL.Query().Get("before")
-	if (id != "" && uuid.Validate(id) != nil) || (before != "" && uuid.Validate(before) != nil) {
-		kernel.WriteProblem(w, r, 400, "invalid_payment_id", "Use a Platform93 payment ID.")
-		return
-	}
-	rows, err := s.app.DB.Query(r.Context(), `SELECT jsonb_build_object(
- 'id',p.id,'subject_type',b.subject_type,'subject_id',b.subject_id,'currency',p.currency,
- 'status',p.status,'authorized_minor',p.authorized_minor,'captured_minor',p.captured_minor,
- 'capturable_minor',p.capturable_minor,'capture_before',p.capture_before,'external_reference',p.external_reference,
- 'released_minor',CASE WHEN p.status IN ('succeeded','canceled') THEN p.authorized_minor-p.captured_minor ELSE 0 END,
- 'operation_id',op.id,'action',op.action,'fulfillEntitlement',op.fulfill_entitlement,'completed_at',op.completed_at)
- FROM payments p JOIN billing_snapshots b ON b.application_id=p.application_id AND b.id=p.authorization_snapshot_id
- LEFT JOIN payment_operations op ON op.application_id=p.application_id AND op.payment_id=p.id
- WHERE p.application_id=$1 AND ($2::uuid IS NULL OR p.id=$2) AND ($3::uuid IS NULL OR p.id<$3)
- ORDER BY p.id DESC LIMIT 50`, chi.URLParam(r, "application_id"), nullableString(id), nullableString(before))
-	if err != nil {
-		billingUnavailable(w, r)
-		return
-	}
-	records, err := pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
-	if err != nil {
-		billingUnavailable(w, r)
-		return
-	}
-	if id == "" {
-		kernel.WriteJSON(w, 200, map[string]any{"items": records})
-		return
-	}
-	if len(records) == 0 {
-		kernel.WriteProblem(w, r, 404, "payment_not_found", "Payment not found.")
-		return
-	}
-	kernel.WriteJSON(w, 200, records[0])
 }
 
 // Omission requests a full capture. Explicit null or zero must not do so.

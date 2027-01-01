@@ -3461,7 +3461,7 @@ export const adminGetCreditHistory = <ThrowOnError extends boolean = false>(opti
 });
 
 /**
- * List up to 50 manual card authorizations by descending ID
+ * Search manual card authorizations by descending ID (50 by default)
  *
  * Requires a machine with billing/read.
  */

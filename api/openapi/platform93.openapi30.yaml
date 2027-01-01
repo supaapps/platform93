@@ -5135,16 +5135,51 @@ paths:
   /v1/applications/{application_id}/billing/payments:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
+      - name: q
+        in: query
+        description: Payment or subject UUID or partial external reference
+        schema:
+          type: string
+          maxLength: 256
+      - name: subject_type
+        in: query
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: query
+        schema:
+          $ref: '#/components/schemas/UUID'
+      - name: external_reference
+        in: query
+        description: Exact external reference
+        schema:
+          type: string
+          maxLength: 255
+      - name: status
+        in: query
+        description: Provider status or authorization status
+        schema:
+          type: string
+          maxLength: 64
       - name: before
         in: query
         description: Last UUID from the previous page
         schema:
           $ref: '#/components/schemas/UUID'
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
     get:
       operationId: serviceListPaymentAuthorizations
       tags:
         - Billing
-      summary: List up to 50 manual card authorizations by descending ID
+      summary: Search manual card authorizations by descending ID (50 by default)
       description: Requires a machine with billing/read.
       responses:
         '200':
@@ -7962,6 +7997,47 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
     get:
+      parameters:
+        - name: q
+          in: query
+          description: Payment or subject UUID or partial external reference
+          schema:
+            type: string
+            maxLength: 256
+        - name: subject_type
+          in: query
+          schema:
+            type: string
+            enum:
+              - user
+              - workspace
+        - name: subject_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - name: external_reference
+          in: query
+          description: Exact external reference
+          schema:
+            type: string
+            maxLength: 255
+        - name: status
+          in: query
+          description: Provider status or authorization status
+          schema:
+            type: string
+            maxLength: 64
+        - name: before
+          in: query
+          description: Last UUID from the previous page
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
       operationId: listPayments
       tags:
         - Billing
@@ -18107,6 +18183,10 @@ components:
       required:
         - items
       properties:
+        next_cursor:
+          type: string
+          format: uuid
+          nullable: true
         items:
           type: array
           items:
@@ -18125,6 +18205,40 @@ components:
         - captured_minor
         - released_minor
       properties:
+        authorization_status:
+          type: string
+          enum:
+            - authorized
+            - captured
+            - released
+            - expired
+        expiry_action:
+          type: string
+          enum:
+            - capture
+            - release
+            - review
+          description: Effective scheduled action. Review means no automatic collection.
+        price_id:
+          type: string
+          format: uuid
+          nullable: true
+        product_name:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        fulfillment_mode:
+          type: string
+          enum:
+            - entitlement
+            - payment_only
+            - credit_balance
+        fulfillment_eligible:
+          type: boolean
+        allow_partial_capture:
+          type: boolean
         id:
           $ref: '#/components/schemas/UUID'
         subject_type:
@@ -18171,6 +18285,29 @@ components:
           type: string
           format: date-time
           nullable: true
+    PaymentAuditEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - at
+        - event
+      properties:
+        at:
+          type: string
+          format: date-time
+        event:
+          type: string
+        actor_type:
+          type: string
+        actor_id:
+          $ref: '#/components/schemas/UUID'
+        reason:
+          type: string
+        amount_minor:
+          type: integer
+          format: int64
+        fulfillEntitlement:
+          type: boolean
     Payment:
       type: object
       required:
@@ -18195,8 +18332,94 @@ components:
           nullable: true
         provider_payment_id:
           type: string
+        application_id:
+          $ref: '#/components/schemas/UUID'
+        provider_id:
+          $ref: '#/components/schemas/UUID'
+        provider_connection_id:
+          $ref: '#/components/schemas/UUID'
+        provider_customer_id:
+          type: string
+        provider_invoice_id:
+          type: string
+        billing_customer_id:
+          $ref: '#/components/schemas/UUID'
+        checkout_session_id:
+          type: string
+          format: uuid
+          nullable: true
+        amount_received_minor:
+          type: integer
+          format: int64
+        payment_method_type:
+          type: string
+          nullable: true
+        failure_code:
+          type: string
+          nullable: true
+        failure_message:
+          type: string
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+        authorization_observed_at:
+          type: string
+          format: date-time
         authorization_snapshot_id:
           $ref: '#/components/schemas/UUID'
+        authorization_status:
+          type: string
+          enum:
+            - authorized
+            - captured
+            - released
+            - expired
+        expiry_action:
+          type: string
+          enum:
+            - capture
+            - release
+            - review
+          description: Effective scheduled action. Review means no automatic collection.
+        price_id:
+          type: string
+          format: uuid
+          nullable: true
+        product_name:
+          type: string
+          nullable: true
+        released_minor:
+          type: integer
+          format: int64
+        customer_name:
+          type: string
+          nullable: true
+        stripe_url:
+          type: string
+          format: uri
+          nullable: true
+        can_capture:
+          type: boolean
+        can_capture_and_fulfill:
+          type: boolean
+        can_release:
+          type: boolean
+        audit_history:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentAuditEntry'
+        operation_id:
+          type: string
+          format: uuid
+          nullable: true
+        action:
+          type: string
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
         fulfillment_mode:
           type: string
           enum:
@@ -18209,11 +18432,14 @@ components:
           type: boolean
         fulfillEntitlement:
           type: boolean
+          nullable: true
         decision_action:
           type: string
           enum:
             - capture
             - release
+            - null
+          nullable: true
         authorized_minor:
           type: integer
           format: int64

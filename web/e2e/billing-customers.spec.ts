@@ -52,6 +52,18 @@ test("billing customers separate contact edits, application choice and account p
       credited_minor: "200", waived_minor: "100",
     }], next_cursor: null } });
     if (path.endsWith("/postpaid")) return r.fulfill({ json: approval });
+    if (path.endsWith("/credits")) return r.fulfill({ json: { totals: [], items: [] } });
+    if (path.endsWith("/payments")) {
+      const filter = new URL(r.request().url()).searchParams;
+      expect(filter.get("subject_type")).toBe(customer.subject_type);
+      expect(filter.get("subject_id")).toBe(customer.subject_id);
+      return r.fulfill({ json: { items: [{
+        id: "payment", authorization_snapshot_id: "snapshot", customer_name: customer.name,
+        authorization_status: "captured", authorized_minor: 10000, captured_minor: 7500,
+        released_minor: 2500, capturable_minor: 0, currency: "EUR", expiry_action: "release",
+        capture_before: "2030-01-01T10:00:00Z",
+      }] } });
+    }
     if (path.endsWith("/payment-choices")) {
       if (writes.length < 6) return r.fulfill({ json: { version: 1, allowlist: ["postpaid"] } });
       return r.fulfill({ json: {
@@ -83,6 +95,8 @@ test("billing customers separate contact edits, application choice and account p
   for (const value of ["INV-21", "partially paid", "record-21", "Due 2026-04-01", "EUR 2200 total", "1200 open", "700 paid", "200 credited", "100 waived"]) {
     await expect(history).toContainText(value);
   }
+  await expect(page.getByText(/Authorized 10000 .* Captured 7500 .* Released 2500/)).toBeVisible();
+  await expect(page.getByText(/Provider deadline:/)).toContainText("2030-01-01T10:00:00Z");
   await page.getByLabel("Contact name").fill("Accounts");
   await page.getByRole("button", { name: "Save contact" }).click();
   const path = base + "/billing/customers/workspace/" + customer.subject_id;

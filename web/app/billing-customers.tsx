@@ -7,6 +7,7 @@ import { Toggle } from "./ui/toggle";
 import { PostpaidPolicyEditor } from "./postpaid-policy";
 import { CustomCheckoutForm } from "./custom-checkout";
 import { CreditHistory } from "./credit-history";
+import { PaymentHistory } from "./payment-history";
 
 type Customer = generated.BillingCustomer;
 type Update = generated.BillingCustomerUpdate;
@@ -15,7 +16,7 @@ const customerPath = (c: Customer) => "/customers/" + c.subject_type + "/" + c.s
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Could not load billing data.";
 const field = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
-export function BillingCustomers({ applicationID, api }: { applicationID: string; api: Platform93Client }) {
+export function BillingCustomers({ applicationID, api, onPayment }: { applicationID: string; api: Platform93Client; onPayment: (id: string) => void }) {
   const base = "/v1/control/applications/" + applicationID + "/billing";
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<generated.BillingCustomerPage>();
@@ -64,6 +65,7 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
       {policy?.custom_checkout_limits?.length && customer.default_strategy === "direct" && customer.address?.id && customer.merchant_id
         ? <CustomCheckoutForm key={"checkout:" + base + customerPath(customer)} customer={customer} limits={policy.custom_checkout_limits}
           api={api} path={base + "/custom-checkouts"} /> : null}
+      <PaymentHistory key={customerPath(customer)} base={base} api={api} subject={customer} onInspect={onPayment} />
     </> : <>
       {policy && <details>
         <summary>Application payment choices · {policy.allowlist.length ? "Enabled" : "Off"}</summary>
@@ -85,7 +87,7 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
             <option value="release">Release</option><option value="capture">Capture</option>
           </SelectControl></label>
           <label className="checkbox-field"><Toggle name="allow_capture_on_expiry" defaultChecked={policy.allow_capture_on_expiry ?? false} />Permit capture on expiry</label>
-          <small className="full-field">Applies to new manual card authorizations. Recording this policy does not schedule capture.</small>
+          <small className="full-field">Applies to new manual card authorizations. Scheduled capture also requires explicit agreement.</small>
           <button disabled={busy}>Save application choices</button>
         </form>
       </details>}

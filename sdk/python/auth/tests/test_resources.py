@@ -103,6 +103,33 @@ class MachineContractTests(unittest.TestCase):
 
 
 class ResourceTests(unittest.TestCase):
+    def test_payment_authorizations(self):
+        calls = []
+
+        def transport(request):
+            if request.url.path == "/oidc/token":
+                return httpx.Response(200, json={"access_token": "machine", "expires_in": 300})
+            base = f"/v1/applications/{APP}/billing/payments"
+            self.assertEqual(request.headers["Authorization"], "Bearer machine")
+            if request.url.path == base:
+                self.assertEqual(request.url.params["external_reference"], "A&B")
+                return httpx.Response(200, json={"items": [], "next_cursor": None})
+            if request.url.path == base + "/hold":
+                return httpx.Response(200, json={"id": "hold", "price_id": None})
+            calls.append((request.method, request.url.path.removeprefix(base), json.loads(request.content), request.headers["Idempotency-Key"]))
+            return httpx.Response(200, json={"status": "succeeded"})
+
+        machine = MachineClient(base_url=ISSUER, application_id=APP, client_id="machine", client_secret="fixture", client=httpx.Client(transport=httpx.MockTransport(transport)))
+        self.assertEqual(machine.list_payments({"external_reference": "A&B"})["items"], [])
+        self.assertIsNone(machine.get_payment("hold")["price_id"])
+        capture = {"reason": "Delivered", "amount_minor": 7500, "fulfillEntitlement": True}
+        machine.capture_payment("hold", capture, "capture-key")
+        machine.release_payment("other", {"reason": "Canceled"}, "release-key")
+        self.assertEqual(calls, [
+            ("POST", "/hold/capture", capture, "capture-key"),
+            ("POST", "/other/release", {"reason": "Canceled"}, "release-key"),
+        ])
+
     def test_custom_checkout(self):
         order = {"merchant_id": ID, "subject_type": "user", "subject_id": ID, "currency": "EUR",
                  "total_minor": 250, "reason": "Approved quote", "external_reference": "purchase",

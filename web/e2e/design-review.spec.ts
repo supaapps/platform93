@@ -233,7 +233,7 @@ test("audit actor types, delivery failures and billing amounts stay understandab
   await expect(rows.first()).toContainText("openid, email");
   await expect(rows.first()).toContainText("Active");
 
-  await page.route(`**/v1/control/applications/${app.id}/billing/payments`, (route) => route.fulfill({ json: { items: [{ id: id(36), provider_payment_id: "pi_example", subject_type: "user", subject_id: user.id, amount_minor: 1250, currency: "eur", status: "succeeded", created_at: "2026-10-09T09:30:00Z" }], next_cursor: null } }));
+  await page.route(`**/v1/control/applications/${app.id}/billing/payments?**`, (route) => route.fulfill({ json: { items: [{ id: id(36), provider_payment_id: "pi_example", subject_type: "user", subject_id: user.id, amount_minor: 1250, currency: "eur", status: "succeeded", created_at: "2026-10-09T09:30:00Z" }], next_cursor: null } }));
   await page.goto(applicationRoute("billing", "billing/payments"));
   await expect(rows.first()).toContainText("pi_example");
   await expect(rows.first()).toContainText("Alex Morgan");
