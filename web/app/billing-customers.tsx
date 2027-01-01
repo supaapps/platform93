@@ -5,6 +5,7 @@ import type { generated, Platform93Client } from "@supaapps/platform93-sdk";
 import { SelectControl } from "./ui/select";
 import { Toggle } from "./ui/toggle";
 import { PostpaidPolicyEditor } from "./postpaid-policy";
+import { CustomCheckoutForm } from "./custom-checkout";
 import { CreditHistory } from "./credit-history";
 
 type Customer = generated.BillingCustomer;
@@ -54,11 +55,16 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
   return <section aria-label="Billing customers">
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {customer ? <CustomerEditor key={base + customerPath(customer)} customer={customer} busy={busy}
+    {customer ? <>
+      <CustomerEditor key={base + customerPath(customer)} customer={customer} busy={busy}
       api={api} customerURL={base + customerPath(customer)}
       onPolicy={body => void save(customerPath(customer) + "/postpaid", body)}
       onSave={body => void save(customerPath(customer), body)}
-      onClose={() => { setCustomer(undefined); setError(""); refresh(v => v + 1); }} /> : <>
+      onClose={() => { setCustomer(undefined); setError(""); refresh(v => v + 1); }} />
+      {policy?.custom_checkout_limits?.length && customer.default_strategy === "direct" && customer.address?.id && customer.merchant_id
+        ? <CustomCheckoutForm key={"checkout:" + base + customerPath(customer)} customer={customer} limits={policy.custom_checkout_limits}
+          api={api} path={base + "/custom-checkouts"} /> : null}
+    </> : <>
       {policy && <details>
         <summary>Application payment choices · {policy.allowlist.length ? "Enabled" : "Off"}</summary>
         <form className="detail-form" key={policy.version} onSubmit={event => {

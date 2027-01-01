@@ -189,7 +189,10 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  AND p.provider_connection_id=a.provider_connection_id AND (p.checkout_session_id=a.id OR
  (p.checkout_session_id IS NULL AND a.id=o.settled_attempt_id AND p.provider_payment_id=o.provider_intent_id)) ORDER BY p.id))
  ORDER BY a.id) FROM checkout_sessions a WHERE a.application_id=o.application_id AND a.order_id=o.id),
- (SELECT jsonb_agg(jsonb_build_object('id',a.id,'strategy',a.strategy,'status',a.status,'previous_id',a.previous_id,'denial_code',a.denial_code,'payment_ids','[]'::jsonb)
+ (SELECT jsonb_agg(jsonb_build_object('id',a.id,'strategy',a.strategy,'status',a.status,'previous_id',a.previous_id,'denial_code',a.denial_code,
+ 'payment_ids',ARRAY(SELECT p.id FROM custom_checkouts x JOIN payments p ON p.application_id=x.application_id
+ AND p.provider_connection_id=x.provider_connection_id AND p.provider_payment_id=x.intent_id
+ WHERE x.application_id=o.application_id AND x.order_id=o.id AND a.strategy='direct' AND x.attempt_id=a.id))
  ORDER BY a.created_at,a.id) FROM (
    SELECT id,strategy,status,previous_id,denial_code,created_at FROM billing_route_attempts
    WHERE application_id=o.application_id AND order_id=o.id

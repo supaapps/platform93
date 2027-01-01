@@ -118,15 +118,16 @@ type EffectivePaymentOptions struct {
 }
 
 type BillingProfile struct {
-	PaymentOptions   *EffectivePaymentOptions `json:"payment_options,omitempty"`
-	ID               string                   `json:"id"`
-	SubjectType      string                   `json:"subject_type"`
-	SubjectID        string                   `json:"subject_id"`
-	Name             *string                  `json:"name"`
-	Email            *string                  `json:"email"`
-	TaxID            *string                  `json:"tax_id"`
-	DefaultAddressID *string                  `json:"default_address_id"`
-	Version          int64                    `json:"version"`
+	PaymentOptions        *EffectivePaymentOptions `json:"payment_options,omitempty"`
+	ID                    string                   `json:"id"`
+	SubjectType           string                   `json:"subject_type"`
+	SubjectID             string                   `json:"subject_id"`
+	Name                  *string                  `json:"name"`
+	Email                 *string                  `json:"email"`
+	TaxID                 *string                  `json:"tax_id"`
+	DefaultAddressVersion *int64                   `json:"default_address_version"`
+	DefaultAddressID      *string                  `json:"default_address_id"`
+	Version               int64                    `json:"version"`
 }
 
 type Subscription struct {

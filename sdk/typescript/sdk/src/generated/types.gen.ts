@@ -4,6 +4,74 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type BillingRunFilter = {
+    merchant_id: string;
+    profile_id: string;
+    currency: string;
+    start: string;
+    end: string;
+    /**
+     * IANA time zone for inclusive start and exclusive end dates
+     */
+    timezone?: string;
+};
+
+export type BillingRunSeller = {
+    merchant_id: string;
+    legal_name: string;
+    organization_id: string;
+    organization_name: string;
+    application_name: string;
+};
+
+export type BillingRunCustomer = {
+    name: string;
+    version: number;
+    customer_type?: string;
+    legal_name?: string;
+    billing_email?: string;
+    accounting_reference?: string;
+    masked_tax_id?: string;
+    address?: CustomerPostalAddress;
+};
+
+export type BillingRunLine = {
+    line_id: string;
+    order_id: string;
+    snapshot_id: string;
+    charge_id: string;
+    entry_id: string;
+    previous_run_id?: string;
+    kind: string;
+    delivered_at: string;
+    posted_at: string;
+    external_reference?: string;
+    ledger_reference: string;
+    order_line: BillingOrderLine;
+    discount_minor: number;
+    adjustment_minor: number;
+    amount_minor: number;
+};
+
+export type BillingRun = {
+    run_id: string;
+    application_id: string;
+    label: 'NOT AN INVOICE';
+    filter: BillingRunFilter;
+    starts_at: string;
+    ends_at: string;
+    subject_type: 'user' | 'workspace';
+    subject_id: string;
+    seller: BillingRunSeller;
+    customer: BillingRunCustomer;
+    lines: Array<BillingRunLine>;
+    total_minor: string;
+};
+
+export type BillingRunPreview = {
+    items: Array<BillingRun>;
+};
+
 export type PaymentMethodAgreement = {
     merchant_id: string;
     provider_id: string;
@@ -1241,6 +1309,40 @@ export type CreditHistory = {
     }>;
 };
 
+export type CustomCheckoutCreate = {
+    merchant_id: Uuid;
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    address_id: Uuid;
+    address_version: number;
+    currency: 'EUR' | 'USD' | 'GBP' | 'CHF';
+    total_minor: number;
+    external_reference: string;
+    reason: string;
+    success_uri: string;
+    cancel_uri: string;
+    payment_method: 'card' | 'sepa_debit';
+    lines: Array<CustomCheckoutLine>;
+};
+
+export type CustomCheckoutLine = {
+    description: string;
+    quantity: number;
+    unit_amount_minor: number;
+    currency: 'EUR' | 'USD' | 'GBP' | 'CHF';
+    tax_code: string;
+    tax_behavior: 'inclusive' | 'exclusive';
+    tax_minor: number;
+    reference?: string;
+};
+
+export type CustomCheckout = {
+    order_id: Uuid;
+    attempt_id: Uuid;
+    provider_session_id: string;
+    url: string;
+};
+
 /**
  * Records approved terms for one seller and subject. Creation does not reserve funds, collect payment or grant access.
  */
@@ -1275,6 +1377,8 @@ export type BillingOrderItem = {
 
 export type BillingOrderLine = {
     credit_balance?: CreditBalance;
+    tax_code?: string;
+    tax_minor?: number;
     product_id?: Uuid;
     price_id?: Uuid;
     description: string;
@@ -1544,6 +1648,14 @@ export type BillingChoicePolicy = {
      * Off by default. Bounds the application, immutable price and authorized order settings.
      */
     allow_capture_on_expiry?: boolean;
+    /**
+     * Only returned to the designated administrator. Provisioned separately from payment choices.
+     */
+    readonly custom_checkout_limits?: Array<{
+        currency: 'EUR' | 'USD' | 'GBP' | 'CHF';
+        minimum_minor: number;
+        maximum_minor: number;
+    }>;
     version: number;
     /**
      * Empty disables customer choice. Does not change any account default.
@@ -1583,6 +1695,7 @@ export type BillingCustomerUpdate = {
 };
 
 export type BillingCustomer = {
+    profile_id?: Uuid;
     version: number;
     default_strategy: PaymentStrategy;
     permitted_strategies: Array<PaymentStrategy>;
@@ -1624,6 +1737,7 @@ export type BillingProfile = {
     merchant_id?: string | null;
     accounting_reference?: string | null;
     payment_options?: EffectivePaymentOptions;
+    default_address_version?: number | null;
     default_address_id?: string | null;
     version: number;
     created_at?: string;
@@ -3677,6 +3791,22 @@ export type PersonalApiKeyCreatedWritable = {
         scopes: Array<string>;
         expires_at: string;
     };
+};
+
+export type BillingChoicePolicyWritable = {
+    /**
+     * Defaults to release. Supply both expiry fields together or omit both to preserve policy.
+     */
+    default_expiry_action?: 'release' | 'capture';
+    /**
+     * Off by default. Bounds the application, immutable price and authorized order settings.
+     */
+    allow_capture_on_expiry?: boolean;
+    version: number;
+    /**
+     * Empty disables customer choice. Does not change any account default.
+     */
+    allowlist: Array<PaymentStrategy>;
 };
 
 export type MfaEnrollmentWritable = {
@@ -8730,6 +8860,123 @@ export type ServiceGetSubjectEntitlementsResponses = {
 
 export type ServiceGetSubjectEntitlementsResponse = ServiceGetSubjectEntitlementsResponses[keyof ServiceGetSubjectEntitlementsResponses];
 
+export type PreviewBillingRunsData = {
+    body: BillingRunFilter;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/runs/preview';
+};
+
+export type PreviewBillingRunsErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type PreviewBillingRunsError = PreviewBillingRunsErrors[keyof PreviewBillingRunsErrors];
+
+export type PreviewBillingRunsResponses = {
+    /**
+     * Non-invoice report previews
+     */
+    200: BillingRunPreview;
+};
+
+export type PreviewBillingRunsResponse = PreviewBillingRunsResponses[keyof PreviewBillingRunsResponses];
+
+export type FinalizeBillingRunData = {
+    body: BillingRunFilter;
+    path: {
+        application_id: Uuid;
+        run_id: string;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/runs/{run_id}/finalize';
+};
+
+export type FinalizeBillingRunErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type FinalizeBillingRunError = FinalizeBillingRunErrors[keyof FinalizeBillingRunErrors];
+
+export type FinalizeBillingRunResponses = {
+    /**
+     * Report finalized
+     */
+    204: void;
+};
+
+export type FinalizeBillingRunResponse = FinalizeBillingRunResponses[keyof FinalizeBillingRunResponses];
+
+export type ExportBillingRunData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        run_id: string;
+    };
+    query?: {
+        format?: 'json' | 'csv';
+    };
+    url: '/v1/control/applications/{application_id}/billing/runs/{run_id}';
+};
+
+export type ExportBillingRunErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ExportBillingRunError = ExportBillingRunErrors[keyof ExportBillingRunErrors];
+
+export type ExportBillingRunResponses = {
+    /**
+     * Non-invoice report
+     */
+    200: BillingRun;
+};
+
+export type ExportBillingRunResponse = ExportBillingRunResponses[keyof ExportBillingRunResponses];
+
 export type ListBillingCustomersData = {
     body?: never;
     path: {
@@ -8956,7 +9203,7 @@ export type GetBillingChoicePolicyResponses = {
 export type GetBillingChoicePolicyResponse = GetBillingChoicePolicyResponses[keyof GetBillingChoicePolicyResponses];
 
 export type UpdateBillingChoicePolicyData = {
-    body: BillingChoicePolicy;
+    body: BillingChoicePolicyWritable;
     path: {
         application_id: Uuid;
     };
@@ -9114,6 +9361,106 @@ export type ServiceListLedgerEntriesResponses = {
 };
 
 export type ServiceListLedgerEntriesResponse = ServiceListLedgerEntriesResponses[keyof ServiceListLedgerEntriesResponses];
+
+export type ServiceCreateCustomCheckoutData = {
+    body: CustomCheckoutCreate;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/custom-checkouts';
+};
+
+export type ServiceCreateCustomCheckoutErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    502: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceCreateCustomCheckoutError = ServiceCreateCustomCheckoutErrors[keyof ServiceCreateCustomCheckoutErrors];
+
+export type ServiceCreateCustomCheckoutResponses = {
+    /**
+     * CustomCheckout
+     */
+    201: CustomCheckout;
+};
+
+export type ServiceCreateCustomCheckoutResponse = ServiceCreateCustomCheckoutResponses[keyof ServiceCreateCustomCheckoutResponses];
+
+export type ControlCreateCustomCheckoutData = {
+    body: CustomCheckoutCreate;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/custom-checkouts';
+};
+
+export type ControlCreateCustomCheckoutErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    502: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ControlCreateCustomCheckoutError = ControlCreateCustomCheckoutErrors[keyof ControlCreateCustomCheckoutErrors];
+
+export type ControlCreateCustomCheckoutResponses = {
+    /**
+     * CustomCheckout
+     */
+    201: CustomCheckout;
+};
+
+export type ControlCreateCustomCheckoutResponse = ControlCreateCustomCheckoutResponses[keyof ControlCreateCustomCheckoutResponses];
 
 export type ServiceConsumeCreditsData = {
     body: CreditOperation;

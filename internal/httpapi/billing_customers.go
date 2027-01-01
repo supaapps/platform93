@@ -81,7 +81,18 @@ func (s *Server) billingChoicePolicy(w http.ResponseWriter, r *http.Request) {
 			billingUnavailable(w, r)
 			return
 		}
-		kernel.WriteJSON(w, 200, map[string]any{"version": version, "allowlist": list, "default_expiry_action": expiry, "allow_capture_on_expiry": allowCapture})
+		result := map[string]any{"version": version, "allowlist": list, "default_expiry_action": expiry, "allow_capture_on_expiry": allowCapture}
+		var limits json.RawMessage
+		if err := s.app.DB.QueryRow(r.Context(), `SELECT jsonb_agg(jsonb_build_object(
+ 'currency', currency,'minimum_minor',minimum_minor,'maximum_minor',maximum_minor) ORDER BY currency)
+ FROM custom_checkout_policies WHERE application_id=$1 AND control_user_id=$2`, app, actor(r).ID).Scan(&limits); err != nil {
+			billingUnavailable(w, r)
+			return
+		}
+		if len(limits) > 0 {
+			result["custom_checkout_limits"] = limits
+		}
+		kernel.WriteJSON(w, 200, result)
 		return
 	}
 	var in struct {
@@ -137,7 +148,7 @@ const customerQuery = `WITH subjects AS (
  SELECT id,'user' AS kind,trim(concat_ws(' ',first_name,last_name)) AS name,email FROM users WHERE application_id=$1 AND status='active'
  UNION ALL SELECT id,'workspace',name,NULL FROM workspaces WHERE application_id=$1 AND deleted_at IS NULL
 ), customers AS (
- SELECT s.kind AS subject_type,s.id AS subject_id,COALESCE(p.name,s.name) AS name,
+ SELECT s.kind AS subject_type,s.id AS subject_id,p.id AS profile_id,COALESCE(p.name,s.name) AS name,
  COALESCE(p.email,s.email) AS email,p.customer_type,p.legal_name,p.contact_name,p.billing_email,p.merchant_id,p.accounting_reference,
  COALESCE(p.version,0) AS version,COALESCE(p.default_strategy,'direct') AS default_strategy,
  COALESCE(p.permitted_strategies,'{direct}') AS permitted_strategies,

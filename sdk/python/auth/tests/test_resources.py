@@ -103,6 +103,28 @@ class MachineContractTests(unittest.TestCase):
 
 
 class ResourceTests(unittest.TestCase):
+    def test_custom_checkout(self):
+        order = {"merchant_id": ID, "subject_type": "user", "subject_id": ID, "currency": "EUR",
+                 "total_minor": 250, "reason": "Approved quote", "external_reference": "purchase",
+                 "address_id": ID, "address_version": 1, "payment_method": "card",
+                 "success_uri": "https://example.test/ok", "cancel_uri": "https://example.test/back",
+                 "lines": [{"description": "Setup", "quantity": 2, "unit_amount_minor": 125,
+                            "currency": "EUR", "tax_code": "txcd_10000000", "tax_behavior": "inclusive", "tax_minor": 0}]}
+
+        def transport(request):
+            if request.url.path == "/oidc/token":
+                return httpx.Response(200, json={"access_token": "machine"})
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.url.path, f"/v1/applications/{APP}/billing/custom-checkouts")
+            self.assertEqual(request.headers["Authorization"], "Bearer machine")
+            self.assertEqual(request.headers["Idempotency-Key"], "custom-order")
+            self.assertEqual(json.loads(request.content), order)
+            return httpx.Response(201, json={"order_id": ID})
+
+        with httpx.Client(transport=httpx.MockTransport(transport)) as http:
+            machine = MachineClient(base_url=ISSUER, application_id=APP, client_id="machine", client_secret="fixture", client=http)
+            self.assertEqual(machine.create_custom_checkout(order, "custom-order")["order_id"], ID)
+
     def test_machine_postpaid_order(self):
         operation = {"action": "reserve", "attempt_id": ID, "previous_id": APP}
         receipt = {"attempt_id": ID, "status": "reserved", "amount_minor": 5000, "expires_at": "2026-10-01T00:15:00Z"}

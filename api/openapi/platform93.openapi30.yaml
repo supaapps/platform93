@@ -3948,6 +3948,113 @@ paths:
                 $ref: '#/components/schemas/EntitlementGrantPage'
         '403':
           $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/runs/preview:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: previewBillingRuns
+      tags:
+        - Billing
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Preview uninvoiced services grouped by seller and customer snapshot. Requires billing administration access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingRunFilter'
+      responses:
+        '200':
+          description: Non-invoice report previews
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingRunPreview'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/runs/{run_id}/finalize:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: finalizeBillingRun
+      tags:
+        - Billing
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Finalize an unchanged preview once. Retry with the same run ID and filter. Requires billing administration access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingRunFilter'
+      responses:
+        '204':
+          description: Report finalized
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/runs/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: format
+        in: query
+        schema:
+          type: string
+          enum:
+            - json
+            - csv
+          default: json
+    get:
+      operationId: exportBillingRun
+      tags:
+        - Billing
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Download a finalized report. This report is not an invoice. Requires billing administration access.
+      responses:
+        '200':
+          description: Non-invoice report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingRun'
+            text/csv:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /v1/control/applications/{application_id}/billing/customers:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4295,6 +4402,87 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/custom-checkouts:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceCreateCustomCheckout
+      tags:
+        - Billing
+      summary: Start payment-only Checkout for an approved direct order
+      security:
+        - bearerAuth: []
+      description: >-
+        Requires an exact billing:payments:charge_custom_amount machine grant. Approve the active address version and each line's tax. No catalog, credit or
+        entitlement.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomCheckoutCreate'
+      responses:
+        '201':
+          description: CustomCheckout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomCheckout'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '502':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/custom-checkouts:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: controlCreateCustomCheckout
+      tags:
+        - Billing
+      summary: Start payment-only Checkout for an approved direct order
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: >-
+        Requires the administrator explicitly named in the currency policy. Approve the active address version and each line's tax. No catalog, credit or
+        entitlement.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomCheckoutCreate'
+      responses:
+        '201':
+          description: CustomCheckout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomCheckout'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '502':
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
@@ -12373,6 +12561,203 @@ components:
           schema:
             $ref: '#/components/schemas/OwnershipTransferResult'
   schemas:
+    BillingRunFilter:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - profile_id
+        - currency
+        - start
+        - end
+      properties:
+        merchant_id:
+          type: string
+          format: uuid
+        profile_id:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          format: date
+        timezone:
+          type: string
+          default: UTC
+          description: IANA time zone for inclusive start and exclusive end dates
+    BillingRunSeller:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - legal_name
+        - organization_id
+        - organization_name
+        - application_name
+      properties:
+        merchant_id:
+          type: string
+          format: uuid
+        legal_name:
+          type: string
+        organization_id:
+          type: string
+          format: uuid
+        organization_name:
+          type: string
+        application_name:
+          type: string
+    BillingRunCustomer:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - version
+      properties:
+        name:
+          type: string
+        version:
+          type: integer
+          format: int64
+        customer_type:
+          type: string
+        legal_name:
+          type: string
+        billing_email:
+          type: string
+        accounting_reference:
+          type: string
+        masked_tax_id:
+          type: string
+        address:
+          $ref: '#/components/schemas/CustomerPostalAddress'
+    BillingRunLine:
+      type: object
+      additionalProperties: false
+      required:
+        - line_id
+        - order_id
+        - snapshot_id
+        - charge_id
+        - entry_id
+        - kind
+        - delivered_at
+        - posted_at
+        - ledger_reference
+        - order_line
+        - discount_minor
+        - adjustment_minor
+        - amount_minor
+      properties:
+        line_id:
+          type: string
+        order_id:
+          type: string
+          format: uuid
+        snapshot_id:
+          type: string
+          format: uuid
+        charge_id:
+          type: string
+          format: uuid
+        entry_id:
+          type: string
+          format: uuid
+        previous_run_id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+        delivered_at:
+          type: string
+          format: date-time
+        posted_at:
+          type: string
+          format: date-time
+        external_reference:
+          type: string
+        ledger_reference:
+          type: string
+        order_line:
+          $ref: '#/components/schemas/BillingOrderLine'
+        discount_minor:
+          type: integer
+          format: int64
+        adjustment_minor:
+          type: integer
+          format: int64
+        amount_minor:
+          type: integer
+          format: int64
+    BillingRun:
+      type: object
+      additionalProperties: false
+      required:
+        - run_id
+        - application_id
+        - label
+        - filter
+        - starts_at
+        - ends_at
+        - subject_type
+        - subject_id
+        - seller
+        - customer
+        - lines
+        - total_minor
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        application_id:
+          type: string
+          format: uuid
+        label:
+          type: string
+          enum:
+            - NOT AN INVOICE
+        filter:
+          $ref: '#/components/schemas/BillingRunFilter'
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        subject_id:
+          type: string
+          format: uuid
+        seller:
+          $ref: '#/components/schemas/BillingRunSeller'
+        customer:
+          $ref: '#/components/schemas/BillingRunCustomer'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillingRunLine'
+        total_minor:
+          type: string
+          pattern: ^-?[0-9]+$
+    BillingRunPreview:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillingRun'
     PaymentMethodAgreement:
       type: object
       additionalProperties: false
@@ -15983,6 +16368,142 @@ components:
               expires_at:
                 type: string
                 format: date-time
+    CustomCheckoutCreate:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - subject_type
+        - subject_id
+        - currency
+        - total_minor
+        - lines
+        - external_reference
+        - reason
+        - address_id
+        - address_version
+        - success_uri
+        - cancel_uri
+        - payment_method
+      properties:
+        merchant_id:
+          $ref: '#/components/schemas/UUID'
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        address_id:
+          $ref: '#/components/schemas/UUID'
+        address_version:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          enum:
+            - EUR
+            - USD
+            - GBP
+            - CHF
+        total_minor:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 99999999
+        external_reference:
+          type: string
+          minLength: 1
+          maxLength: 255
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        success_uri:
+          type: string
+          format: uri
+        cancel_uri:
+          type: string
+          format: uri
+        payment_method:
+          type: string
+          enum:
+            - card
+            - sepa_debit
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 99
+          items:
+            $ref: '#/components/schemas/CustomCheckoutLine'
+    CustomCheckoutLine:
+      type: object
+      additionalProperties: false
+      required:
+        - description
+        - quantity
+        - unit_amount_minor
+        - currency
+        - tax_code
+        - tax_behavior
+        - tax_minor
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 250
+        quantity:
+          type: integer
+          format: int64
+          minimum: 1
+        unit_amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          enum:
+            - EUR
+            - USD
+            - GBP
+            - CHF
+        tax_code:
+          type: string
+          pattern: ^txcd_[0-9]{8}$
+        tax_behavior:
+          type: string
+          enum:
+            - inclusive
+            - exclusive
+        tax_minor:
+          type: integer
+          format: int64
+          minimum: 0
+          x-go-type: '*int64'
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 255
+    CustomCheckout:
+      type: object
+      additionalProperties: false
+      required:
+        - order_id
+        - attempt_id
+        - provider_session_id
+        - url
+      properties:
+        order_id:
+          $ref: '#/components/schemas/UUID'
+        attempt_id:
+          $ref: '#/components/schemas/UUID'
+        provider_session_id:
+          type: string
+        url:
+          type: string
+          format: uri
     BillingOrderCreate:
       description: Records approved terms for one seller and subject. Creation does not reserve funds, collect payment or grant access.
       type: object
@@ -16082,6 +16603,11 @@ components:
       properties:
         credit_balance:
           $ref: '#/components/schemas/CreditBalance'
+        tax_code:
+          type: string
+        tax_minor:
+          type: integer
+          format: int64
         product_id:
           $ref: '#/components/schemas/UUID'
         price_id:
@@ -16786,6 +17312,31 @@ components:
         allow_capture_on_expiry:
           type: boolean
           description: Off by default. Bounds the application, immutable price and authorized order settings.
+        custom_checkout_limits:
+          description: Only returned to the designated administrator. Provisioned separately from payment choices.
+          readOnly: true
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - currency
+              - minimum_minor
+              - maximum_minor
+            properties:
+              currency:
+                type: string
+                enum:
+                  - EUR
+                  - USD
+                  - GBP
+                  - CHF
+              minimum_minor:
+                type: integer
+                format: int64
+              maximum_minor:
+                type: integer
+                format: int64
         version:
           type: integer
           format: int64
@@ -16887,6 +17438,8 @@ components:
         - default_strategy
         - permitted_strategies
       properties:
+        profile_id:
+          $ref: '#/components/schemas/UUID'
         version:
           type: integer
           format: int64
@@ -17010,6 +17563,10 @@ components:
           nullable: true
         payment_options:
           $ref: '#/components/schemas/EffectivePaymentOptions'
+        default_address_version:
+          type: integer
+          format: int64
+          nullable: true
         default_address_id:
           type: string
           format: uuid

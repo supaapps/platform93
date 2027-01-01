@@ -56,6 +56,8 @@ type BillingOrderLine struct {
 	IntervalCount   int            `json:"interval_count,omitempty"`
 	ValiditySeconds *int64         `json:"validity_seconds,omitempty"`
 	GraceSeconds    int64          `json:"grace_seconds"`
+	TaxCode         string         `json:"tax_code,omitempty"`
+	TaxMinor        *int64         `json:"tax_minor,omitempty"`
 }
 
 type BillingOrderAttempt struct {
@@ -86,6 +88,46 @@ type BillingOrder struct {
 	SettledAttemptID    string                `json:"settled_attempt_id,omitempty"`
 	FulfillmentSourceID string                `json:"fulfillment_source_id,omitempty"`
 	Attempts            []BillingOrderAttempt `json:"attempts"`
+}
+
+type CustomCheckoutLine struct {
+	Description     string `json:"description"`
+	Quantity        int64  `json:"quantity"`
+	UnitAmountMinor int64  `json:"unit_amount_minor"`
+	Currency        string `json:"currency"`
+	TaxCode         string `json:"tax_code"`
+	TaxBehavior     string `json:"tax_behavior"`
+	TaxMinor        int64  `json:"tax_minor"`
+	Reference       string `json:"reference,omitempty"`
+}
+
+type CustomCheckoutCreate struct {
+	MerchantID        string               `json:"merchant_id"`
+	SubjectType       string               `json:"subject_type"`
+	SubjectID         string               `json:"subject_id"`
+	AddressID         string               `json:"address_id"`
+	AddressVersion    int64                `json:"address_version"`
+	Currency          string               `json:"currency"`
+	TotalMinor        int64                `json:"total_minor"`
+	ExternalReference string               `json:"external_reference"`
+	Reason            string               `json:"reason"`
+	SuccessURI        string               `json:"success_uri"`
+	CancelURI         string               `json:"cancel_uri"`
+	PaymentMethod     string               `json:"payment_method"`
+	Lines             []CustomCheckoutLine `json:"lines"`
+}
+
+type CustomCheckout struct {
+	OrderID           string `json:"order_id"`
+	AttemptID         string `json:"attempt_id"`
+	ProviderSessionID string `json:"provider_session_id"`
+	URL               string `json:"url"`
+}
+
+func (c *Client) CreateCustomCheckout(ctx context.Context, input CustomCheckoutCreate, key string) (CustomCheckout, error) {
+	var checkout CustomCheckout
+	err := c.request(ctx, http.MethodPost, "/billing/custom-checkouts", input, key, &checkout)
+	return checkout, err
 }
 
 func (c *Client) CreateBillingOrder(ctx context.Context, input BillingOrderCreate, key string) (BillingOrder, error) {

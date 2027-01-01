@@ -50,16 +50,21 @@ type lockedOrder struct {
 
 func lockOrder(ctx context.Context, tx pgx.Tx, a Approval) (lockedOrder, error) {
 	var o lockedOrder
+	var paymentOnly bool
 	if a.ID == uuid.Nil || a.Strategy == "" || strings.TrimSpace(a.ActorID) == "" || strings.TrimSpace(a.ActorType) == "" {
 		return o, ErrChoice
 	}
 	err := tx.QueryRow(ctx, `SELECT o.application_id,s.subject_type,s.subject_id,(s.seller->>'merchant_id')::uuid,s.currency,s.total_minor,
- s.lines,o.routing_snapshot,o.fulfillment_source_id
+ s.lines,o.routing_snapshot,o.fulfillment_source_id,
+ o.policy_snapshot->>'source' IS NOT DISTINCT FROM 'custom_checkout'
  FROM billing_orders o JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
  WHERE o.application_id=$1 AND o.id=$2 AND s.source_type='order' AND o.routing_snapshot IS NOT NULL
  AND o.settled_attempt_id IS NULL FOR UPDATE OF o`, a.ApplicationID, a.OrderID).
-		Scan(&o.ApplicationID, &o.SubjectType, &o.SubjectID, &o.MerchantID, &o.Unit, &o.Amount, &o.lines, &o.initial, &o.fulfilled)
+		Scan(&o.ApplicationID, &o.SubjectType, &o.SubjectID, &o.MerchantID, &o.Unit, &o.Amount, &o.lines, &o.initial, &o.fulfilled, &paymentOnly)
 	if err == nil {
+		if paymentOnly && (a.PreviousID != uuid.Nil || a.Strategy != Direct) {
+			return o, ErrChoice
+		}
 		if len(o.lines) == 0 {
 			return o, ErrUnavailable
 		}

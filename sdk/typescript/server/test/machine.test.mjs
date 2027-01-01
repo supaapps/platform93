@@ -2,6 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Platform93MachineClient } from "../dist/index.js";
 
+test("custom checkout sends an approved order, not a catalog checkout", async () => {
+  const input = {
+    merchant_id: "seller", subject_type: "user", subject_id: "buyer", currency: "EUR", total_minor: 250,
+    reason: "Approved quote", external_reference: "purchase", payment_method: "card",
+    address_id: "address", address_version: 1, success_uri: "https://example.test/ok", cancel_uri: "https://example.test/back",
+    lines: [{ description: "Setup", quantity: 2, unit_amount_minor: 125, currency: "EUR", tax_code: "txcd_10000000", tax_minor: 0, tax_behavior: "inclusive" }],
+  };
+  const fetch = async (url, init) => {
+    if (new URL(url).pathname === "/oidc/token") return Response.json({ access_token: "machine", expires_in: 300 });
+    assert.equal(new URL(url).pathname, "/v1/applications/app/billing/custom-checkouts");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers.Authorization, "Bearer machine");
+    assert.equal(init.headers["Idempotency-Key"], "custom-order");
+    assert.deepEqual(JSON.parse(init.body), input);
+    return Response.json({ order_id: "order" }, { status: 201 });
+  };
+  const client = new Platform93MachineClient({ baseUrl: "https://platform93.example", applicationId: "app", clientId: "client", clientSecret: "fixture", fetch });
+  assert.equal((await client.createCustomCheckout(input, "custom-order")).order_id, "order");
+});
+
 test("machine orders preserve approved amounts, keys and pagination", async () => {
   const input = {
     merchant_id: "seller", subject_type: "user", subject_id: "user",
