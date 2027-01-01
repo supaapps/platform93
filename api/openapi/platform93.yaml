@@ -7315,14 +7315,15 @@ paths:
   /v1/control/applications/{application_id}/billing/payments:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
-      - {name: q, in: query, description: Payment or subject UUID or partial external reference, schema: {type: string, maxLength: 256}}
-      - {name: subject_type, in: query, schema: {type: string, enum: [user, workspace]}}
-      - {name: subject_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
-      - {name: external_reference, in: query, description: Exact external reference, schema: {type: string, maxLength: 255}}
-      - {name: status, in: query, description: Provider status or authorization status, schema: {type: string, maxLength: 64}}
-      - {name: before, in: query, description: Last UUID from the previous page, schema: {$ref: '#/components/schemas/UUID'}}
-      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
     get:
+      parameters:
+        - {name: q, in: query, description: Payment or subject UUID or partial external reference, schema: {type: string, maxLength: 256}}
+        - {name: subject_type, in: query, schema: {type: string, enum: [user, workspace]}}
+        - {name: subject_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: external_reference, in: query, description: Exact external reference, schema: {type: string, maxLength: 255}}
+        - {name: status, in: query, description: Provider status or authorization status, schema: {type: string, maxLength: 64}}
+        - {name: before, in: query, description: Last UUID from the previous page, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
       operationId: listPayments
       tags:
         - Billing
