@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -48,6 +49,8 @@ func (s *Server) cancelMyChange(w http.ResponseWriter, r *http.Request) {
 func (s *Server) cancelByCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+	w.Header().Set("X-Frame-Options", "DENY")
 	if r.Method == http.MethodGet {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cancel account change</title>
@@ -56,7 +59,9 @@ func (s *Server) cancelByCode(w http.ResponseWriter, r *http.Request) {
   <form method="post"><label>Cancellation code<input required name="code" maxlength="128" autocomplete="off"></label><button>Cancel this change</button></form></main></html>`))
 		return
 	}
-	if !s.allowAuthAttempt(w, r, "account_change_cancel", chi.URLParam(r, "change_id"), 20, 10*time.Minute) {
+	// A requester who knows the change ID must not exhaust the owner's budget from another network.
+	bucket := fmt.Sprintf("%s:%s:%v", chi.URLParam(r, "application_id"), chi.URLParam(r, "change_id"), requestIPAddress(r))
+	if !s.allowAuthAttempt(w, r, "account_change_cancel", bucket, 20, 10*time.Minute) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)

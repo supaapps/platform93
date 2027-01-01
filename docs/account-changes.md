@@ -48,7 +48,10 @@ The code is not an authentication credential. It expires on cancellation or
 application. Do not send it to an application backend or put it in a URL.
 
 The lifecycle worker rechecks the original account version, status and
-policy. Delivery must have succeeded by the first due check. A delayed SMTP
+policy. Any account version change, including an unrelated profile edit,
+invalidates the original request. If the alert is still queued or retrying
+at the first due check, the request is cancelled; initiate a new request
+once delivery is working. A delayed but successful SMTP
 delivery extends the cancellation window; failed delivery, account changes
 or a conflicting factor minimum cancel the request. Applied password resets
 revoke all sessions; email and password changes revoke other sessions.

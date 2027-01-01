@@ -105,7 +105,7 @@ func TestAccountChangePostgres(t *testing.T) {
 				t.Fatal("missing cancellation code")
 			}
 			cancel := "/account-changes/" + c.ID + "/cancel"
-			if call("GET", cancel, nil, "").Code != 200 {
+			if preview := call("GET", cancel, nil, ""); preview.Code != 200 || preview.Header().Get("X-Frame-Options") != "DENY" {
 				t.Fatal("preview")
 			}
 			if call("POST", cancel, url.Values{"code": {"wrong"}}, "").Code != 404 {
@@ -116,6 +116,28 @@ func TestAccountChangePostgres(t *testing.T) {
 			case "minimum":
 				f.exec(`UPDATE users SET assurance_tier='mfa' WHERE id=$1`, f.user)
 			case "cancel":
+				foreign := kernel.NewID().String()
+				f.exec(`INSERT INTO applications(id,organization_id,name,slug) SELECT $1,organization_id,'Other',$1::uuid::text FROM applications WHERE id=$2`, foreign, f.application)
+				if got := f.call("POST", "/v1/applications/"+foreign+cancel, url.Values{"code": {code}}, "", "192.0.2.3"); got.Code != 404 {
+					t.Fatalf("cross-application code: %d", got.Code)
+				}
+				other := *f
+				other.user, other.session = kernel.NewID().String(), kernel.NewID().String()
+				f.exec(`INSERT INTO users(id,application_id,email,normalized_email) VALUES($1,$2,'another@example.test','another@example.test')`, other.user, f.application)
+				f.exec(`INSERT INTO user_sessions(id,application_id,user_id,refresh_digest,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour')`, other.session, f.application, other.user, f.app.Vault.Digest(other.session))
+				otherToken := other.accessToken(false)
+				if got := call("GET", "/me/account-changes", nil, otherToken); got.Code != 200 || strings.Contains(got.Body.String(), c.ID) {
+					t.Fatalf("another user's change list: %d", got.Code)
+				}
+				if got := call("POST", "/me"+cancel, nil, otherToken); got.Code != 404 {
+					t.Fatalf("another user's cancellation: %d", got.Code)
+				}
+				for i := 0; i < 21; i++ {
+					got := f.call("POST", root+cancel, url.Values{"code": {"wrong"}}, "", "192.0.2.2")
+					if i < 20 && got.Code != 404 || i == 20 && got.Code != 429 {
+						t.Fatalf("cancellation attempt %d: %d", i+1, got.Code)
+					}
+				}
 				if confirm() != 200 || confirm() != 404 {
 					t.Fatal("single-use cancellation")
 				}

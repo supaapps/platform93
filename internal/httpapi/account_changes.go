@@ -54,7 +54,7 @@ func parseChangeDelays(raw []byte) (map[string]int, bool) {
 
 func requireChangeChannel(ctx context.Context, tx pgx.Tx, app string) error {
 	var verified bool
-	err := tx.QueryRow(ctx, `SELECT verified_at IS NOT NULL FROM notification_providers
+	err := tx.QueryRow(ctx, `SELECT verified_at IS NOT NULL AND provider='smtp' AND btrim(sender_email)<>'' FROM notification_providers
 WHERE disabled_at IS NULL AND (application_id=$1 OR
 (application_id IS NULL AND inheritable AND (organization_id IS NULL OR organization_id=(SELECT organization_id FROM applications WHERE id=$1))))
 ORDER BY CASE WHEN application_id=$1 THEN 0 WHEN organization_id IS NOT NULL THEN 1 ELSE 2 END,created_at DESC LIMIT 1`, app).Scan(&verified)
