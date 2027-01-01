@@ -2,8 +2,12 @@
 
 ## Tenant isolation (migration 00015)
 
-Keep **one dedicated PostgreSQL database per installation**. No per-application
-roles, data import or rebootstrap. Keep the existing schema owner for maintenance;
+Use **PostgreSQL 16 or newer**, with one dedicated database per installation.
+Check upgraded databases for legacy CREATE grants to PUBLIC on the public schema:
+these also grant CREATE to the runtime login and will fail verification.
+
+No per-application roles, data import or rebootstrap are needed.
+Keep the existing schema owner for maintenance;
 API, worker, dispatcher, bootstrap and recovery now require a restricted login.
 Reserve the public schema for Platform93; runtime receives broad DML grants there
 except for protected maintenance tables.
@@ -27,6 +31,9 @@ every subsequent upgrade. A different generated login will not be adopted.
   non-root secret file owner's UID for **every** Compose command. Run
   `docker compose run --rm init` to add `secrets/runtime_url`, then
   `docker compose up -d --wait` and `docker compose exec api /app/platform93 doctor`.
+  If a fresh initialization is interrupted, keep the private `.init-pending`
+  file and rerun init with the same directory. If existing files conflict or
+  the original credentials are incomplete, restore from backup instead.
 - **Helm:** keep the existing owner Secret and key (default `database-url`).
   Use a connected Helm upgrade with reviewed values as below. The migration
   hook needs Kubernetes API access and creates a retained runtime Secret.

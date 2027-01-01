@@ -55,6 +55,63 @@ func TestComposeInit(t *testing.T) {
 	}
 }
 
+func TestComposeInitResume(t *testing.T) {
+	const password = "testpassword"
+	const master = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const owner = "postgres://platform93:testpassword@postgres:5432/platform93?sslmode=disable"
+	files := []struct{ name, value string }{
+		{"postgres_password", password}, {"platform93_master_key", master}, {"database_url", owner},
+	}
+	for published := 0; published <= len(files); published++ {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".init-pending"), []byte(password+"\n"+master+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files[:published] {
+			if err := os.WriteFile(filepath.Join(dir, file.name), []byte(file.value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := InitCompose(dir); err != nil {
+			t.Fatalf("resume after %d files: %v", published, err)
+		}
+		for _, file := range files {
+			if data, err := os.ReadFile(filepath.Join(dir, file.name)); err != nil || string(data) != file.value+"\n" {
+				t.Fatalf("resume after %d files changed %s", published, file.name)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".init-pending")); !os.IsNotExist(err) {
+			t.Fatal("pending credentials not cleaned up")
+		}
+	}
+	for _, pending := range []string{"", password + "\n" + master + "\n"} {
+		dir := t.TempDir()
+		if pending != "" {
+			if err := os.WriteFile(filepath.Join(dir, ".init-pending"), []byte(pending), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "postgres_password"), []byte("existing"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := InitCompose(dir); err == nil {
+			t.Fatal("incomplete or conflicting installation accepted")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "platform93_master_key")); !os.IsNotExist(err) {
+			t.Fatal("generated a new master key for an existing installation")
+		}
+	}
+	dir := t.TempDir()
+	for name, value := range map[string]string{".init-pending": password + "\n" + master, "runtime_url": "existing"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := InitCompose(dir); err == nil {
+		t.Fatal("resumed fresh init over existing runtime credentials")
+	}
+}
+
 func TestRuntimeSecretCAS(t *testing.T) {
 	var saved []byte
 	patches := 0

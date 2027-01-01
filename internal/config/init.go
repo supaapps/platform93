@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,17 +67,52 @@ func InitCompose(dir string) error {
 	if err != nil {
 		return err
 	}
-	if owner == "" && password == "" && master == "" && existing == "" {
-		password = rand.Text()
+	// The secrets directory is a Compose bind mount, so it cannot be
+	// replaced by rename. Publish one private recovery file before linking
+	// the individual credentials. Never infer a fresh install from a subset.
+	const pendingFile = ".init-pending"
+	pending, err := read(pendingFile)
+	if err != nil {
+		return err
+	}
+	if pending == "" && owner == "" && password == "" && master == "" && existing == "" {
 		key := make([]byte, 32)
 		rand.Read(key)
-		master = base64.StdEncoding.EncodeToString(key)
-		owner = "postgres://platform93:" + password + "@postgres:5432/platform93?sslmode=disable"
-		for _, item := range [][2]string{{"postgres_password", password}, {"platform93_master_key", master}, {"database_url", owner}} {
-			if err = save(item[0], item[1]); err != nil {
-				return err
+		pending = rand.Text() + "\n" + base64.StdEncoding.EncodeToString(key)
+		if err = save(pendingFile, pending); err != nil {
+			return err
+		}
+	}
+	if pending != "" {
+		if existing != "" && (password == "" || master == "" || owner == "") {
+			return errors.New("existing runtime credentials found; restore the original installation secrets")
+		}
+		pw, key, ok := strings.Cut(pending, "\n")
+		if _, keyErr := decodeKey(key); !ok || keyErr != nil || pw == "" || url.QueryEscape(pw) != pw {
+			return errors.New("invalid pending installation credentials")
+		}
+		dsn := "postgres://platform93:" + pw + "@postgres:5432/platform93?sslmode=disable"
+		files := []struct{ name, current, expected string }{
+			{"postgres_password", password, pw},
+			{"platform93_master_key", master, key},
+			{"database_url", owner, dsn},
+		}
+		for _, file := range files {
+			if file.current != "" && file.current != file.expected {
+				return fmt.Errorf("pending installation conflicts with %s; restore original secrets", file.name)
 			}
 		}
+		for _, file := range files {
+			if file.current == "" {
+				if err = save(file.name, file.expected); err != nil {
+					return err
+				}
+			}
+		}
+		if err = os.Remove(filepath.Join(dir, pendingFile)); err != nil {
+			return err
+		}
+		password, master, owner = pw, key, dsn
 	}
 	if owner == "" || password == "" || master == "" {
 		return errors.New("incomplete existing installation; restore the original secrets before continuing")
