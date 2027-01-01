@@ -327,6 +327,28 @@ func TestStepUpRollback(t *testing.T) {
 	}
 }
 
+func TestStepUpHeldRemoval(t *testing.T) {
+	f := newStepFixture(t)
+	f.exec(`UPDATE applications SET step_up_rules='{"me.mfa.remove":{"strength":"mfa","max_age_seconds":30}}',internal_config=internal_config||'{"account_change_delays":{"mfa_removal":60}}' WHERE id=$1`, f.application)
+	f.exec(`INSERT INTO notification_providers(application_id,name,config_ciphertext,sender_email,verified_at) VALUES($1,'test','test','notify@example.test',now())`, f.application)
+	op := stepInput()
+	op.Action = "me.mfa.remove"
+	op.Digest = fmt.Sprintf("%x", sha256.Sum256([]byte("{}")))
+	if err := f.app.DB.QueryRow(t.Context(), `SELECT id FROM user_authentication_methods WHERE application_id=$1 AND user_id=$2 AND method_type='totp'`, f.application, f.user).Scan(&op.Target); err != nil {
+		t.Fatal(err)
+	}
+	path := "/me/mfa/methods/" + op.Target
+	f.expect(f.request("DELETE", path, map[string]any{}, f.userToken), 403)
+	proof := f.totp(f.start(op), 200)
+	headers := []string{"Step-Up-Assertion", proof, "Idempotency-Key", op.ID}
+	f.expect(f.request("DELETE", path, map[string]any{}, f.userToken, headers...), 202)
+	f.expect(f.request("DELETE", path, map[string]any{}, f.userToken, headers...), 403)
+	var active bool
+	if err := f.app.DB.QueryRow(t.Context(), `SELECT status='active' FROM user_authentication_methods WHERE id=$1`, op.Target).Scan(&active); err != nil || !active {
+		t.Fatal("factor was not held", err)
+	}
+}
+
 func TestStepUpSelf(t *testing.T) {
 	f := newStepFixture(t)
 	path := "/me/mfa/recovery-codes/regenerate"
