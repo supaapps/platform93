@@ -31,6 +31,17 @@ func orderInput(b *billingReviewFixture) client.BillingOrderCreate {
 		}}
 }
 
+func TestBillingOrderControlAccess(t *testing.T) {
+	b := newBillingReviewFixture(t)
+	b.customerAdmin("GET", "orders", nil, 200)
+	for _, role := range []string{"member", "auditor"} {
+		b.exec("UPDATE organization_memberships SET role=$1 WHERE control_user_id=$2", role, b.controlUser)
+		b.customerAdmin("GET", "orders", nil, 403)
+		b.customerAdmin("GET", "orders/"+uuid.NewString(), nil, 403)
+		b.customerAdmin("POST", "orders", map[string]any{}, 403)
+	}
+}
+
 func TestBillingOrderAPI(t *testing.T) {
 	b := newBillingReviewFixture(t)
 	input := orderInput(b)

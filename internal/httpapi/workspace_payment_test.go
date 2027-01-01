@@ -266,6 +266,7 @@ func TestWorkspacePaymentReview(t *testing.T) {
 	review("GET", nil, 200)
 	review("PUT", map[string]any{"version": 1, "decision": "different_customer"}, 422)
 	b.exec(`UPDATE organization_memberships SET role='auditor' WHERE control_user_id=$1`, b.controlUser)
+	review("GET", nil, 403)
 	review("PUT", decision, 403)
 	b.exec(`UPDATE organization_memberships SET role='admin' WHERE control_user_id=$1`, b.controlUser)
 	b.exec(`ALTER TABLE audit_records ADD CONSTRAINT reject_review CHECK (action<>'workspace.billing_customer_review')`)
