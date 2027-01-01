@@ -40,8 +40,8 @@ Failed, pending and manually captured payments do not fund the account.
 The order snapshot freezes the line's `credit_balance`. Payment normalization,
 the purchased lot and order fulfillment commit together. Retry failed
 processing with the same provider event, not an adjustment. Duplicate
-deliveries cannot create another lot. Later refunds or disputes require
-separate reconciliation; this operation does not claw back spent credit.
+deliveries cannot create another lot. [Refunds and disputes](prepaid-returns.md)
+reconcile against the original lot, never by creating a second purchase.
 
 For [order reads](billing-orders.md), separate `purpose: recharge` from
 `purchase`. Match the external reference, settled attempt's payment IDs and

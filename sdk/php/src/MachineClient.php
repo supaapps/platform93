@@ -35,6 +35,12 @@ use RuntimeException;
  * @phpstan-type OAuthResource array{id:string,application_id:string,uri:string,name:string,enabled:bool,allow_client_metadata:bool,client_ids:list<string>,capabilities:list<ResourceCapability>,version:int,created_at:string,updated_at:string}
  * @phpstan-type OAuthConnection array{id:string,application_id:string,resource_id:string,resource_version:int,user_id:string,client_id:string,session_id:string,capabilities:list<string>,personal_access:bool,workspace_ids:list<string>,expires_at:string,revoked_at:?string,version:int,created_at:string,updated_at:string}
  * @phpstan-type ResourceAccessCheckRequest array{token:string,resource:string,capability:string,workspace_id?:string}
+ * @phpstan-type CreditService array{merchant_id:string,subject_type:'user'|'workspace',subject_id:string,unit:string,precision:int}
+ * @phpstan-type CreditOperation array{reason:string,external_reference:string,order_id?:string,service?:CreditService,amount?:string,hold_id?:string,ttl_seconds?:int}
+ * @phpstan-type CreditReceipt array{status:'held'|'released'|'captured'|'consumed',unit:string,precision:int,reserved:string,consumed:string,released:string,hold_id?:string,charge_id?:string,expires_at?:string}
+ * @phpstan-type CreditTotals array{merchant_id:string,unit:string,precision:int,available:string,reserved:string,consumed:string}
+ * @phpstan-type CreditEntry array{id:string,created_at:string,unit:string,kind:string,amount:string,hold_status?:string,expires_at?:string}
+ * @phpstan-type CreditHistory array{totals:list<CreditTotals>,items:list<CreditEntry>,next_cursor?:string}
  * @phpstan-type ResourceAccessCheckResponse array{allowed:bool,reason:string,user_id?:string,connection_id?:string,workspace_id?:string}
  */
 final class MachineClient
@@ -267,6 +273,62 @@ final class MachineClient
             throw new RuntimeException('Invalid billing order idempotency key.');
         }
         return $this->request('POST', '/billing/orders', $order, $idempotencyKey);
+    }
+
+    /**
+     * Reuse the same attempt_id for retries and to close a reservation.
+     * @param array{action:'purchase'|'reserve'|'capture'|'release',attempt_id:string,previous_id?:string,amount_minor?:int} $operation
+     * @return array{attempt_id:string,status:'reserved'|'charged'|'released',amount_minor:int,expires_at?:string,charge_id?:string}
+     */
+    public function postpaidOrder(string $orderId, array $operation): array
+    {
+        return $this->request('POST', '/billing/orders/' . rawurlencode($orderId) . '/postpaid', $operation);
+    }
+
+    /**
+     * @param CreditOperation $operation
+     * @return CreditReceipt
+     */
+    public function consumeCredits(array $operation, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/credits/consume', $operation, $idempotencyKey);
+    }
+
+    /**
+     * @param CreditOperation $operation
+     * @return CreditReceipt
+     */
+    public function reserveCredits(array $operation, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/credits/reserve', $operation, $idempotencyKey);
+    }
+
+    /**
+     * @param CreditOperation $operation
+     * @return CreditReceipt
+     */
+    public function captureCredits(array $operation, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/credits/capture', $operation, $idempotencyKey);
+    }
+
+    /**
+     * @param CreditOperation $operation
+     * @return CreditReceipt
+     */
+    public function releaseCredits(array $operation, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/credits/release', $operation, $idempotencyKey);
+    }
+
+    /** @return CreditHistory */
+    public function getCreditHistory(string $subjectType, string $subjectId, ?string $cursor = null): array
+    {
+        $path = '/subjects/' . $this->subject($subjectType, $subjectId) . '/billing/credits';
+        if ($cursor !== null && $cursor !== '') {
+            $path .= '?cursor=' . rawurlencode($cursor);
+        }
+        return $this->request('GET', $path);
     }
 
     public function cancelWorkspaceBilling(string $workspaceId, string $idempotencyKey, bool $atPeriodEnd = true): void

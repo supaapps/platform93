@@ -95,7 +95,7 @@ func (s *Server) postpaidPolicy(w http.ResponseWriter, r *http.Request) {
 		var mismatch bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM billing_ledger_balances b JOIN billing_profiles p
  ON p.application_id=b.application_id AND p.merchant_id=b.merchant_id AND p.subject_type=b.subject_type AND p.subject_id=b.subject_id
- WHERE p.application_id=$1 AND p.id=$2 AND b.unit<>$3 AND b.account IN ('postpaid_reserved','postpaid_receivable') AND b.balance>0)`, app, profile, t.Currency).Scan(&mismatch)
+ WHERE p.application_id=$1 AND p.id=$2 AND b.unit<>$3 AND b.account IN ('postpaid_reserved','postpaid_receivable','postpaid_invoiced') AND b.balance>0)`, app, profile, t.Currency).Scan(&mismatch)
 		if err != nil {
 			billingUnavailable(w, r)
 			return

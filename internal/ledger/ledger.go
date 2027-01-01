@@ -56,6 +56,7 @@ type Command struct {
 	OrderID, AttemptID        uuid.UUID
 	OriginalID                uuid.UUID
 	prepaidExpiry             time.Time
+	returnID                  uuid.UUID
 }
 
 func (c Command) valid() bool {
@@ -67,6 +68,9 @@ func (c Command) valid() bool {
 		if strings.TrimSpace(s) == "" || !utf8.ValidString(s) {
 			return false
 		}
+	}
+	if c.returnID != uuid.Nil && c.Kind == OriginalPaymentRefund {
+		return c.OriginalID == uuid.Nil && c.Amount > 0 && c.From == "customer" && (c.To == "refund" || c.To == "chargeback")
 	}
 	switch c.Kind {
 	case prepaidCredit:
@@ -127,12 +131,22 @@ func (s Service) post(ctx context.Context, db interface {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO billing_ledger_entries
- (id,application_id,merchant_id,subject_type,subject_id,unit,kind,from_account,to_account,amount,
- original_id,order_id,attempt_id,actor_type,actor_id,reason,external_reference,idempotency_key,event_id,prepaid_expires_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+		// Ordinary postings also run during upgrades before return tracking.
+		columns := `id,application_id,merchant_id,subject_type,subject_id,unit,kind,from_account,to_account,amount,
+ original_id,order_id,attempt_id,actor_type,actor_id,reason,external_reference,idempotency_key,event_id,prepaid_expires_at`
+		values := "$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20"
+		args := []any{
 			id, c.ApplicationID, c.MerchantID, c.SubjectType, c.SubjectID, c.Unit, c.Kind, c.From, c.To, c.Amount,
-			optionalID(c.OriginalID), optionalID(c.OrderID), optionalID(c.AttemptID), c.ActorType, c.ActorID, c.Reason, c.ExternalReference, c.IdempotencyKey, event, optionalExpiry(c.prepaidExpiry))
+			optionalID(c.OriginalID), optionalID(c.OrderID), optionalID(c.AttemptID), c.ActorType, c.ActorID, c.Reason, c.ExternalReference, c.IdempotencyKey, event, optionalExpiry(c.prepaidExpiry)}
+		if c.returnID != uuid.Nil {
+			columns += ",return_id"
+			values += ",$21"
+			args = append(args, c.returnID)
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO billing_ledger_entries ("+columns+") VALUES ("+values+")", args...)
+		if err == nil && (c.Kind == Reservation || c.Kind == Charge) && c.From == "customer" && (strings.HasPrefix(c.Unit, "UNIT_") || strings.HasPrefix(c.Unit, "MONEY_")) {
+			return s.creditNotices(ctx, tx, c.Partition, id, false)
+		}
 		return err
 	})
 	if err != nil {
@@ -145,15 +159,17 @@ func (s Service) post(ctx context.Context, db interface {
 // correlation from the original, so those fields aren't part of its input.
 func (c Command) replay(ctx context.Context, tx pgx.Tx) (uuid.UUID, error) {
 	var id uuid.UUID
-	var original, order, attempt uuid.NullUUID
+	var original, order, attempt, returned uuid.NullUUID
 	var expiry *time.Time
 	stored := Command{Partition: c.Partition, IdempotencyKey: c.IdempotencyKey}
 	err := tx.QueryRow(ctx, `SELECT id,kind,actor_type,actor_id,reason,external_reference,
- original_id,order_id,attempt_id,from_account,to_account,amount,prepaid_expires_at FROM billing_ledger_entries
+ original_id,order_id,attempt_id,from_account,to_account,amount,prepaid_expires_at,
+ (to_jsonb(e)->>'return_id')::uuid FROM billing_ledger_entries e
  WHERE application_id=$1 AND merchant_id=$2 AND subject_type=$3 AND subject_id=$4 AND unit=$5 AND idempotency_key=$6`,
 		c.ApplicationID, c.MerchantID, c.SubjectType, c.SubjectID, c.Unit, c.IdempotencyKey).Scan(
 		&id, &stored.Kind, &stored.ActorType, &stored.ActorID, &stored.Reason, &stored.ExternalReference,
-		&original, &order, &attempt, &stored.From, &stored.To, &stored.Amount, &expiry)
+		&original, &order, &attempt, &stored.From, &stored.To, &stored.Amount, &expiry, &returned)
+	stored.returnID = returned.UUID
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, nil
 	}

@@ -1,0 +1,35 @@
+.history {
+  margin-block: 16px;
+  border-top: 3px solid var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.balance, .movement {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.balance dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 12px;
+  margin: 12px 0 0;
+}
+.balance dt, .movement small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.balance dt, .movement strong {
+  text-transform: capitalize;
+}
+.balance dd {
+  margin: 4px 0 0;
+  font-weight: 700;
+}
+.movement {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+}

@@ -3,7 +3,8 @@
 Orders record approved terms. Creating an order does **not** create a
 checkout, reserve funds, charge a provider, issue an invoice or grant access.
 Each new order records one strategy. Initiating collection against a
-backend-created order is an internal integration, not a public HTTP operation.
+backend-created order is an internal integration except for the machine-only
+[prepaid credit operations](credit-operations.md).
 
 ## Backend API
 
@@ -103,7 +104,10 @@ rechecks the policy and capacity under the profile lock.
 - Prepaid uses [unexpired, unreserved money lots](prepaid-lots.md) of matching
   currency and precision. A shortfall returns `insufficient_balance`. Recharge
   separately, never combine a partial spend with a card charge.
-- [Postpaid](postpaid-policy.md) requires active business approval and a trusted
+- [Postpaid](postpaid-policy.md) uses the currency's standard minor-unit
+  exponent for limits and charges. Catalog and custom orders must match it;
+  mismatched amounts are rejected rather than rounded or rescaled.
+  Postpaid requires active business approval and a trusted
   invoicing and suspension check. A finite ceiling includes held and outstanding
   amounts. Insufficient capacity returns `credit_limit_exceeded`. Without that
   integration, routing fails closed and postpaid is not offered as a choice.
@@ -116,7 +120,9 @@ before calling the service. Supply the same trusted `billingorder.Router` to
 order creation and collection. Its `Book` posts real charges. Its optional
 `Check` is the transactional postpaid eligibility boundary, not a request flag.
 
-1. Call `Router.CollectTx` with the order ID, actor, approved strategy and a
+1. Use [postpaid settlement](postpaid-policy.md#settlement-and-billing-runs)
+   through `Router.PostpaidTx` for immediate purchase or managed reservation.
+   For immediate collection, `Router.CollectTx` accepts the order ID, actor, approved strategy and a
    stable unique attempt ID. Never supply an amount. The service reads the
    immutable order. Roll back on errors. Commit successful charges and durable
    denials; surface the returned denial code without dispatching a provider.

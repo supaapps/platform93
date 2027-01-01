@@ -208,8 +208,27 @@ export class Platform93MachineClient {
   getWorkspaceAccess(id: string) { return this.request<generated.WorkspaceAccessPage>("GET", `/service/workspaces/${encodeURIComponent(id)}/access`); }
   getEntitlements(subjectType: "user" | "workspace", subjectId: string) { return this.request<generated.EntitlementGrantPage>("GET", `/subjects/${subjectType}/${encodeURIComponent(subjectId)}/entitlements`); }
   getBilling(subjectType: "user" | "workspace", subjectId: string) { return this.request<generated.SubjectBillingSummary>("GET", `/subjects/${subjectType}/${encodeURIComponent(subjectId)}/billing`); }
+  consumeCredits(input: generated.CreditOperation, idempotencyKey: string) {
+    return this.request<generated.CreditReceipt>("POST", "/billing/credits/consume", input, idempotencyKey);
+  }
+  reserveCredits(input: generated.CreditOperation, idempotencyKey: string) {
+    return this.request<generated.CreditReceipt>("POST", "/billing/credits/reserve", input, idempotencyKey);
+  }
+  captureCredits(input: generated.CreditOperation, idempotencyKey: string) {
+    return this.request<generated.CreditReceipt>("POST", "/billing/credits/capture", input, idempotencyKey);
+  }
+  releaseCredits(input: generated.CreditOperation, idempotencyKey: string) {
+    return this.request<generated.CreditReceipt>("POST", "/billing/credits/release", input, idempotencyKey);
+  }
+  getCreditHistory(subjectType: "user" | "workspace", subjectId: string, cursor?: string) {
+    const query = cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
+    return this.request<generated.CreditHistory>("GET", `/subjects/${subjectType}/${encodeURIComponent(subjectId)}/billing/credits` + query);
+  }
   createBillingOrder(input: generated.BillingOrderCreate, idempotencyKey: string) {
     return this.request<generated.BillingOrder>("POST", "/billing/orders", input, idempotencyKey);
+  }
+  postpaidOrder(id: string, input: generated.PostpaidOperation) {
+    return this.request<generated.PostpaidReceipt>("POST", `/billing/orders/${encodeURIComponent(id)}/postpaid`, input);
   }
   getBillingOrder(id: string) {
     return this.request<generated.BillingOrder>("GET", `/billing/orders/${encodeURIComponent(id)}`);

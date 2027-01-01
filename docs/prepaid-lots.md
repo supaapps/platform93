@@ -1,7 +1,8 @@
 # Internal prepaid lots
 
-Migration 00028 adds an opt-in service to `internal/ledger`. There is no new
-HTTP endpoint, SDK field or customer default. The service does not collect
+Migration 00028 adds an opt-in service to `internal/ledger`. Migration 00034
+adds [credit operations](credit-operations.md) without changing customer defaults.
+The internal service does not collect
 payments, change commercial policy or route orders. Callers must authorize the
 actor, check the permitted strategy and order ownership, and establish the
 funding event before issuing purchased value. A ledger entry is not provider
@@ -82,8 +83,8 @@ reuse it for another economic event. Conflicting retries return
 - `ApplyPrepaidHoldTx` accepts a `PrepaidHoldCommand` with that account and
   the existing reserve, release or capture action. Reserve and capture accept
   decimal amounts; release has no amount. Supply TTL and optional order and
-  attempt only at reserve. The hold cannot outlive an allocated promotion
-  (`ErrHoldDeadline`). Capture consumes the reserved prefix even if a newer
+  attempt only at reserve. Starting with migration 00034, a valid hold pins
+  promotional lots past their expiry. Capture consumes the reserved prefix even if a newer
   promotion arrives. Release and hold expiry undo the reservation, not the
   credit's original expiry. Never submit both a capture and a direct spend
   for the same charge.

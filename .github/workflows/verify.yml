@@ -46,10 +46,12 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal migrations sdk/go)"
       - run: go vet ./...
       - run: psql "$PLATFORM93_DATABASE_URL" -c "CREATE ROLE p93_runtime LOGIN PASSWORD 'runtime'"
-      - run: go test -race -coverprofile=coverage.out -count=1 -p 1 ./...
+      # The HTTP integration package provisions isolated databases across the full migration history.
+      # The timeout covers the whole package, including fresh databases per HTTP fixture.
+      - run: go test -timeout 30m -race -coverprofile=coverage.out -count=1 -p 1 ./...
       - name: Prove PostgreSQL and MinIO integration suites executed
         run: |
-          go test -json -count=1 -p 1 ./internal/httpapi ./internal/objectstorage ./internal/jobs | tee /tmp/integration-tests.json
+          go test -timeout 20m -json -count=1 -p 1 ./internal/httpapi ./internal/objectstorage ./internal/jobs | tee /tmp/integration-tests.json
           jq -e 'select(.Action == "pass" and .Test == "TestTenantIsolationPostgres")' /tmp/integration-tests.json >/dev/null
           jq -e 'select(.Action == "pass" and .Test == "TestWorkspaceOwnershipAndClientScopeInvariants")' /tmp/integration-tests.json >/dev/null
           for TEST in TestApplicationAdministrationPermissionsPostgres TestApplicationAdministrationRolesAndSensitiveActionsPostgres TestApplicationInvitationsIndependentAuthenticationPostgres TestApplicationInvitationRotationAndRevocationPostgres TestApplicationAdministrationIsolationAndAtomicityPostgres TestApplicationInvitationGoogleIdentityBoundaryPostgres TestApplicationAdministrationResponseContractsPostgres TestApplicationInvitationWorkspaceOwnerPostgres TestApplicationAdministrationIdempotencyEncryptionPostgres TestApplicationInvitationPreRegisteredAccountPostgres TestApplicationInvitationCredentialRecoveryPostgres TestApplicationInvitationRecoveryLoginRacePostgres; do
@@ -146,6 +148,7 @@ jobs:
       - run: python -m pip check
       - run: PYTHONPATH=sdk/python/auth/src python sdk/python/auth/tests/conformance.py
       - run: PYTHONPATH=sdk/python/auth/src python -m unittest discover -s sdk/python/auth/tests -p 'test_resources.py'
+      - run: PYTHONPATH=sdk/python/auth/src python -m unittest discover -s sdk/python/auth/tests -p 'test_credits.py'
       - run: PYTHONPATH=sdk/python/auth/src python -m unittest discover -s sdk/python/auth/tests -p 'test_administration.py'
       - run: PYTHONPATH=sdk/python/webhooks/src python sdk/python/webhooks/tests/conformance.py
 

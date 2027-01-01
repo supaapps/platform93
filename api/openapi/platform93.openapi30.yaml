@@ -4298,6 +4298,282 @@ paths:
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/credits/consume:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceConsumeCredits
+      tags:
+        - Billing
+      summary: Consume prepaid credits
+      description: >-
+        Requires a machine client with billing/write. Supply exactly one prepaid order ID or service account. Include a positive decimal amount for service
+        units only.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditOperation'
+      responses:
+        '200':
+          description: Immutable operation receipt in integer atoms
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/credits/reserve:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceReserveCredits
+      tags:
+        - Billing
+      summary: Reserve prepaid credits
+      description: >-
+        Requires a machine client with billing/write. Supply exactly one prepaid order ID or service account. Include ttl_seconds. Include a positive decimal
+        amount for service units only.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditOperation'
+      responses:
+        '200':
+          description: Immutable operation receipt in integer atoms
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/credits/capture:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceCaptureCredits
+      tags:
+        - Billing
+      summary: Capture prepaid credits
+      description: >-
+        Requires a machine client with billing/write. Supply exactly one prepaid order ID or service account. Include hold_id. Include a positive decimal amount
+        for service units only.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditOperation'
+      responses:
+        '200':
+          description: Immutable operation receipt in integer atoms
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/credits/release:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceReleaseCredits
+      tags:
+        - Billing
+      summary: Release prepaid credits
+      description: Requires a machine client with billing/write. Supply exactly one prepaid order ID or service account. Include hold_id. Omit amount.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditOperation'
+      responses:
+        '200':
+          description: Immutable operation receipt in integer atoms
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/me/billing/credits:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    get:
+      operationId: getMyCreditHistory
+      tags:
+        - Billing
+      summary: Read prepaid balances and movements for the signed-in user
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Current balances in integer atoms and up to 50 entries newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditHistory'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/workspaces/{workspace_id}/billing/credits:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/WorkspaceID'
+    get:
+      operationId: getWorkspaceCreditHistory
+      tags:
+        - Billing
+      summary: Read prepaid balances and movements for a workspace with billing permission
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Current balances in integer atoms and up to 50 entries newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditHistory'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/credits:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    get:
+      operationId: serviceGetCreditHistory
+      tags:
+        - Billing
+      summary: Read prepaid balances and movements for a subject with machine billing/read
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Current balances in integer atoms and up to 50 entries newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditHistory'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}/credits:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    get:
+      operationId: adminGetCreditHistory
+      tags:
+        - Billing
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      summary: Read prepaid balances and movements for a customer with administrator access
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Current balances in integer atoms and up to 50 entries newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditHistory'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/billing/orders:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4387,6 +4663,47 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/orders/{order_id}/postpaid:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    post:
+      operationId: servicePostpaidOrder
+      tags:
+        - Billing
+      summary: Purchase, reserve, capture or release a postpaid order
+      description: >-
+        Requires machine billing/write. Reuse attempt_id for retries and to close a reservation. The original actor must close it. Reservations last 15 minutes.
+        A denial never triggers another strategy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostpaidOperation'
+      responses:
+        '200':
+          description: PostpaidReceipt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostpaidReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
@@ -15450,6 +15767,208 @@ components:
         next_cursor:
           type: string
           nullable: true
+    PostpaidOperation:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - attempt_id
+      properties:
+        action:
+          type: string
+          enum:
+            - purchase
+            - reserve
+            - capture
+            - release
+        attempt_id:
+          $ref: '#/components/schemas/UUID'
+        previous_id:
+          description: Explicit denied predecessor for a new purchase or reservation only.
+          type: string
+          format: uuid
+        amount_minor:
+          description: Capture only. Defaults to the full reservation. Only a single custom service can be partially captured. Unused credit is released.
+          type: integer
+          format: int64
+          minimum: 1
+    PostpaidReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - attempt_id
+        - status
+        - amount_minor
+      properties:
+        attempt_id:
+          $ref: '#/components/schemas/UUID'
+        status:
+          type: string
+          enum:
+            - reserved
+            - charged
+            - released
+        amount_minor:
+          type: integer
+          format: int64
+          minimum: 0
+        expires_at:
+          type: string
+          format: date-time
+        charge_id:
+          $ref: '#/components/schemas/UUID'
+    CreditOperation:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+        - external_reference
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 255
+        external_reference:
+          type: string
+          minLength: 1
+          maxLength: 255
+        order_id:
+          $ref: '#/components/schemas/UUID'
+        service:
+          $ref: '#/components/schemas/CreditService'
+        hold_id:
+          $ref: '#/components/schemas/UUID'
+        ttl_seconds:
+          type: integer
+          minimum: 1
+          maximum: 86400
+        amount:
+          type: string
+          pattern: ^[0-9]+(\.[0-9]+)?$
+          maxLength: 40
+    CreditService:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - subject_id
+        - subject_type
+        - unit
+        - precision
+      properties:
+        merchant_id:
+          $ref: '#/components/schemas/UUID'
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        unit:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]{0,26}$
+        precision:
+          type: integer
+          minimum: 0
+          maximum: 18
+    CreditReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - unit
+        - precision
+        - reserved
+        - consumed
+        - released
+      properties:
+        status:
+          type: string
+          enum:
+            - held
+            - released
+            - captured
+            - consumed
+        unit:
+          type: string
+        precision:
+          type: integer
+        reserved:
+          type: string
+        consumed:
+          type: string
+        released:
+          type: string
+        hold_id:
+          $ref: '#/components/schemas/UUID'
+        charge_id:
+          $ref: '#/components/schemas/UUID'
+        expires_at:
+          type: string
+          format: date-time
+    CreditHistory:
+      type: object
+      additionalProperties: false
+      required:
+        - totals
+        - items
+      properties:
+        next_cursor:
+          $ref: '#/components/schemas/UUID'
+        totals:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - merchant_id
+              - unit
+              - precision
+              - available
+              - reserved
+              - consumed
+            properties:
+              merchant_id:
+                $ref: '#/components/schemas/UUID'
+              unit:
+                type: string
+              precision:
+                type: integer
+              available:
+                type: string
+              reserved:
+                type: string
+              consumed:
+                type: string
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - id
+              - created_at
+              - unit
+              - kind
+              - amount
+            properties:
+              id:
+                $ref: '#/components/schemas/UUID'
+              created_at:
+                type: string
+                format: date-time
+              unit:
+                type: string
+              kind:
+                type: string
+              amount:
+                type: string
+              hold_status:
+                type: string
+              expires_at:
+                type: string
+                format: date-time
     BillingOrderCreate:
       description: Records approved terms for one seller and subject. Creation does not reserve funds, collect payment or grant access.
       type: object
@@ -16204,7 +16723,7 @@ components:
         - direct
         - prepaid
         - postpaid
-      description: Postpaid account configuration requires independent active business approval. Customer choice does not yet support postpaid.
+      description: Postpaid account configuration requires independent active business approval. Postpaid choice requires invoice readiness.
     EffectivePaymentOptions:
       type: object
       additionalProperties: false

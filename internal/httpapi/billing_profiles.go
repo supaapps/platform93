@@ -127,7 +127,8 @@ SELECT p.id,p.subject_type,p.subject_id,p.name,p.email,p.tax_id,p.version,p.cust
            WHERE c.application_id=p.application_id AND option=ANY(p.permitted_strategies)
            AND NOT EXISTS(SELECT FROM workspaces w WHERE p.subject_type='workspace' AND w.application_id=p.application_id
              AND w.id=p.subject_id AND w.billing_review_required)
-           AND (option='direct' OR (option='prepaid' AND EXISTS(
+           AND (option='direct' OR (option='postpaid' AND invoice_ready(p.application_id,p.id,p.merchant_id))
+             OR (option='prepaid' AND EXISTS(
              SELECT FROM billing_prepaid_accounts a WHERE a.application_id=p.application_id AND a.merchant_id=p.merchant_id
              AND a.subject_type=p.subject_type AND a.subject_id=p.subject_id AND left(a.unit,6)='MONEY_')))
            ORDER BY position)) AS payment_options,

@@ -22,7 +22,7 @@ import (
 var orderCurrency = regexp.MustCompile("^[A-Z]{3}$")
 
 func (s *Server) orderRouter() billingorder.Router {
-	return billingorder.Router{Book: ledger.Service{App: s.app}}
+	return billingorder.Router{Book: ledger.Service{App: s.app}, Check: postpaid.InvoiceReady}
 }
 
 func paymentDenied(w http.ResponseWriter, r *http.Request, err error) bool {
@@ -81,6 +81,49 @@ func orderTerms(app string, in generated.BillingOrderCreate) (billingsnapshot.Ob
 	return o, nil
 }
 
+func (s *Server) postpaidOrder(w http.ResponseWriter, r *http.Request) {
+	if !requireApplicationPermission(w, r, "billing/write") {
+		return
+	}
+	var in generated.PostpaidOperation
+	if !kernel.DecodeJSON(w, r, &in) {
+		return
+	}
+	app, err := applicationID(r)
+	order, parseErr := uuid.Parse(chi.URLParam(r, "order_id"))
+	if err != nil || parseErr != nil || (in.PreviousId != nil && *in.PreviousId == uuid.Nil) {
+		kernel.WriteProblem(w, r, 422, "invalid_postpaid_operation", "Provide valid identifiers.")
+		return
+	}
+	a := billingorder.Approval{ApplicationID: app, OrderID: order, ID: in.AttemptId, Strategy: ledger.Postpaid, ActorType: actor(r).Type, ActorID: actor(r).ID}
+	if in.PreviousId != nil {
+		a.PreviousID = *in.PreviousId
+	}
+	var receipt billingorder.Receipt
+	err = pgx.BeginFunc(r.Context(), s.app.DB, func(tx pgx.Tx) error {
+		var e error
+		receipt, e = s.orderRouter().PostpaidTx(r.Context(), tx, billingorder.PostpaidCommand{Approval: a, Action: string(in.Action), AmountMinor: in.AmountMinor})
+		return e
+	})
+	if err == nil && receipt.Status == "credit_limit_exceeded" {
+		err = postpaid.ErrLimit
+	}
+	switch {
+	case paymentDenied(w, r, err):
+		return
+	case errors.Is(err, billingorder.ErrOperation):
+		kernel.WriteProblem(w, r, 422, "invalid_postpaid_operation", "Check action, attempt, amount and service terms.")
+	case errors.Is(err, pgx.ErrNoRows):
+		kernel.WriteProblem(w, r, 404, "order_not_found", "Order or reservation not found.")
+	case errors.Is(err, billingorder.ErrConflict), errors.Is(err, ledger.ErrExpired), errors.Is(err, ledger.ErrConflict), errors.Is(err, ledger.ErrClosed):
+		kernel.WriteProblem(w, r, 409, "order_conflict", "This attempt cannot be used for that operation.")
+	case err != nil:
+		kernel.WriteProblem(w, r, 503, "order_unavailable", "The operation could not be completed.")
+	default:
+		kernel.WriteJSON(w, 200, receipt)
+	}
+}
+
 func (s *Server) createBillingOrder(w http.ResponseWriter, r *http.Request) {
 	if actor(r).Type != "control_user" && !requireApplicationPermission(w, r, "billing/write") {
 		return
@@ -137,7 +180,7 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  'id',o.id,'created_at',o.created_at,'snapshot_id',o.snapshot_id,'merchant_id',s.seller->>'merchant_id',
  'subject_type',s.subject_type,'subject_id',s.subject_id,'strategy',coalesce(route.strategy,o.strategy),'purpose',o.purpose,
  'currency',s.currency,'total_minor',s.total_minor,'lines',s.lines,'external_reference',s.external_reference,
- 'status',CASE WHEN o.settled_attempt_id IS NOT NULL AND o.fulfillment_source_id IS NOT NULL THEN 'completed' ELSE 'open' END,
+ 'status',CASE WHEN (o.settled_attempt_id IS NOT NULL OR route.status='charged') AND o.fulfillment_source_id IS NOT NULL THEN 'completed' ELSE 'open' END,
  'settlement_status',CASE WHEN o.settled_attempt_id IS NOT NULL OR route.status='charged' THEN 'settled' ELSE 'pending' END,
  'fulfillment_status',CASE WHEN o.fulfillment_source_id IS NULL THEN 'pending' ELSE 'fulfilled' END,
  'settled_attempt_id',coalesce(o.settled_attempt_id,CASE WHEN route.status='charged' THEN route.id END),'fulfillment_source_id',o.fulfillment_source_id,
@@ -147,7 +190,18 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  (p.checkout_session_id IS NULL AND a.id=o.settled_attempt_id AND p.provider_payment_id=o.provider_intent_id)) ORDER BY p.id))
  ORDER BY a.id) FROM checkout_sessions a WHERE a.application_id=o.application_id AND a.order_id=o.id),
  (SELECT jsonb_agg(jsonb_build_object('id',a.id,'strategy',a.strategy,'status',a.status,'previous_id',a.previous_id,'denial_code',a.denial_code,'payment_ids','[]'::jsonb)
- ORDER BY a.created_at,a.id) FROM billing_route_attempts a WHERE a.application_id=o.application_id AND a.order_id=o.id),'[]')))
+ ORDER BY a.created_at,a.id) FROM (
+   SELECT id,strategy,status,previous_id,denial_code,created_at FROM billing_route_attempts
+   WHERE application_id=o.application_id AND order_id=o.id
+   UNION ALL
+   -- Capture atomically replaces this projection with the charged route
+   -- attempt of the same ID. Reads never create a second collection path.
+   SELECT e.attempt_id,'prepaid',CASE h.status WHEN 'held' THEN 'pending' ELSE h.status END,
+          NULL,NULL,e.created_at
+   FROM billing_ledger_entries e JOIN billing_holds h ON h.application_id=e.application_id AND h.entry_id=e.id
+   WHERE e.application_id=o.application_id AND e.order_id=o.id AND e.attempt_id IS NOT NULL
+     AND e.kind='reservation' AND e.from_account='customer' AND h.status<>'captured'
+ ) a),'[]')))
  FROM billing_orders o JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
  LEFT JOIN billing_route_attempts route ON route.application_id=o.application_id AND route.order_id=o.id
  AND NOT EXISTS(SELECT FROM billing_route_attempts n WHERE n.application_id=o.application_id AND n.order_id=o.id AND n.previous_id=route.id)

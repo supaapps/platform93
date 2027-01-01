@@ -57,8 +57,10 @@ func eventCatalogFixtures(t *testing.T) map[string]eventCatalogFixture {
 	t.Helper()
 	fixtures := make(map[string]eventCatalogFixture)
 	for name, kind := range map[string]string{
-		"billing.ledger.posted": "billing-ledger-posted",
-		"resource.created":      "resource", "resource.updated": "resource",
+		"billing.ledger.posted":      "billing-ledger-posted",
+		"billing.credit.expired":     "billing-credit",
+		"billing.credit.low_balance": "billing-credit",
+		"resource.created":           "resource", "resource.updated": "resource",
 		"connection.approved": "connection", "connection.revoked": "connection",
 	} {
 		readJSON := func(path string) map[string]any {

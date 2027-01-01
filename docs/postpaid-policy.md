@@ -55,8 +55,8 @@ resolve a conflict. Do not put sensitive data in reasons.
 Approval does not select a strategy. Separately permit postpaid in the
 [account's payment options](billing-profiles.md#payment-options). A postpaid
 default blocks legacy direct checkout; neither revocation nor a limit reduction
-silently switches it back. The application choice allowlist does not expose
-postpaid routing.
+silently switches it back. Postpaid choice requires an explicit application
+allowlist, account permission, approval and invoice readiness.
 
 ## Order integration contract
 
@@ -76,12 +76,49 @@ policy check is not a reservation. The order service must:
    lock. Roll back on failure. Never split strategies, infer a credit grant,
    or treat `postpaid_available` as proof of approval.
 
-Exposure is the positive part of each of `postpaid_reserved` and
-`postpaid_receivable` summed for the application, merchant, subject and
-currency. New finite spend must fit including both buckets. An administrator
+Exposure sums the positive balances of `postpaid_reserved` (excluding expired
+managed holds), `postpaid_receivable` (uninvoiced) and `postpaid_invoiced`
+(unpaid invoices) for the application, merchant, subject and currency.
+With a 5000 limit and 250 held, 750 uninvoiced and 1200 unpaid, 2800 remains.
+New finite spend must fit including all three buckets. An administrator
 can lower the ceiling below exposure; existing holds and debt remain intact.
 Outstanding exposure blocks moving to another currency. Unlimited skips only
 the ceiling comparison. No policy change posts a ledger entry.
+
+## Settlement and billing runs
+
+Apply migration 00033 and refresh runtime grants. The invoicing adapter calls
+`postpaid.SetReadinessTx(ctx, tx, partition, ready, oldestUnpaidDueAt)` in a
+scoped transaction. Supply nil when no invoice is unpaid. Publish changes
+under the profile lock with invoice issuance and payment allocation. Move
+invoiced principal from receivable to invoiced, never add it to both; reduce
+invoiced as payments clear. Disable readiness when invoicing cannot be
+confirmed. Missing readiness fails closed. When suspension is enabled, new
+spend and capture stop at the earliest unpaid due time plus grace.
+
+Machine clients with `billing/write` call
+`POST /v1/applications/{application_id}/billing/orders/{order_id}/postpaid`
+with `{"action":"reserve","attempt_id":"<uuid>"}`. Use a fresh attempt ID
+per approval and the same ID and client for retries and closure.
+
+- Use `purchase` instead to charge and fulfill immediately.
+- A reservation holds the entire order for 15 minutes. Use `capture` once
+  for the full amount, or supply a smaller positive `amount_minor` for one
+  custom service line only. The remainder is released, not collectible.
+  Catalog lines require full capture. A recurring grant covers one interval,
+  not automatic renewal. A failed grant rolls back settlement.
+- Use `release` to cancel, including after revocation. Changed approval terms
+  require release and fresh approval. Run the normal hold expiry worker.
+  An operation replay returns its original receipt, not a renewed hold.
+  Only after terminal denial, release or expiry may a new approved attempt
+  explicitly name the old `previous_id`. No automatic fallback occurs.
+
+Read the tenant-scoped `billing_postpaid_services` view for fulfilled charges.
+Use `charge_id` as the unique invoice allocation key, `amount_minor` as the
+actual delivered amount, `approval` for terms and `snapshot_id` to resolve
+immutable lines and identity. The view is historical, not an uninvoiced
+queue: exclude already allocated or compensated charges in the billing run.
+This operation does not issue invoices or contact a card provider.
 
 Run the [published SDK regression](billing-profiles.md#released-client-regression)
 and `go test ./internal/httpapi -run 'TestPostpaid|TestBillingCustomerPublishedSDKDenial' -count=1`

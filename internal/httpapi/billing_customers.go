@@ -60,10 +60,6 @@ func directCheckoutAllowed(w http.ResponseWriter, r *http.Request, q billingProf
 
 func validStrategies(w http.ResponseWriter, r *http.Request, options []string) bool {
 	for i, v := range options {
-		if v == "postpaid" && chi.URLParam(r, "subject_id") == "" {
-			kernel.WriteProblem(w, r, 403, "postpaid_approval_required", "An active independent approval is required.")
-			return false
-		}
 		if (v != "direct" && v != "prepaid" && v != "postpaid") || slices.Contains(options[:i], v) {
 			kernel.WriteProblem(w, r, 422, "invalid_payment_options", "Use distinct supported payment strategies.")
 			return false
@@ -95,6 +91,18 @@ func (s *Server) billingChoicePolicy(w http.ResponseWriter, r *http.Request) {
 	if in.Version == nil || *in.Version < 0 || in.Allowlist == nil {
 		kernel.WriteProblem(w, r, 422, "invalid_choice_policy", "Provide a version and an explicit allowlist; use [] to disable choice.")
 		return
+	}
+	if slices.Contains(in.Allowlist, "postpaid") {
+		var ready bool
+		if err := s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM billing_profiles
+		 WHERE application_id=$1 AND invoice_ready(application_id,id,merchant_id))`, app).Scan(&ready); err != nil {
+			billingUnavailable(w, r)
+			return
+		}
+		if !ready {
+			kernel.WriteProblem(w, r, 403, "postpaid_approval_required", "An invoice-ready business approval is required.")
+			return
+		}
 	}
 	query := `UPDATE billing_choice_policies SET allowlist=$2,version=version+1 WHERE application_id=$1 AND version=$3`
 	if *in.Version == 0 {

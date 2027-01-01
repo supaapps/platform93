@@ -448,21 +448,28 @@ func (s *Server) createRefund(w http.ResponseWriter, r *http.Request) {
 	}
 	var providerID, providerPaymentID, secretCipher, version, currency string
 	var received, refunded int64
+	var funding bool
 	err := s.app.DB.QueryRow(r.Context(), `SELECT p.provider_connection_id,p.provider_payment_id,pc.secret_ciphertext,pc.api_version,p.currency,
-p.amount_received_minor,COALESCE((SELECT sum(amount_minor) FROM refunds WHERE payment_id=p.id AND status<>'failed'),0)
+p.amount_received_minor,COALESCE((SELECT sum(amount_minor) FROM refunds WHERE payment_id=p.id AND status<>'failed'),0),
+EXISTS(SELECT FROM checkout_sessions a JOIN billing_orders o ON o.id=a.order_id AND o.application_id=a.application_id
+ WHERE a.id=p.checkout_session_id AND a.application_id=p.application_id AND o.purpose='recharge')
 FROM payments p JOIN provider_connections pc ON pc.id=p.provider_connection_id WHERE p.id=$1 AND p.application_id=$2 AND pc.status='active'`,
-		chi.URLParam(r, "payment_id"), chi.URLParam(r, "application_id")).Scan(&providerID, &providerPaymentID, &secretCipher, &version, &currency, &received, &refunded)
+		chi.URLParam(r, "payment_id"), chi.URLParam(r, "application_id")).Scan(&providerID, &providerPaymentID, &secretCipher, &version, &currency, &received, &refunded, &funding)
 	amount := received - refunded
 	if request.AmountMinor != nil {
 		amount = *request.AmountMinor
 	}
-	if err != nil || amount <= 0 || amount > received-refunded {
+	if err != nil || !funding && (amount <= 0 || amount > received-refunded) {
 		kernel.WriteProblem(w, r, 422, "refund_unavailable", "The payment or refund amount is unavailable.")
 		return
 	}
 	secret, err := s.app.Vault.Decrypt(secretCipher, "billing-provider:"+providerID+":secret")
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "provider_secret_unavailable", "The billing provider cannot be used.")
+		return
+	}
+	if funding {
+		s.refundFunding(w, r, chi.URLParam(r, "application_id"), chi.URLParam(r, "payment_id"), providerID, providerPaymentID, currency, string(secret), version, request.Reason, request.AmountMinor)
 		return
 	}
 	form := url.Values{"payment_intent": {providerPaymentID}, "amount": {strconv.FormatInt(amount, 10)}, "metadata[platform93_payment_id]": {chi.URLParam(r, "payment_id")}}

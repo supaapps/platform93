@@ -9,6 +9,13 @@ use Supaapps\Platform93\MachineClient;
 $client = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
     static function (string $method, string $url, array $headers, ?string $body): array {
         if (str_ends_with($url, '/oidc/token')) return ['access_token' => 'machine', 'expires_in' => 300];
+        if (str_ends_with($url, '/v1/applications/app/billing/orders/order%2Fid/postpaid')) {
+            if ($method !== 'POST' || !in_array('Authorization: Bearer machine', $headers, true)
+                || json_decode((string) $body, true, 32, JSON_THROW_ON_ERROR) !== ['action' => 'capture', 'attempt_id' => 'attempt', 'amount_minor' => 750]) {
+                throw new RuntimeException('Unexpected postpaid capture request.');
+            }
+            return ['attempt_id' => 'attempt', 'status' => 'charged', 'amount_minor' => 750, 'charge_id' => 'charge'];
+        }
         if (str_ends_with($url, '/billing/cancel')) {
             if ($method !== 'POST' || !in_array('Idempotency-Key: cancel-key', $headers, true)
                 || json_decode((string) $body, true, 32, JSON_THROW_ON_ERROR) !== ['at_period_end' => false]) {
@@ -23,6 +30,40 @@ if ($summary['subscriptions'][0]['provider_subscription_id'] !== 'sub_fixture') 
     throw new RuntimeException('Billing summary lost its provider identifier.');
 }
 $client->cancelWorkspaceBilling('workspace', 'cancel-key', false);
+$requests = [];
+$credits = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
+    static function (string $method, string $url, array $headers, ?string $body) use (&$requests): array {
+        if (str_ends_with($url, '/oidc/token')) return ['access_token' => 'machine', 'expires_in' => 300];
+        if (!in_array('Authorization: Bearer machine', $headers, true)) throw new RuntimeException('Missing token.');
+        $requests[] = [$method, $url, $headers, $body];
+        if ($method === 'GET') return ['totals' => [['available' => '9007199254740993']], 'items' => []];
+        return ['consumed' => '9007199254740993'];
+    });
+foreach (['consume', 'reserve', 'capture', 'release'] as $action) {
+    $operation = ['reason' => 'Usage', 'external_reference' => 'job', 'service' => [
+        'merchant_id' => 'seller', 'subject_type' => 'workspace', 'subject_id' => 'team', 'unit' => 'CPU', 'precision' => 2,
+    ]];
+    if ($action !== 'release') $operation['amount'] = '90071992547409.93';
+    if ($action === 'reserve') $operation['ttl_seconds'] = 60;
+    if ($action === 'capture' || $action === 'release') $operation['hold_id'] = 'hold';
+    $receipt = $credits->{$action.'Credits'}($operation, 'credit-'.$action);
+    [$method, $url, $headers, $body] = array_pop($requests);
+    if ($receipt['consumed'] !== '9007199254740993' || $method !== 'POST'
+        || !str_ends_with($url, '/v1/applications/app/billing/credits/'.$action)
+        || !in_array('Idempotency-Key: credit-'.$action, $headers, true)
+        || json_decode($body, true, 32, JSON_THROW_ON_ERROR) !== $operation) {
+        throw new RuntimeException('Invalid credit request: '.$action);
+    }
+}
+$page = $credits->getCreditHistory('workspace', 'team', 'next+page');
+if ($page['totals'][0]['available'] !== '9007199254740993'
+    || !str_ends_with($requests[0][1], '/v1/applications/app/subjects/workspace/team/billing/credits?cursor=next%2Bpage')) {
+    throw new RuntimeException('Invalid credit history.');
+}
+$receipt = $client->postpaidOrder('order/id', ['action' => 'capture', 'attempt_id' => 'attempt', 'amount_minor' => 750]);
+if ($receipt['charge_id'] !== 'charge' || $receipt['amount_minor'] !== 750) {
+    throw new RuntimeException('Postpaid receipt lost its charge or captured amount.');
+}
 
 function checkContract(bool $ok, string $message): void
 {
