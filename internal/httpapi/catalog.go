@@ -86,6 +86,7 @@ type catalogFeatureValueRequest struct {
 
 type productRequest struct {
 	CreditBalance     *creditBalance                `json:"credit_balance"`
+	FulfillmentMode   string                        `json:"fulfillment_mode"`
 	Name              string                        `json:"name"`
 	Key               string                        `json:"key"`
 	Description       *string                       `json:"description"`
@@ -99,6 +100,22 @@ type productRequest struct {
 func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 	var request productRequest
 	if !kernel.DecodeJSON(w, r, &request) {
+		return
+	}
+	switch {
+	case request.CreditBalance != nil && request.FulfillmentMode == "":
+		request.FulfillmentMode = "credit_balance"
+	case request.CreditBalance != nil:
+		kernel.WriteProblem(w, r, 422, "invalid_fulfillment", "Balance funding determines fulfillment automatically.")
+		return
+	case request.FulfillmentMode == "":
+		request.FulfillmentMode = "entitlement"
+	case request.FulfillmentMode != "entitlement" && request.FulfillmentMode != "payment_only":
+		kernel.WriteProblem(w, r, 422, "invalid_fulfillment", "Choose entitlement or payment_only.")
+		return
+	}
+	if request.FulfillmentMode != "entitlement" && (request.EntitlementConfig != nil || request.Features != nil) {
+		kernel.WriteProblem(w, r, 422, "invalid_fulfillment", "Only entitlement products can define access.")
 		return
 	}
 	if request.Name == "" || request.Key == "" {
@@ -134,7 +151,7 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
-	_, err = tx.Exec(r.Context(), `INSERT INTO products (id,application_id,key,name,description,listable,status,metadata,entitlement_config,credit_balance) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, chi.URLParam(r, "application_id"), request.Key, request.Name, description, listable, request.Status, metadata, entitlement, request.CreditBalance)
+	_, err = tx.Exec(r.Context(), `INSERT INTO products (id,application_id,key,name,description,listable,status,metadata,entitlement_config,credit_balance,fulfillment_mode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, chi.URLParam(r, "application_id"), request.Key, request.Name, description, listable, request.Status, metadata, entitlement, request.CreditBalance, request.FulfillmentMode)
 	if err == nil && request.Features != nil {
 		err = insertCatalogFeatureValues(r.Context(), tx, chi.URLParam(r, "application_id"), "product", id.String(), *request.Features)
 	}
@@ -150,7 +167,7 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusInternalServerError, "product_creation_failed", "The product could not be committed.")
 		return
 	}
-	product := map[string]any{"id": id, "key": request.Key, "name": request.Name, "description": description, "listable": listable, "status": request.Status, "metadata": request.Metadata, "entitlement_config": entitlementConfig, "features": catalogFeatureValues(r.Context(), s.app.DB, "product", id.String()), "version": 1}
+	product := map[string]any{"id": id, "key": request.Key, "name": request.Name, "description": description, "listable": listable, "fulfillment_mode": request.FulfillmentMode, "status": request.Status, "metadata": request.Metadata, "entitlement_config": entitlementConfig, "features": catalogFeatureValues(r.Context(), s.app.DB, "product", id.String()), "version": 1}
 	if request.CreditBalance != nil {
 		product["credit_balance"] = request.CreditBalance
 	}
@@ -160,7 +177,7 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listProducts(w http.ResponseWriter, r *http.Request)  { s.products(w, r, false) }
 func (s *Server) publicCatalog(w http.ResponseWriter, r *http.Request) { s.products(w, r, true) }
 func (s *Server) products(w http.ResponseWriter, r *http.Request, public bool) {
-	query := `SELECT p.id,p.key,p.name,p.description,p.listable,p.status,p.metadata,p.entitlement_config,p.version,p.created_at,p.updated_at,p.credit_balance FROM products p WHERE p.application_id=$1`
+	query := `SELECT p.id,p.key,p.name,p.description,p.listable,p.status,p.metadata,p.entitlement_config,p.version,p.created_at,p.updated_at,p.credit_balance,p.fulfillment_mode FROM products p WHERE p.application_id=$1`
 	if public {
 		query += ` AND p.status='active' AND p.listable=true`
 	}
@@ -184,13 +201,13 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request, public bool) {
 	defer rows.Close()
 	items := []map[string]any{}
 	for rows.Next() {
-		var id, key, name, description, status string
+		var id, key, name, description, status, fulfillment string
 		var created, updated time.Time
 		var listable bool
 		var metadata, entitlementConfig, credit []byte
 		var version int64
-		if rows.Scan(&id, &key, &name, &description, &listable, &status, &metadata, &entitlementConfig, &version, &created, &updated, &credit) == nil {
-			product := map[string]any{"id": id, "key": key, "name": name, "description": description, "listable": listable, "status": status, "metadata": decodeMap(metadata), "entitlement_config": decodeMap(entitlementConfig), "version": version, "created_at": created, "updated_at": updated}
+		if rows.Scan(&id, &key, &name, &description, &listable, &status, &metadata, &entitlementConfig, &version, &created, &updated, &credit, &fulfillment) == nil {
+			product := map[string]any{"id": id, "key": key, "name": name, "description": description, "listable": listable, "fulfillment_mode": fulfillment, "status": status, "metadata": decodeMap(metadata), "entitlement_config": decodeMap(entitlementConfig), "version": version, "created_at": created, "updated_at": updated}
 			if len(credit) > 0 {
 				product["credit_balance"] = json.RawMessage(credit)
 			}
@@ -208,18 +225,18 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request, public bool) {
 }
 
 func (s *Server) getProduct(w http.ResponseWriter, r *http.Request) {
-	var id, key, name, description, status string
+	var id, key, name, description, status, fulfillment string
 	var created, updated time.Time
 	var listable bool
 	var metadata, entitlementConfig, credit []byte
 	var version int64
-	err := s.app.DB.QueryRow(r.Context(), `SELECT id,key,name,description,listable,status,metadata,entitlement_config,version,created_at,updated_at,credit_balance FROM products WHERE id=$1 AND application_id=$2`, chi.URLParam(r, "product_id"), chi.URLParam(r, "application_id")).Scan(&id, &key, &name, &description, &listable, &status, &metadata, &entitlementConfig, &version, &created, &updated, &credit)
+	err := s.app.DB.QueryRow(r.Context(), `SELECT id,key,name,description,listable,status,metadata,entitlement_config,version,created_at,updated_at,credit_balance,fulfillment_mode FROM products WHERE id=$1 AND application_id=$2`, chi.URLParam(r, "product_id"), chi.URLParam(r, "application_id")).Scan(&id, &key, &name, &description, &listable, &status, &metadata, &entitlementConfig, &version, &created, &updated, &credit, &fulfillment)
 	if err != nil {
 		kernel.WriteProblem(w, r, 404, "product_not_found", "The product was not found.")
 		return
 	}
 	w.Header().Set("ETag", kernel.ETag(version))
-	product := map[string]any{"id": id, "key": key, "name": name, "description": description, "listable": listable, "status": status, "metadata": decodeMap(metadata), "entitlement_config": decodeMap(entitlementConfig), "features": catalogFeatureValues(r.Context(), s.app.DB, "product", id), "version": version, "prices": s.priceList(r, id, false), "created_at": created, "updated_at": updated}
+	product := map[string]any{"id": id, "key": key, "name": name, "description": description, "listable": listable, "fulfillment_mode": fulfillment, "status": status, "metadata": decodeMap(metadata), "entitlement_config": decodeMap(entitlementConfig), "features": catalogFeatureValues(r.Context(), s.app.DB, "product", id), "version": version, "prices": s.priceList(r, id, false), "created_at": created, "updated_at": updated}
 	if len(credit) > 0 {
 		product["credit_balance"] = json.RawMessage(credit)
 	}
@@ -246,8 +263,13 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rollback(tx, r.Context())
 	var version int64
-	if err := tx.QueryRow(r.Context(), `SELECT version FROM products WHERE id=$1 AND application_id=$2 FOR UPDATE`, chi.URLParam(r, "product_id"), chi.URLParam(r, "application_id")).Scan(&version); err != nil {
+	var fulfillment string
+	if err := tx.QueryRow(r.Context(), `SELECT version,fulfillment_mode FROM products WHERE id=$1 AND application_id=$2 FOR UPDATE`, chi.URLParam(r, "product_id"), chi.URLParam(r, "application_id")).Scan(&version, &fulfillment); err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "product_not_found", "The product was not found.")
+		return
+	}
+	if request.FulfillmentMode != "" && request.FulfillmentMode != fulfillment || fulfillment != "entitlement" && (request.EntitlementConfig != nil || request.Features != nil) {
+		kernel.WriteProblem(w, r, 422, "invalid_fulfillment", "Product fulfillment is immutable. Only entitlement products can define access.")
 		return
 	}
 	if !kernel.CheckIfMatch(w, r, version) {
@@ -363,13 +385,17 @@ func (s *Server) createPrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var entitlement []byte
-	var funding bool
-	if err = tx.QueryRow(r.Context(), `SELECT entitlement_config,credit_balance IS NOT NULL FROM products WHERE id=$1 AND application_id=$2`, chi.URLParam(r, "product_id"), chi.URLParam(r, "application_id")).Scan(&entitlement, &funding); err != nil {
+	var fulfillment string
+	if err = tx.QueryRow(r.Context(), `SELECT entitlement_config,fulfillment_mode FROM products WHERE id=$1 AND application_id=$2`, chi.URLParam(r, "product_id"), chi.URLParam(r, "application_id")).Scan(&entitlement, &fulfillment); err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "product_not_found", "The product was not found.")
 		return
 	}
-	if funding && (request.Mode != "one_time" || request.CaptureMethod != "automatic" || request.AmountMinor <= 0 || boolValue(request.CheckoutConfig["promotion_codes"])) {
+	if fulfillment == "credit_balance" && (request.Mode != "one_time" || request.CaptureMethod != "automatic" || request.AmountMinor <= 0 || boolValue(request.CheckoutConfig["promotion_codes"])) {
 		kernel.WriteProblem(w, r, 422, "invalid_funding_price", "Balance funding requires a positive one-time price with automatic capture and no promotion codes.")
+		return
+	}
+	if fulfillment != "entitlement" && (request.Mode == "local" || request.EntitlementConfig != nil || request.Features != nil || request.ValiditySeconds != nil || request.GraceSeconds != 0) {
+		kernel.WriteProblem(w, r, 422, "invalid_fulfillment", "This product cannot grant access or manually capture a balance top-up.")
 		return
 	}
 	if request.EntitlementConfig != nil {

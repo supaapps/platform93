@@ -14560,6 +14560,7 @@ components:
         - version
       properties:
         credit_balance: {$ref: '#/components/schemas/CreditBalance'}
+        fulfillment_mode: {type: string, enum: [entitlement, payment_only, credit_balance], readOnly: true}
         id:
           $ref: '#/components/schemas/UUID'
         key:
@@ -15124,6 +15125,7 @@ components:
         credit_balance: {$ref: '#/components/schemas/CreditBalance'}
         tax_code: {type: string}
         tax_minor: {type: integer, format: int64}
+        fulfillment_mode: {type: string, enum: [entitlement, payment_only, credit_balance]}
         product_id: {$ref: '#/components/schemas/UUID'}
         price_id: {$ref: '#/components/schemas/UUID'}
         description: {type: string}
@@ -15178,7 +15180,7 @@ components:
         strategy: {$ref: '#/components/schemas/PaymentStrategy'}
         status: {type: string, enum: [open, completed]}
         settlement_status: {type: string, enum: [pending, settled]}
-        fulfillment_status: {type: string, enum: [pending, fulfilled]}
+        fulfillment_status: {type: string, enum: [pending, fulfilled, not_required]}
         settled_attempt_id: {$ref: '#/components/schemas/UUID'}
         fulfillment_source_id: {$ref: '#/components/schemas/UUID'}
         lines: {type: array, items: {$ref: '#/components/schemas/BillingOrderLine'}}
@@ -15397,6 +15399,11 @@ components:
           type: string
         authorization_snapshot_id:
           $ref: '#/components/schemas/UUID'
+        fulfillment_mode: {type: string, enum: [entitlement, payment_only, credit_balance]}
+        fulfillment_eligible: {type: boolean}
+        allow_partial_capture: {type: boolean}
+        fulfillEntitlement: {type: boolean}
+        decision_action: {type: string, enum: [capture, release]}
         authorized_minor:
           type: integer
           format: int64
@@ -20712,6 +20719,11 @@ components:
         - name
       properties:
         credit_balance: {$ref: '#/components/schemas/CreditBalance'}
+        fulfillment_mode:
+          type: string
+          enum: [entitlement, payment_only]
+          default: entitlement
+          description: Immutable. Payment-only services collect funds without granting access.
         key:
           type: string
         name:

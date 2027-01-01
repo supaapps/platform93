@@ -45,7 +45,7 @@ AND (provider_session_id=$3 OR id::text=$4) ORDER BY (provider_session_id=$3) DE
 	var mode, subjectType, subjectID, productID, priceID string
 	var externalReference *string
 	var validity *int64
-	var recharge, manual bool
+	var recharge, manual, eligible bool
 	err = tx.QueryRow(ctx, `WITH changed AS (
 UPDATE checkout_sessions c SET status=$1,provider_session_id=COALESCE(NULLIF($2,''),provider_session_id),updated_at=now()
 WHERE c.id=$3 AND c.application_id=$4 AND c.provider_connection_id=$5
@@ -55,11 +55,13 @@ RETURNING c.application_id,c.order_id,c.subject_type,c.subject_id,c.price_id,c.e
 SELECT CASE WHEN c.order_id IS NULL THEN pr.mode ELSE s.lines#>>'{0,mode}' END,c.subject_type,c.subject_id,
  CASE WHEN c.order_id IS NULL THEN pr.product_id ELSE (s.lines#>>'{0,product_id}')::uuid END,c.price_id,
  CASE WHEN c.order_id IS NULL THEN pr.validity_seconds ELSE (s.lines#>>'{0,validity_seconds}')::bigint END,c.external_reference,
- COALESCE(o.purpose='recharge',false),pr.capture_method='manual'
+ COALESCE(o.purpose='recharge',false),coalesce(o.policy_snapshot->>'capture_method',pr.capture_method)='manual',
+ CASE WHEN c.order_id IS NULL THEN product.fulfillment_mode='entitlement' ELSE public.eligible_entitlement_line(s.lines,c.price_id) END
 FROM changed c JOIN prices pr ON pr.application_id=c.application_id AND pr.id=c.price_id
+JOIN products product ON product.application_id=c.application_id AND product.id=pr.product_id
 LEFT JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id
 LEFT JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id`, status, stringValue(object["id"]), checkoutID, applicationID, connectionID).
-		Scan(&mode, &subjectType, &subjectID, &productID, &priceID, &validity, &externalReference, &recharge, &manual)
+		Scan(&mode, &subjectType, &subjectID, &productID, &priceID, &validity, &externalReference, &recharge, &manual, &eligible)
 	if err == pgx.ErrNoRows {
 		return nil
 	}
@@ -88,14 +90,14 @@ LEFT JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.sn
 	}
 	if paid {
 		fulfillment := ""
-		if mode == "one_time" {
+		if mode == "one_time" && eligible {
 			fulfillment = checkoutID
 		}
 		first, err := billingorder.Observe(ctx, tx, applicationID, connectionID, checkoutID, true, stripeObjectID(object["payment_intent"]), fulfillment)
 		if err != nil {
 			return err
 		}
-		if first && mode == "one_time" {
+		if first && fulfillment != "" {
 			var expires *time.Time
 			if validity != nil {
 				value := s.app.Now().Add(time.Duration(*validity) * time.Second)
@@ -183,21 +185,25 @@ WHERE subscriptions.application_id=EXCLUDED.application_id AND (subscriptions.pr
 	if err == pgx.ErrNoRows {
 		return nil
 	}
+	var eligible bool
 	if err == nil {
-		err = tx.QueryRow(ctx, `SELECT pr.product_id FROM prices pr JOIN products p ON p.application_id=pr.application_id AND p.id=pr.product_id
- WHERE pr.id=$1 AND pr.application_id=$2 AND p.credit_balance IS NULL`, priceID, applicationID).Scan(&productID)
+		err = tx.QueryRow(ctx, `SELECT pr.product_id,p.fulfillment_mode='entitlement' AND pr.mode='recurring'
+ FROM prices pr JOIN products p ON p.application_id=pr.application_id AND p.id=pr.product_id
+ WHERE pr.id=$1 AND pr.application_id=$2 AND p.credit_balance IS NULL`, priceID, applicationID).Scan(&productID, &eligible)
 	}
 	if err != nil {
 		return err
 	}
 	active := status == "active" || status == "trialing" || status == "past_due"
-	if active && checkoutID != "" {
+	if active && checkoutID != "" && eligible {
 		if _, err = billingorder.Observe(ctx, tx, applicationID, connectionID, checkoutID, false, "", subscriptionID); err != nil {
 			return err
 		}
 	}
-	if err = s.upsertProviderGrant(ctx, tx, applicationID, subjectType, subjectID, productID, priceID, "subscription", subscriptionID, externalReference, periodEnd, !active); err != nil {
-		return err
+	if eligible {
+		if err = s.upsertProviderGrant(ctx, tx, applicationID, subjectType, subjectID, productID, priceID, "subscription", subscriptionID, externalReference, periodEnd, !active); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec(ctx, `UPDATE invoices SET subscription_id=$1,
 external_reference=COALESCE(external_reference,$4),updated_at=now()

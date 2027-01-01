@@ -229,9 +229,15 @@ func TestCustomCheckout(t *testing.T) {
 			}
 			order := b.profileCall("GET", "/billing/orders/"+out.OrderID, b.machineToken(), nil, 200)
 			raw, _ := json.Marshal(order)
-			if order["settlement_status"] != "settled" || !strings.Contains(string(raw), "line-one") || len(order["attempts"].([]any)[0].(map[string]any)["payment_ids"].([]any)) != 1 {
+			ids := order["attempts"].([]any)[0].(map[string]any)["payment_ids"].([]any)
+			if order["settlement_status"] != "settled" || order["fulfillment_status"] != "not_required" || order["status"] != "completed" || !strings.Contains(string(raw), "line-one") || len(ids) != 1 {
 				t.Fatal(order)
 			}
+			authorized := paymentTokens(b)("billing/payments/capture", "billing/payments/fulfill")
+			if w := b.jsonCall("/billing/payments/"+ids[0].(string)+"/capture", map[string]any{"reason": "Delivered", "fulfillEntitlement": true}, authorized, "custom-grant"); w.Code != 404 {
+				t.Fatal(w.Code, w.Body)
+			}
+			cardState(t, b, "NOT EXISTS(SELECT FROM entitlement_grants) AND NOT EXISTS(SELECT FROM payment_operations)")
 		})
 	}
 }

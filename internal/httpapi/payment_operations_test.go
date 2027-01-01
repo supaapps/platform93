@@ -86,7 +86,7 @@ func TestPaymentOperationRace(t *testing.T) {
 		b.exec("UPDATE payments SET capture_before=now()-interval '1 minute'")
 		check("capture", body, token, key, 409)
 		b.exec("UPDATE payments SET capture_before=now()+interval '1 hour'")
-		b.exec("UPDATE checkout_sessions SET status='open'")
+		b.exec("UPDATE checkout_sessions SET status='expired'")
 		check("capture", body, token, key, 409)
 		b.exec("UPDATE checkout_sessions SET status='completed'")
 		entered, unblock := make(chan bool, 1), make(chan bool)

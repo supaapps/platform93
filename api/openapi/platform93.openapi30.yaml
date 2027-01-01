@@ -16824,6 +16824,13 @@ components:
       properties:
         credit_balance:
           $ref: '#/components/schemas/CreditBalance'
+        fulfillment_mode:
+          type: string
+          enum:
+            - entitlement
+            - payment_only
+            - credit_balance
+          readOnly: true
         id:
           $ref: '#/components/schemas/UUID'
         key:
@@ -17716,6 +17723,12 @@ components:
         tax_minor:
           type: integer
           format: int64
+        fulfillment_mode:
+          type: string
+          enum:
+            - entitlement
+            - payment_only
+            - credit_balance
         product_id:
           $ref: '#/components/schemas/UUID'
         price_id:
@@ -17864,6 +17877,7 @@ components:
           enum:
             - pending
             - fulfilled
+            - not_required
         settled_attempt_id:
           $ref: '#/components/schemas/UUID'
         fulfillment_source_id:
@@ -18183,6 +18197,23 @@ components:
           type: string
         authorization_snapshot_id:
           $ref: '#/components/schemas/UUID'
+        fulfillment_mode:
+          type: string
+          enum:
+            - entitlement
+            - payment_only
+            - credit_balance
+        fulfillment_eligible:
+          type: boolean
+        allow_partial_capture:
+          type: boolean
+        fulfillEntitlement:
+          type: boolean
+        decision_action:
+          type: string
+          enum:
+            - capture
+            - release
         authorized_minor:
           type: integer
           format: int64
@@ -23677,6 +23708,13 @@ components:
       properties:
         credit_balance:
           $ref: '#/components/schemas/CreditBalance'
+        fulfillment_mode:
+          type: string
+          enum:
+            - entitlement
+            - payment_only
+          default: entitlement
+          description: Immutable. Payment-only services collect funds without granting access.
         key:
           type: string
         name:

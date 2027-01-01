@@ -21,8 +21,7 @@ func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *hol
  AND ($3='release' OR o.settled_attempt_id IS NULL)
  AND p.capture_before>clock_timestamp() AND p.capturable_minor BETWEEN 1 AND p.authorized_minor,false),
  coalesce((o.policy_snapshot->>'allow_partial_capture')::boolean,false),
- coalesce(c.status='completed' AND jsonb_array_length(s.lines)=1 AND s.lines#>>'{0,quantity}'='1'
- AND s.lines#>>'{0,mode}'='one_time' AND s.lines#>>'{0,price_id}'=c.price_id::text
+ coalesce(c.status IN ('open','completed') AND public.eligible_entitlement_line(s.lines,c.price_id)
  AND s.lines#>>'{0,product_id}'=price.product_id::text,false)
  FROM payments p
  JOIN applications app ON app.id=p.application_id AND app.deleted_at IS NULL
@@ -38,6 +37,7 @@ func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *hol
  AND s.source_type='checkout' AND NOT (s.lines->0 ? 'credit_balance')
  AND ($3='release' OR EXISTS(SELECT FROM billing_profiles profile WHERE profile.application_id=s.application_id
  AND profile.id=s.profile_id AND profile.merchant_id=(s.seller->>'merchant_id')::uuid))
+ AND ($3='release' OR NOT EXISTS(SELECT FROM jsonb_array_elements(s.lines) item WHERE item ? 'credit_balance' OR item->>'fulfillment_mode'='credit_balance'))
  AND (s.subject_type,s.subject_id)=(c.subject_type,c.subject_id) AND s.currency=p.currency AND s.total_minor=p.authorized_minor
  JOIN billing_customers b ON b.application_id=p.application_id AND b.id=p.billing_customer_id
  AND b.provider_connection_id=pc.id AND b.provider_customer_id=p.provider_customer_id
