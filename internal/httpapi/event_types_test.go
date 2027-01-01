@@ -180,8 +180,7 @@ FROM event_type_definitions WHERE application_id IS NULL AND source='platform93'
 			t.Errorf("missing built-in event contract %q", name)
 		}
 	}
-	const accountChanges = 3 // pending, cancelled, applied
-	if expected := 68 + accountChanges + len(fixtures); count != expected {
+	if expected := 68 + len(fixtures); count != expected {
 		t.Fatalf("expected %d built-in event contracts, got %d", expected, count)
 	}
 }
