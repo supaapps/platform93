@@ -3520,6 +3520,138 @@ paths:
                 $ref: '#/components/schemas/EntitlementGrantPage'
         '403':
           $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/customers:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: q
+        in: query
+        schema: {type: string, maxLength: 256}
+      - name: cursor
+        in: query
+        schema: {type: string, maxLength: 64}
+    get:
+      operationId: listBillingCustomers
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Requires an organization or installation owner or administrator.
+      responses:
+        '200':
+          description: Billing configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingCustomerPage'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema: {type: string, enum: [user, workspace]}
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    get:
+      operationId: getBillingCustomer
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Requires an organization or installation owner or administrator.
+      responses:
+        '200':
+          description: Billing configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingCustomer'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+    patch:
+      operationId: updateBillingCustomer
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Requires an organization or installation owner or administrator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingCustomerUpdate'
+      responses:
+        '204':
+          description: Saved
+        '409':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/payment-choices:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    get:
+      operationId: getBillingChoicePolicy
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Requires an organization or installation owner or administrator.
+      responses:
+        '200':
+          description: Billing configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingChoicePolicy'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+    put:
+      operationId: updateBillingChoicePolicy
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Requires an organization or installation owner or administrator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingChoicePolicy'
+      responses:
+        '204':
+          description: Saved
+        '409':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/billing/merchants:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -3578,6 +3710,39 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '422':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/ledger:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: subject_type, in: path, required: true, schema: {type: string, enum: [user, workspace]}}
+      - {name: subject_id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      operationId: serviceListLedgerEntries
+      tags: [Billing]
+      summary: Read a subject's ledger and current balances
+      description: Requires a machine client with application billing/read. Filter entries by exact match. Balances reflect the whole selected unit or all units, not the filtered page.
+      parameters:
+        - {name: merchant_id, in: query, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: unit, in: query, schema: {type: string, pattern: '^[A-Z][A-Z0-9_]{0,31}$'}}
+        - {name: kind, in: query, schema: {$ref: '#/components/schemas/LedgerKind'}}
+        - {name: external_reference, in: query, schema: {type: string, minLength: 1}}
+        - {name: entry_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: order_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: attempt_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: cursor, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Newest entries first and current balances in exact integer strings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPage'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
           $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing:
     parameters:
@@ -12797,6 +12962,52 @@ components:
           type: string
           minLength: 10
           maxLength: 512
+    LedgerKind:
+      type: string
+      enum: [reservation, charge, payment, original_payment_refund, postpaid_waiver, reversal]
+    LedgerEntry:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, kind, unit, from_account, to_account, amount, external_reference, actor_type, actor_id, reason, event_id]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+        kind: {$ref: '#/components/schemas/LedgerKind'}
+        unit: {type: string}
+        from_account: {type: string}
+        to_account: {type: string}
+        amount: {type: string, pattern: '^[1-9][0-9]*$'}
+        original_id: {$ref: '#/components/schemas/UUID'}
+        order_id: {$ref: '#/components/schemas/UUID'}
+        attempt_id: {$ref: '#/components/schemas/UUID'}
+        external_reference: {type: string}
+        actor_type: {type: string}
+        actor_id: {type: string}
+        reason: {type: string}
+        event_id: {$ref: '#/components/schemas/UUID'}
+    LedgerTotals:
+      type: object
+      additionalProperties: false
+      required: [unit, available, reserved, posted, postpaid_available, postpaid_reserved, postpaid_posted, accounts]
+      properties:
+        unit: {type: string}
+        available: {type: string}
+        reserved: {type: string}
+        posted: {type: string, description: Available plus reserved prepaid funds.}
+        postpaid_available: {type: string}
+        postpaid_reserved: {type: string}
+        postpaid_posted: {type: string, description: Net postpaid balance excluding movements between available and reserved.}
+        accounts:
+          type: object
+          additionalProperties: {type: string}
+    LedgerPage:
+      type: object
+      additionalProperties: false
+      required: [items, totals, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/LedgerEntry'}}
+        totals: {type: array, items: {$ref: '#/components/schemas/LedgerTotals'}}
+        next_cursor: {type: [string, 'null']}
     SubjectBillingSummary:
       type: object
       additionalProperties: false
@@ -13194,6 +13405,112 @@ components:
         accounting_reference:
           type: string
           maxLength: 200
+    PaymentStrategy:
+      type: string
+      enum: [direct, prepaid, postpaid]
+      description: Postpaid requires independent active approval and is currently rejected.
+    EffectivePaymentOptions:
+      type: object
+      additionalProperties: false
+      required: [default_strategy, choices, checkout_available]
+      properties:
+        default_strategy:
+          $ref: '#/components/schemas/PaymentStrategy'
+        choices:
+          type: array
+          description: Explicitly permitted and implemented full-order routes only. Empty when choice is disabled.
+          items:
+            $ref: '#/components/schemas/PaymentStrategy'
+        checkout_available: {type: boolean}
+    BillingChoicePolicy:
+      type: object
+      additionalProperties: false
+      required: [version, allowlist]
+      properties:
+        version: {type: integer, format: int64, minimum: 0}
+        allowlist:
+          description: Empty disables customer choice. Does not change any account default.
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PaymentStrategy'
+    CustomerPostalAddress:
+      type: object
+      additionalProperties: false
+      required: [line1, city, postal_code, country_code]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        version: {type: integer, format: int64, minimum: 1}
+        name: {type: string, maxLength: 200}
+        line1: {type: string, minLength: 1, maxLength: 200}
+        line2: {type: string, maxLength: 200}
+        city: {type: string, minLength: 1, maxLength: 200}
+        postal_code: {type: string, minLength: 1, maxLength: 200}
+        region: {type: string, maxLength: 200, description: Required for US and CA and AU.}
+        country_code: {type: string, pattern: '^[A-Z]{2}$'}
+    BillingCustomerUpdate:
+      type: object
+      additionalProperties: false
+      description: Version zero creates a missing profile. Send contact fields together and both strategy fields together. Include address ID and version for replacements.
+      required: [version]
+      properties:
+        version: {type: integer, format: int64, minimum: 0}
+        default_strategy:
+          $ref: '#/components/schemas/PaymentStrategy'
+        permitted_strategies:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PaymentStrategy'
+        address:
+          $ref: '#/components/schemas/CustomerPostalAddress'
+        customer_type: {type: string, enum: [individual, business]}
+        legal_name: {type: string, maxLength: 200}
+        contact_name: {type: string, maxLength: 200}
+        billing_email: {type: string, format: email}
+        merchant_id:
+          $ref: '#/components/schemas/UUID'
+        accounting_reference: {type: string, maxLength: 200}
+    BillingCustomer:
+      type: object
+      additionalProperties: false
+      required: [subject_type, subject_id, name, version, default_strategy, permitted_strategies]
+      properties:
+        version: {type: integer, format: int64, minimum: 0}
+        default_strategy:
+          $ref: '#/components/schemas/PaymentStrategy'
+        permitted_strategies:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PaymentStrategy'
+        subject_type: {type: string, enum: [user, workspace]}
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        name: {type: string}
+        email: {type: [string, 'null']}
+        customer_type: {type: [string, 'null']}
+        legal_name: {type: [string, 'null']}
+        contact_name: {type: [string, 'null']}
+        billing_email: {type: [string, 'null']}
+        merchant_id: {type: [string, 'null'], format: uuid}
+        accounting_reference: {type: [string, 'null']}
+        masked_tax_id: {type: [string, 'null']}
+        address:
+          $ref: '#/components/schemas/CustomerPostalAddress'
+    BillingCustomerPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillingCustomer'
+        next_cursor: {type: [string, 'null']}
     BillingProfile:
       type: object
       required:
@@ -13249,6 +13566,8 @@ components:
           format: uuid
         accounting_reference:
           type: [string, 'null']
+        payment_options:
+          $ref: '#/components/schemas/EffectivePaymentOptions'
         default_address_id:
           type:
             - string

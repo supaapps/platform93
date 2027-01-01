@@ -213,7 +213,7 @@ export class ApplicationClient {
   resendWorkspaceInvitation(workspaceId: string, invitationId: string) { return this.client.request<Invitation>("POST", this.path(`/workspaces/${encodeURIComponent(workspaceId)}/invitations/${encodeURIComponent(invitationId)}/resend`)); }
   revokeWorkspaceInvitation(workspaceId: string, invitationId: string) { return this.client.request<void>("DELETE", this.path(`/workspaces/${encodeURIComponent(workspaceId)}/invitations/${encodeURIComponent(invitationId)}`)); }
   getBillingProfile(workspaceId?: string) { return this.client.request<BillingProfile>("GET", this.path(workspaceId ? `/workspaces/${encodeURIComponent(workspaceId)}/billing-profile` : "/me/billing-profile")); }
-  updateBillingProfile(input: Partial<BillingProfile> & { version: number }, workspaceId?: string) { return this.client.request<void>("PATCH", this.path(workspaceId ? `/workspaces/${encodeURIComponent(workspaceId)}/billing-profile` : "/me/billing-profile"), input); }
+  updateBillingProfile(input: Partial<Omit<BillingProfile, "payment_options">> & { version: number }, workspaceId?: string) { return this.client.request<void>("PATCH", this.path(workspaceId ? `/workspaces/${encodeURIComponent(workspaceId)}/billing-profile` : "/me/billing-profile"), input); }
   listAddresses(workspaceId?: string) { return this.client.request<Page<BillingAddress>>("GET", this.path(workspaceId ? `/workspaces/${encodeURIComponent(workspaceId)}/addresses` : "/me/addresses")); }
   createAddress(input: Omit<BillingAddress, "id" | "version">, workspaceId?: string) { return this.client.request<{ id: string; active: boolean }>("POST", this.path(workspaceId ? `/workspaces/${encodeURIComponent(workspaceId)}/addresses` : "/me/addresses"), input); }
   listEntitlements(workspaceId?: string) { return this.client.request<EffectiveEntitlements>("GET", this.path(`/me/entitlements${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`)); }
@@ -297,6 +297,7 @@ export type CheckoutSession = { id: string; status: string; checkout_uri: string
 export type LocalEntitlementRequest = { id: string; status: string; external_reference?: string | null; product_snapshot: Record<string, unknown>; price_snapshot: Record<string, unknown>; feature_snapshot: Record<string, unknown>; address_snapshot: Record<string, unknown> | null; history?: Array<Record<string, unknown>> };
 export type EffectiveEntitlements = { effective: Record<string, boolean | number | unknown>; provenance: Record<string, Array<Record<string, unknown>>>; sources: Array<Record<string, unknown>> };
 export type BillingProfile = {
+  payment_options?: import("./generated/types.gen.js").EffectivePaymentOptions;
   id: string; subject_type: "user" | "workspace"; subject_id: string; name: string; email: string | null; tax_id: string | null; version: number;
   customer_type?: "individual" | "business" | null;
   legal_name?: string | null;

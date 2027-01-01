@@ -111,15 +111,22 @@ type EntitlementGrant struct {
 	ExternalReference *string         `json:"external_reference"`
 }
 
+type EffectivePaymentOptions struct {
+	DefaultStrategy   string   `json:"default_strategy"`
+	Choices           []string `json:"choices"`
+	CheckoutAvailable bool     `json:"checkout_available"`
+}
+
 type BillingProfile struct {
-	ID               string  `json:"id"`
-	SubjectType      string  `json:"subject_type"`
-	SubjectID        string  `json:"subject_id"`
-	Name             *string `json:"name"`
-	Email            *string `json:"email"`
-	TaxID            *string `json:"tax_id"`
-	DefaultAddressID *string `json:"default_address_id"`
-	Version          int64   `json:"version"`
+	PaymentOptions   *EffectivePaymentOptions `json:"payment_options,omitempty"`
+	ID               string                   `json:"id"`
+	SubjectType      string                   `json:"subject_type"`
+	SubjectID        string                   `json:"subject_id"`
+	Name             *string                  `json:"name"`
+	Email            *string                  `json:"email"`
+	TaxID            *string                  `json:"tax_id"`
+	DefaultAddressID *string                  `json:"default_address_id"`
+	Version          int64                    `json:"version"`
 }
 
 type Subscription struct {

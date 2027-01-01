@@ -289,6 +289,12 @@ func upgradedBillingFixture(t *testing.T) (*billingReviewFixture, string) {
 	if err = goose.Up(db, "."); err != nil {
 		t.Fatal(err)
 	}
+	// Down/Up recreates tables. Reapply the same runtime grants as deployment.
+	if b.httpApp.DB.Pool != b.app.DB.Pool {
+		if err = database.GrantRuntime(t.Context(), b.app.DB.Config().ConnString(), b.httpApp.DB.Config().ConnConfig.User); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return b, id
 }
 

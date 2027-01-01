@@ -79,6 +79,7 @@ func (r *Runner) RunWorker(ctx context.Context) error {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &deliverySweepWorker{runner: r})
 	river.AddWorker(workers, &billingReconciliationWorker{runner: r})
+	river.AddWorker(workers, &holdExpiryWorker{runner: r})
 	river.AddWorker(workers, &storageSweepWorker{runner: r})
 	river.AddWorker(workers, &lifecycleSweepWorker{runner: r})
 	river.AddWorker(workers, &appleRevocationWorker{runner: r})
@@ -90,6 +91,7 @@ func (r *Runner) RunWorker(ctx context.Context) error {
 		JobTimeout:      2 * time.Minute,
 		SoftStopTimeout: 30 * time.Second,
 		PeriodicJobs: []*river.PeriodicJob{
+			holdExpirySchedule(),
 			river.NewPeriodicJob(river.PeriodicInterval(time.Second), func() (river.JobArgs, *river.InsertOpts) {
 				return deliverySweepArgs{}, nil
 			}, &river.PeriodicJobOpts{ID: "platform93-delivery-sweep", RunOnStart: true}),

@@ -23,8 +23,12 @@ func (s *Server) guardRecurringCheckout(w http.ResponseWriter, r *http.Request, 
 	}
 	app := chi.URLParam(r, "application_id")
 	var locked bool
-	if err = tx.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, app+":"+subjectType+":"+subjectID).Scan(&locked); err != nil || !locked {
+	if err = tx.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, billingLockKey(app, subjectType, subjectID)).Scan(&locked); err != nil || !locked {
 		return fail(409, "billing_operation_in_progress", "Another billing operation is in progress. Retry shortly.")
+	}
+	if !directCheckoutAllowed(w, r, tx, subjectType, subjectID) {
+		_ = tx.Rollback(context.Background())
+		return nil, false
 	}
 	var available, cancelling bool
 	err = tx.QueryRow(r.Context(), `SELECT

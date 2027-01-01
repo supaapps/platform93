@@ -137,7 +137,14 @@ class EntitlementPage(TypedDict):
     next_cursor: str | None
 
 
+class EffectivePaymentOptions(TypedDict):
+    default_strategy: str
+    choices: list[str]
+    checkout_available: bool
+
+
 class BillingProfile(TypedDict):
+    payment_options: NotRequired[EffectivePaymentOptions]
     id: str
     subject_type: str
     subject_id: str

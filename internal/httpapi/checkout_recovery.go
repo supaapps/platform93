@@ -41,7 +41,7 @@ func (s *Server) persistCheckoutRequest(ctx context.Context, app, subjectType, s
 	}
 	defer tx.Rollback(context.Background())
 	var locked bool
-	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, app+":"+subjectType+":"+subject).Scan(&locked); err != nil || !locked {
+	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, billingLockKey(app, subjectType, subject)).Scan(&locked); err != nil || !locked {
 		return fmt.Errorf("billing operation in progress")
 	}
 	data, err := json.Marshal(form)

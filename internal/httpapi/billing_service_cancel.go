@@ -48,7 +48,7 @@ func (s *Server) serviceCancelSubjectBilling(w http.ResponseWriter, r *http.Requ
 	}
 	defer tx.Rollback(context.Background())
 	var locked, exists bool
-	err = tx.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)),EXISTS(SELECT 1 FROM workspaces WHERE id=$2 AND application_id=$3)`, app+":workspace:"+subject, subject, app).Scan(&locked, &exists)
+	err = tx.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)),EXISTS(SELECT 1 FROM workspaces WHERE id=$2 AND application_id=$3)`, billingLockKey(app, "workspace", subject), subject, app).Scan(&locked, &exists)
 	if err != nil || !locked {
 		kernel.WriteProblem(w, r, 409, "billing_operation_in_progress", "Another billing operation is in progress. Retry shortly.")
 		return

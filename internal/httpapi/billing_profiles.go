@@ -104,6 +104,11 @@ func (s *Server) readBillingProfile(ctx context.Context, app, id string) (json.R
 	err := s.app.DB.QueryRow(ctx, `SELECT row_to_json(profile) FROM (
 SELECT p.id,p.subject_type,p.subject_id,p.name,p.email,p.tax_id,p.version,p.customer_type,
        p.legal_name,p.contact_name,p.billing_email,p.locale,p.tax_ids,p.merchant_id,p.accounting_reference,
+       jsonb_build_object('default_strategy',p.default_strategy,
+         'checkout_available',p.default_strategy='direct',
+         'choices',CASE WHEN p.default_strategy='direct' AND 'direct'=ANY(p.permitted_strategies)
+           AND EXISTS(SELECT FROM billing_choice_policies c WHERE c.application_id=p.application_id AND 'direct'=ANY(c.allowlist))
+           THEN ARRAY['direct'] ELSE ARRAY[]::text[] END) AS payment_options,
        (SELECT a.id FROM addresses a WHERE a.application_id=p.application_id AND a.billing_profile_id=p.id AND a.is_active LIMIT 1) AS default_address_id
 FROM billing_profiles p WHERE p.application_id=$1 AND p.id=$2) profile`, app, id).Scan(&profile)
 	return profile, err

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/supaapps/platform93/internal/billingsnapshot"
 	"github.com/supaapps/platform93/internal/kernel"
 )
 
@@ -27,11 +28,23 @@ WHERE pr.id=$1 AND pr.application_id=$2 AND pr.active=true AND p.status='active'
 	if err != nil {
 		return "", err
 	}
+	return s.stripePriceForLine(ctx, applicationID, connectionID, secret, version, billingsnapshot.Line{
+		ProductID: productID, ProductName: productName, Description: productDescription, PriceKey: priceKey, PriceID: priceID,
+		Mode: mode, UnitAmountMinor: amount, Currency: currency, TaxBehavior: taxBehavior, Interval: interval, IntervalCount: intervalCount,
+	})
+}
+
+func (s *Server) stripePriceForLine(ctx context.Context, applicationID, connectionID, secret, version string, line billingsnapshot.Line) (string, error) {
+	productID, priceID := line.ProductID, line.PriceID
+	if mapped := s.providerMapping(ctx, connectionID, "price", priceID); mapped != "" {
+		return mapped, nil
+	}
+	var err error
 	providerProductID := s.providerMapping(ctx, connectionID, "product", productID)
 	if providerProductID == "" {
 		form := url.Values{
-			"name":                                {productName},
-			"description":                         {productDescription},
+			"name":                                {line.ProductName},
+			"description":                         {line.Description},
 			"metadata[platform93_application_id]": {applicationID},
 			"metadata[platform93_product_id]":     {productID},
 		}
@@ -56,18 +69,18 @@ WHERE pr.id=$1 AND pr.application_id=$2 AND pr.active=true AND p.status='active'
 	}
 	form := url.Values{
 		"product":                             {providerProductID},
-		"currency":                            {strings.ToLower(currency)},
-		"unit_amount":                         {strconv.FormatInt(amount, 10)},
-		"tax_behavior":                        {taxBehavior},
+		"currency":                            {strings.ToLower(line.Currency)},
+		"unit_amount":                         {strconv.FormatInt(line.UnitAmountMinor, 10)},
+		"tax_behavior":                        {line.TaxBehavior},
 		"lookup_key":                          {"platform93_" + strings.ReplaceAll(priceID, "-", "")},
 		"metadata[platform93_application_id]": {applicationID},
 		"metadata[platform93_price_id]":       {priceID},
-		"metadata[platform93_price_key]":      {priceKey},
+		"metadata[platform93_price_key]":      {line.PriceKey},
 	}
-	if mode == "recurring" && interval != nil {
-		form.Set("recurring[interval]", *interval)
-		if intervalCount != nil {
-			form.Set("recurring[interval_count]", strconv.Itoa(*intervalCount))
+	if line.Mode == "recurring" && line.Interval != nil {
+		form.Set("recurring[interval]", *line.Interval)
+		if line.IntervalCount != nil {
+			form.Set("recurring[interval_count]", strconv.Itoa(*line.IntervalCount))
 		}
 	}
 	body, err := stripeRequest(ctx, http.MethodPost, "https://api.stripe.com/v1/prices", secret, version,

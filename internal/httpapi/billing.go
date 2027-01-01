@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/supaapps/platform93/internal/billingsnapshot"
 	"github.com/supaapps/platform93/internal/kernel"
 )
 
@@ -187,20 +188,26 @@ func (s *Server) createCheckoutSession(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_external_reference", "External reference must contain between 1 and 255 characters.")
 		return
 	}
+	// Check before recovery can contact the provider. The reservation
+	// transaction repeats this check under lock.
+	if !directCheckoutAllowed(w, r, s.app.DB, request.SubjectType, request.SubjectID) {
+		return
+	}
 	if !s.billingRedirectAllowed(r, request.SuccessURI) || !s.billingRedirectAllowed(r, request.CancelURI) {
 		kernel.WriteProblem(w, r, 422, "redirect_not_allowed", "Checkout redirects must exactly match an enabled client redirect URI.")
 		return
 	}
 	var mode, currency, secretCipher, apiVersion, providerConnectionID, productID string
 	var checkoutConfig []byte
-	err = s.app.DB.QueryRow(r.Context(), `SELECT pr.mode,pr.currency,pr.checkout_config,pc.secret_ciphertext,pc.api_version,pc.id,pr.product_id
+	var amount int64
+	err = s.app.DB.QueryRow(r.Context(), `SELECT pr.mode,pr.currency,pr.checkout_config,pc.secret_ciphertext,pc.api_version,pc.id,pr.amount_minor,pr.product_id
 FROM prices pr JOIN products p ON p.id=pr.product_id JOIN applications a ON a.id=pr.application_id
 JOIN LATERAL (SELECT candidate.* FROM provider_connections candidate WHERE candidate.provider='stripe' AND candidate.status='active'
 AND ($2='' OR candidate.id::text=$2) AND (candidate.application_id=pr.application_id OR
 (candidate.application_id IS NULL AND candidate.organization_id=a.organization_id AND candidate.inheritable) OR
 (candidate.application_id IS NULL AND candidate.organization_id IS NULL AND candidate.inheritable))
 ORDER BY CASE WHEN candidate.application_id IS NOT NULL THEN 0 WHEN candidate.organization_id IS NOT NULL THEN 1 ELSE 2 END,candidate.created_at DESC LIMIT 1) pc ON true
-WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') AND pr.active=true AND p.status='active'`, request.PriceID, request.ProviderID, chi.URLParam(r, "application_id")).Scan(&mode, &currency, &checkoutConfig, &secretCipher, &apiVersion, &providerConnectionID, &productID)
+WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') AND pr.active=true AND p.status='active'`, request.PriceID, request.ProviderID, chi.URLParam(r, "application_id")).Scan(&mode, &currency, &checkoutConfig, &secretCipher, &apiVersion, &providerConnectionID, &amount, &productID)
 	if err != nil {
 		kernel.WriteProblem(w, r, 422, "checkout_unavailable", "The selected price or provider is unavailable.")
 		return
@@ -233,6 +240,22 @@ WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') 
 	policyJSON, _ := json.Marshal(policy)
 	sessionID := kernel.NewID()
 	_, err = tx.Exec(r.Context(), `INSERT INTO checkout_sessions (id,application_id,subject_type,subject_id,price_id,provider_connection_id,payment_methods,policy_snapshot,success_uri,cancel_uri,external_reference,request_key,request_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13)`, sessionID, chi.URLParam(r, "application_id"), request.SubjectType, request.SubjectID, request.PriceID, providerConnectionID, request.PaymentMethods, policyJSON, request.SuccessURI, request.CancelURI, request.ExternalReference, requestKey, requestHash)
+	var snapshot billingsnapshot.Snapshot
+	appID := chi.URLParam(r, "application_id")
+	if err == nil {
+		_, err = s.ensureBillingProfile(r.Context(), tx, appID, request.SubjectType, request.SubjectID)
+	}
+	if err == nil {
+		snapshot, err = billingsnapshot.Capture(r.Context(), tx, billingsnapshot.Obligation{
+			ApplicationID: appID, SubjectType: request.SubjectType, SubjectID: request.SubjectID,
+			SourceType: "checkout", SourceID: sessionID.String(), ExternalReference: request.ExternalReference,
+			Currency: currency, TotalMinor: amount,
+			Lines: []billingsnapshot.Line{{ProductID: productID, PriceID: request.PriceID, Quantity: 1, Unit: "item", Reference: request.ExternalReference}},
+		})
+		if err == nil && snapshot.Lines[0].Mode != mode {
+			err = fmt.Errorf("checkout mode changed")
+		}
+	}
 	if err == nil {
 		err = tx.Commit(r.Context())
 	}
@@ -246,13 +269,13 @@ WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') 
 		kernel.WriteProblem(w, r, 500, "provider_secret_unavailable", "The billing provider cannot be used.")
 		return
 	}
-	providerPriceID, err := s.ensureStripePrice(r.Context(), chi.URLParam(r, "application_id"), providerConnectionID, request.PriceID, string(secret), apiVersion)
+	providerPriceID, err := s.stripePriceForLine(r.Context(), appID, providerConnectionID, string(secret), apiVersion, snapshot.Lines[0])
 	if err != nil {
 		_, _ = s.app.DB.Exec(r.Context(), "UPDATE checkout_sessions SET status='failed',updated_at=now() WHERE id=$1", sessionID)
 		kernel.WriteProblem(w, r, http.StatusBadGateway, "provider_catalog_failed", "The provider product and price could not be prepared.")
 		return
 	}
-	customerID, err := s.ensureStripeCustomer(r.Context(), chi.URLParam(r, "application_id"), providerConnectionID, request.SubjectType, request.SubjectID, string(secret), apiVersion)
+	customerID, err := s.stripeCustomer(r.Context(), appID, providerConnectionID, request.SubjectType, request.SubjectID, string(secret), apiVersion, &snapshot.Customer)
 	if err != nil {
 		_, _ = s.app.DB.Exec(r.Context(), "UPDATE checkout_sessions SET status='failed',updated_at=now() WHERE id=$1", sessionID)
 		kernel.WriteProblem(w, r, http.StatusBadGateway, "provider_customer_failed", "The billing customer could not be prepared.")
@@ -441,6 +464,10 @@ UNION ALL SELECT application_id,8 FROM checkout_sessions WHERE provider_connecti
 }
 
 func (s *Server) ensureStripeCustomer(ctx context.Context, applicationID, providerConnectionID, subjectType, subjectID, secret, apiVersion string) (string, error) {
+	return s.stripeCustomer(ctx, applicationID, providerConnectionID, subjectType, subjectID, secret, apiVersion, nil)
+}
+
+func (s *Server) stripeCustomer(ctx context.Context, applicationID, providerConnectionID, subjectType, subjectID, secret, apiVersion string, customerData *billingsnapshot.Customer) (string, error) {
 	var providerCustomerID *string
 	err := s.app.DB.QueryRow(ctx, `SELECT provider_customer_id FROM billing_customers
 WHERE provider_connection_id=$1 AND subject_type=$2 AND subject_id=$3 AND application_id=$4`, providerConnectionID, subjectType, subjectID, applicationID).Scan(&providerCustomerID)
@@ -451,34 +478,32 @@ WHERE provider_connection_id=$1 AND subject_type=$2 AND subject_id=$3 AND applic
 	form.Set("metadata[platform93_application_id]", applicationID)
 	form.Set("metadata[platform93_subject_type]", subjectType)
 	form.Set("metadata[platform93_subject_id]", subjectID)
-	profileID, err := s.ensureBillingProfile(ctx, s.app.DB, applicationID, subjectType, subjectID)
-	if err != nil {
-		return "", err
+	if customerData == nil {
+		profileID, err := s.ensureBillingProfile(ctx, s.app.DB, applicationID, subjectType, subjectID)
+		if err != nil {
+			return "", err
+		}
+		customerData = &billingsnapshot.Customer{}
+		err = s.app.DB.QueryRow(ctx, `SELECT COALESCE(b.legal_name,b.name),COALESCE(b.billing_email,b.email,''),to_jsonb(a)
+FROM billing_profiles b LEFT JOIN addresses a ON a.application_id=b.application_id AND a.billing_profile_id=b.id AND a.is_active
+WHERE b.id=$1 AND b.application_id=$2`, profileID, applicationID).Scan(&customerData.Name, &customerData.Email, &customerData.Address)
+		if err != nil {
+			return "", err
+		}
 	}
-	var email, name string
-	var taxID *string
-	if err = s.app.DB.QueryRow(ctx, `SELECT COALESCE(legal_name,name),COALESCE(billing_email,email,''),tax_id FROM billing_profiles WHERE id=$1`, profileID).Scan(&name, &email, &taxID); err != nil {
-		return "", err
-	}
-	var addressSnapshot []byte
+	name, email, addressSnapshot := customerData.Name, customerData.Email, customerData.Address
 	if email != "" {
 		form.Set("email", email)
 	}
 	if name != "" {
 		form.Set("name", name)
 	}
-	if taxID != nil && *taxID != "" {
-		form.Set("metadata[platform93_tax_id]", *taxID)
-	}
-	var line1, line2, city, region, postal, country string
-	if s.app.DB.QueryRow(ctx, `SELECT a.line1,a.line2,a.city,a.region,a.postal_code,a.country_code,to_jsonb(a)
-FROM addresses a WHERE a.application_id=$1 AND a.billing_profile_id=$2 AND a.is_active=true`, applicationID, profileID).Scan(&line1, &line2, &city, &region, &postal, &country, &addressSnapshot) == nil {
-		form.Set("address[line1]", line1)
-		form.Set("address[line2]", line2)
-		form.Set("address[city]", city)
-		form.Set("address[state]", region)
-		form.Set("address[postal_code]", postal)
-		form.Set("address[country]", country)
+	if len(addressSnapshot) > 0 {
+		address := decodeMap(addressSnapshot)
+		for field, key := range map[string]string{"line1": "line1", "line2": "line2", "city": "city", "state": "region", "postal_code": "postal_code", "country": "country_code"} {
+			value, _ := address[key].(string)
+			form.Set("address["+field+"]", value)
+		}
 	}
 	response, err := stripeRequest(ctx, "POST", "https://api.stripe.com/v1/customers", secret, apiVersion, "platform93-customer-"+providerConnectionID+"-"+subjectType+"-"+subjectID, form)
 	if err != nil {

@@ -76,3 +76,7 @@ Use separate operations and distinct versioned event types for incompatible
 semantics; do not extend legacy enums. Add a dedicated behavioral probe when
 introducing a new strategy or event. Static comparison cannot prove which
 event a future operation emits.
+
+The candidate also runs HTTP integration tests named `Test*PublishedSDK*`
+against the isolated 0.9.1 installation. This covers explicit policy denials
+separately from unchanged legacy defaults. Skipped probes fail the job.

@@ -958,6 +958,51 @@ export type ResolveCheckoutNotCreated = {
     reason: string;
 };
 
+export type LedgerKind = 'reservation' | 'charge' | 'payment' | 'original_payment_refund' | 'postpaid_waiver' | 'reversal';
+
+export type LedgerEntry = {
+    id: Uuid;
+    created_at: string;
+    kind: LedgerKind;
+    unit: string;
+    from_account: string;
+    to_account: string;
+    amount: string;
+    original_id?: Uuid;
+    order_id?: Uuid;
+    attempt_id?: Uuid;
+    external_reference: string;
+    actor_type: string;
+    actor_id: string;
+    reason: string;
+    event_id: Uuid;
+};
+
+export type LedgerTotals = {
+    unit: string;
+    available: string;
+    reserved: string;
+    /**
+     * Available plus reserved prepaid funds.
+     */
+    posted: string;
+    postpaid_available: string;
+    postpaid_reserved: string;
+    /**
+     * Net postpaid balance excluding movements between available and reserved.
+     */
+    postpaid_posted: string;
+    accounts: {
+        [key: string]: string;
+    };
+};
+
+export type LedgerPage = {
+    items: Array<LedgerEntry>;
+    totals: Array<LedgerTotals>;
+    next_cursor: string | null;
+};
+
 export type SubjectBillingSummary = {
     subject_type: 'user' | 'workspace';
     subject_id: Uuid;
@@ -1099,6 +1144,82 @@ export type BindBillingMerchant = {
     accounting_reference?: string;
 };
 
+/**
+ * Postpaid requires independent active approval and is currently rejected.
+ */
+export type PaymentStrategy = 'direct' | 'prepaid' | 'postpaid';
+
+export type EffectivePaymentOptions = {
+    default_strategy: PaymentStrategy;
+    /**
+     * Explicitly permitted and implemented full-order routes only. Empty when choice is disabled.
+     */
+    choices: Array<PaymentStrategy>;
+    checkout_available: boolean;
+};
+
+export type BillingChoicePolicy = {
+    version: number;
+    /**
+     * Empty disables customer choice. Does not change any account default.
+     */
+    allowlist: Array<PaymentStrategy>;
+};
+
+export type CustomerPostalAddress = {
+    id?: Uuid;
+    version?: number;
+    name?: string;
+    line1: string;
+    line2?: string;
+    city: string;
+    postal_code: string;
+    /**
+     * Required for US and CA and AU.
+     */
+    region?: string;
+    country_code: string;
+};
+
+/**
+ * Version zero creates a missing profile. Send contact fields together and both strategy fields together. Include address ID and version for replacements.
+ */
+export type BillingCustomerUpdate = {
+    version: number;
+    default_strategy?: PaymentStrategy;
+    permitted_strategies?: Array<PaymentStrategy>;
+    address?: CustomerPostalAddress;
+    customer_type?: 'individual' | 'business';
+    legal_name?: string;
+    contact_name?: string;
+    billing_email?: string;
+    merchant_id?: Uuid;
+    accounting_reference?: string;
+};
+
+export type BillingCustomer = {
+    version: number;
+    default_strategy: PaymentStrategy;
+    permitted_strategies: Array<PaymentStrategy>;
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    name: string;
+    email?: string | null;
+    customer_type?: string | null;
+    legal_name?: string | null;
+    contact_name?: string | null;
+    billing_email?: string | null;
+    merchant_id?: string | null;
+    accounting_reference?: string | null;
+    masked_tax_id?: string | null;
+    address?: CustomerPostalAddress;
+};
+
+export type BillingCustomerPage = {
+    items: Array<BillingCustomer>;
+    next_cursor: string | null;
+};
+
 export type BillingProfile = {
     id: Uuid;
     subject_type: 'user' | 'workspace';
@@ -1117,6 +1238,7 @@ export type BillingProfile = {
     tax_ids?: Array<BillingTaxId>;
     merchant_id?: string | null;
     accounting_reference?: string | null;
+    payment_options?: EffectivePaymentOptions;
     default_address_id?: string | null;
     version: number;
     created_at?: string;
@@ -7867,6 +7989,196 @@ export type ServiceGetSubjectEntitlementsResponses = {
 
 export type ServiceGetSubjectEntitlementsResponse = ServiceGetSubjectEntitlementsResponses[keyof ServiceGetSubjectEntitlementsResponses];
 
+export type ListBillingCustomersData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: {
+        q?: string;
+        cursor?: string;
+    };
+    url: '/v1/control/applications/{application_id}/billing/customers';
+};
+
+export type ListBillingCustomersErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type ListBillingCustomersError = ListBillingCustomersErrors[keyof ListBillingCustomersErrors];
+
+export type ListBillingCustomersResponses = {
+    /**
+     * Billing configuration
+     */
+    200: BillingCustomerPage;
+};
+
+export type ListBillingCustomersResponse = ListBillingCustomersResponses[keyof ListBillingCustomersResponses];
+
+export type GetBillingCustomerData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}';
+};
+
+export type GetBillingCustomerErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type GetBillingCustomerError = GetBillingCustomerErrors[keyof GetBillingCustomerErrors];
+
+export type GetBillingCustomerResponses = {
+    /**
+     * Billing configuration
+     */
+    200: BillingCustomer;
+};
+
+export type GetBillingCustomerResponse = GetBillingCustomerResponses[keyof GetBillingCustomerResponses];
+
+export type UpdateBillingCustomerData = {
+    body: BillingCustomerUpdate;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}';
+};
+
+export type UpdateBillingCustomerErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type UpdateBillingCustomerError = UpdateBillingCustomerErrors[keyof UpdateBillingCustomerErrors];
+
+export type UpdateBillingCustomerResponses = {
+    /**
+     * Saved
+     */
+    204: void;
+};
+
+export type UpdateBillingCustomerResponse = UpdateBillingCustomerResponses[keyof UpdateBillingCustomerResponses];
+
+export type GetBillingChoicePolicyData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/payment-choices';
+};
+
+export type GetBillingChoicePolicyErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type GetBillingChoicePolicyError = GetBillingChoicePolicyErrors[keyof GetBillingChoicePolicyErrors];
+
+export type GetBillingChoicePolicyResponses = {
+    /**
+     * Billing configuration
+     */
+    200: BillingChoicePolicy;
+};
+
+export type GetBillingChoicePolicyResponse = GetBillingChoicePolicyResponses[keyof GetBillingChoicePolicyResponses];
+
+export type UpdateBillingChoicePolicyData = {
+    body: BillingChoicePolicy;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/payment-choices';
+};
+
+export type UpdateBillingChoicePolicyErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type UpdateBillingChoicePolicyError = UpdateBillingChoicePolicyErrors[keyof UpdateBillingChoicePolicyErrors];
+
+export type UpdateBillingChoicePolicyResponses = {
+    /**
+     * Saved
+     */
+    204: void;
+};
+
+export type UpdateBillingChoicePolicyResponse = UpdateBillingChoicePolicyResponses[keyof UpdateBillingChoicePolicyResponses];
+
 export type CreateBillingMerchantData = {
     body: CreateBillingMerchant;
     headers: {
@@ -7940,6 +8252,53 @@ export type BindBillingMerchantResponses = {
 };
 
 export type BindBillingMerchantResponse = BindBillingMerchantResponses[keyof BindBillingMerchantResponses];
+
+export type ServiceListLedgerEntriesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query: {
+        merchant_id: Uuid;
+        unit?: string;
+        kind?: LedgerKind;
+        external_reference?: string;
+        entry_id?: Uuid;
+        order_id?: Uuid;
+        attempt_id?: Uuid;
+        cursor?: Uuid;
+        limit?: number;
+    };
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/ledger';
+};
+
+export type ServiceListLedgerEntriesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceListLedgerEntriesError = ServiceListLedgerEntriesErrors[keyof ServiceListLedgerEntriesErrors];
+
+export type ServiceListLedgerEntriesResponses = {
+    /**
+     * Newest entries first and current balances in exact integer strings
+     */
+    200: LedgerPage;
+};
+
+export type ServiceListLedgerEntriesResponse = ServiceListLedgerEntriesResponses[keyof ServiceListLedgerEntriesResponses];
 
 export type ServiceGetSubjectBillingData = {
     body?: never;

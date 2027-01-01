@@ -61,6 +61,67 @@ is independent of inherited payment credentials. Customer identity never alters
 login data, payment strategy, credit limits or [checkout policies](recurring-checkout-policy.md).
 Only collect missing seller or address data for features that need it.
 
+## Admin customer management
+
+New Stripe customers no longer receive the `platform93_tax_id` metadata
+key. Tax identifiers stay in the billing database. Existing provider metadata
+is not removed; integrations should not depend on that key.
+
+**Billing > Customers** and the following control API require an organization
+or installation owner or admin. A machine billing scope, workspace ownership
+or application-user session is not control authority. Paths here are relative
+to `/v1/control/applications/{application_id}/billing`.
+
+- GET `/customers?q=...&cursor=...` searches active users and non-deleted
+  workspaces by name, contact, email, subject ID or accounting reference.
+  Use the returned cursor with the same query. Each page contains at most 50
+  customers. Reads do not create profiles.
+- GET and PATCH `/customers/{subject_type}/{subject_id}` use `user` or
+  `workspace`. Send the current profile version (zero if absent). Reload on
+  409. Admin responses indicate a recorded tax ID with `****`, never the value.
+  Existing self-service and machine contracts remain unchanged.
+- GET and PUT `/payment-choices` manage an independently versioned application
+  allowlist. For example, `{"version":0,"allowlist":["direct","prepaid"]}`.
+  An absent policy or `[]` disables customer choice.
+
+PATCH only the groups being changed. For a contact send customer type and
+billing email, plus legal name for a business or contact name for an individual.
+For accounting, supply the existing seller or bind a seller from this application
+once and optionally set `accounting_reference`. An empty reference clears it.
+For the active `address` send street (`line1`), city, postal code, uppercase
+two-letter country code and region (required for US, CA and AU). Include the
+address ID and version when replacing an existing active address. The address
+and profile changes commit together. Historical addresses are not rewritten.
+
+### Payment options
+
+Migration 00021 preserves direct checkout. Apply runtime grants after migration.
+An administrator can set the permitted full-order options and one included
+default together, for example:
+
+```json
+{"version":4,"default_strategy":"prepaid","permitted_strategies":["direct","prepaid"]}
+```
+
+This example **blocks legacy checkout** with 409 `order_routing_required`,
+even if direct is permitted. It does not collect money. Reconcile open,
+pending or unresolved recurring attempts before changing defaults. Historical
+attempts are not converted. Postpaid requires separate active approval; until
+verification is available configuration rejects it with 403
+`postpaid_approval_required`. There is no approval field, automatic fallback,
+mixed payment or complimentary strategy. Use manual grants for free access.
+
+The generated TypeScript control operations are `listBillingCustomers`,
+`getBillingCustomer`, `updateBillingCustomer`, `getBillingChoicePolicy` and
+`updateBillingChoicePolicy`. Never distribute control credentials to customers.
+User/workspace profile and machine billing reads include optional
+`payment_options`: the account default, `checkout_available` for the legacy
+route and `choices` for explicitly allowed, implemented whole-order routes.
+Currently only direct accounts can route, and only direct can appear in the
+list. No choice is sent to legacy checkout. Prepaid settlement, credit limits,
+order snapshots and explicit alternative attempts belong to the order router,
+not this configuration API.
+
 ## Released client regression
 
 With a disposable PostgreSQL instance configured via `PLATFORM93_DATABASE_URL`
@@ -70,9 +131,11 @@ and a non-owner `PLATFORM93_TEST_RUNTIME_URL`, run:
 release=$(mktemp -d)
 npm install --prefix "$release" --ignore-scripts @supaapps/platform93-sdk@0.9.1
 PLATFORM93_RELEASED_SDK="$release/node_modules/@supaapps/platform93-sdk" \
-  go test ./internal/httpapi -count=1 -run 'TestBilling(Identity|Merchant)' -v
+  go test ./internal/httpapi -count=1 -run 'TestBilling(Identity|Merchant|Customer)' -v
 ```
 
 The published client reads and updates an upgraded profile, then checks out
 against the HTTP API with a stubbed payment provider. A separate test enables
 single-subscription enforcement and verifies duplicate checkout is denied.
+The same published checkout call on an opted-in prepaid customer must return
+409 without a provider request, payment, checkout reservation or grant.
