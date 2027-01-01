@@ -177,6 +177,10 @@ func TestExternalInvoiceReviewAndIsolation(t *testing.T) {
 	fixed := invoiceBody(r, 0, "replacement")
 	fixed.Format = "zugferd"
 	fixed.Corrects = &review.ID
+	sameNumber := fixed
+	sameNumber.Number = in.Number
+	f.ingest(sameNumber, 409)
+	f.invoiceBalance(5000, 0, 0)
 	matched := f.ingest(fixed, 200)
 	if matched.Status != "matched" {
 		t.Fatal(matched)
@@ -214,6 +218,81 @@ func TestExternalInvoiceReviewAndIsolation(t *testing.T) {
 	if w := f.invoiceCall(f.application, path+"/original", nil); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
+}
+
+func TestExternalInvoiceForeignLinks(t *testing.T) {
+	f, r := invoiceFixture(t)
+	other, seller, profile, run, review := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	f.exec(`INSERT INTO applications(id,organization_id,name,slug) SELECT $1,organization_id,'Other','other' FROM applications WHERE id=$2`, other, f.application)
+	f.exec(`INSERT INTO billing_merchants(id,application_id,legal_name) VALUES($1,$2,'Other seller')`, seller, other)
+	// Only the foreign keys are needed. Neither foreign document may be opened.
+	f.exec(`INSERT INTO billing_runs(application_id,id,merchant_id,profile_id,currency,timezone,starts_at,ends_at,json_ciphertext,csv_ciphertext)
+ VALUES($1,$2,$3,$4,'EUR','UTC','2026-01-01','2026-02-01','private','private')`, other, run, seller, profile)
+	f.exec(`INSERT INTO billing_external_invoices(application_id,id,run_id,merchant_id,profile_id,source,external_key,number_key,request_hash,kind,status,imported_by,metadata_ciphertext,original_ciphertext)
+ VALUES($1,$2,$3,$4,$5,'accounting','external','number','hash','invoice','review',$6,'private','private')`, other, review, run, seller, profile, f.controlUser)
+	local := invoiceBody(r, 0, "local")
+	foreignRun, foreignReview := local, local
+	foreignRun.Run = run
+	foreignReview.Corrects = &review
+	for _, in := range []externalinvoice.Import{foreignRun, foreignReview} {
+		w := f.invoiceCall(f.application, "", &in)
+		if w.Code != 404 || !strings.Contains(w.Body.String(), "invoice_link_not_found") {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	f.invoiceBalance(5000, 0, 0)
+	if rec := f.ingest(local, 200); rec.Status != "matched" {
+		t.Fatal(rec)
+	}
+}
+
+func TestExternalInvoiceErasedKeys(t *testing.T) {
+	f, r := invoiceFixture(t)
+	in := invoiceBody(r, 0, "erased")
+	rec := f.ingest(in, 200)
+	f.exec("DELETE FROM billing_profiles WHERE id=$1", r.Filter.Profile)
+	for _, suffix := range []string{"", "/original"} {
+		if w := f.invoiceCall(f.application, "/"+rec.ID.String()+suffix, nil); w.Code != 404 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	// The erased run is unavailable before the replay lookup.
+	f.ingest(in, 404)
+	var erased bool
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT metadata_ciphertext IS NULL AND original_ciphertext IS NULL
+ FROM billing_external_invoices WHERE application_id=$1 AND id=$2`, f.application, rec.ID).Scan(&erased); err != nil || !erased {
+		t.Fatal("invoice not redacted", err)
+	}
+
+	// A live run for a different customer of this seller reaches both unique keys.
+	path := "customers/user/" + f.user
+	f.customerAdmin("PATCH", path, map[string]any{"version": 0, "merchant_id": f.p.MerchantID, "customer_type": "business", "legal_name": "Another business", "billing_email": "another@example.test"}, 204)
+	f.customerAdmin("PUT", path+"/postpaid", approval(0, 5000), 204)
+	customer := f.customerAdmin("GET", path, nil, 200)
+	f.customerAdmin("PATCH", path, map[string]any{"version": customer["version"], "default_strategy": "postpaid", "permitted_strategies": []string{"postpaid"}}, 204)
+	f.p.SubjectType, f.p.SubjectID = "user", uuid.MustParse(f.user)
+	f.readiness(true, nil)
+	order := f.input()
+	order["subject_type"], order["subject_id"] = "user", f.user
+	token := f.machineToken()
+	f.operation(token, f.servicePath(token, order), "purchase", uuid.NewString(), 200)
+	filter := r.Filter
+	filter.Profile = uuid.MustParse(customer["profile_id"].(string))
+	next := f.runs(filter)[0]
+	f.customerAdmin("POST", "runs/"+next.ID.String()+"/finalize", filter, 204)
+	fresh := invoiceBody(next, 0, "fresh")
+	// This catalog price does not specify a tax treatment.
+	*fresh.Tax, *fresh.Gross = 0, *fresh.Net
+	fresh.Lines[0].Totals = fresh.Totals
+	sameID, sameNumber := fresh, fresh
+	sameID.External, sameNumber.Number = in.External, in.Number
+	f.ingest(sameID, 409)
+	f.ingest(sameNumber, 409)
+	f.invoiceBalance(8000, 2000, 1)
+	if got := f.ingest(fresh, 200); got.ID == rec.ID || got.Status != "matched" {
+		t.Fatal(got)
+	}
+	f.invoiceBalance(3000, 7000, 2)
 }
 
 func TestExternalInvoiceAtomicImport(t *testing.T) {
