@@ -1,0 +1,69 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"testing"
+
+	"github.com/supaapps/platform93/internal/kernel"
+)
+
+// Keep the released fixture alive until the candidate has upgraded its database.
+func TestPublishedBilling(t *testing.T) {
+	for _, mode := range []string{"legacy", "fresh", "single"} {
+		b := newBillingReviewFixture(t)
+		if mode != "single" {
+			b.exec(`UPDATE prices SET checkout_config='{"trial_period_days":7}' WHERE id=$1`, b.price)
+		}
+		local := kernel.NewID().String()
+		b.exec(`INSERT INTO prices(id,application_id,product_id,key,mode,amount_minor,currency)
+   VALUES($1,$2,$3,'local','local',0,'EUR')`, local, b.application, b.product)
+		b.exec(`INSERT INTO subscriptions(application_id,subject_type,subject_id,price_id,provider_connection_id,provider_subscription_id,status,trial_end)
+   VALUES($1,'user',$2,$3,$4,'sub_fixture','trialing',now()+interval '1 day')`, b.application, b.user, b.price, b.provider)
+		b.exec(`UPDATE clients SET allowed_grants=array_append(allowed_grants,'client_credentials'),allowed_scopes=array_append(allowed_scopes,$2) WHERE id=$1`, b.client, b.scope("entitlements/read"))
+		b.exec(`WITH role AS (
+   INSERT INTO roles(application_id,key,name,scope,permissions)
+   VALUES($1,'reader','Reader','application',ARRAY['billing:read','entitlements:read']) RETURNING id)
+   INSERT INTO role_assignments(application_id,role_id,client_id) SELECT $1,id,$2 FROM role`, b.application, b.client)
+		f := fixture{DB: b.app.DB.Config().ConnConfig.Database, App: b.application, User: b.user, Client: b.client, Token: b.accessToken(false), Control: b.controlToken, Price: b.price, Local: local, Mode: mode}
+		f.OtherApp, f.OtherUser = kernel.NewID().String(), kernel.NewID().String()
+		b.exec(`INSERT INTO applications(id,organization_id,name,slug)
+ SELECT $1,organization_id,'Other application',$1::uuid::text FROM applications WHERE id=$2`, f.OtherApp, f.App)
+		product, provider := kernel.NewID().String(), kernel.NewID().String()
+		f.OtherPrice, f.OtherLocal = kernel.NewID().String(), kernel.NewID().String()
+		b.exec(`INSERT INTO products(id,application_id,key,name,status)
+ VALUES($1,$2,'billing','Billing','active')`, product, f.OtherApp)
+		b.exec(`INSERT INTO prices(id,application_id,product_id,key,mode,amount_minor,currency,interval_unit,interval_count)
+ VALUES($1,$3,$4,'monthly','recurring',1000,'EUR','month',1),
+       ($2,$3,$4,'local','local',0,'EUR',NULL,NULL)`, f.OtherPrice, f.OtherLocal, f.OtherApp, product)
+		// A missing provider must not be the reason checkout is unavailable.
+		sealed, err := b.app.Vault.Encrypt([]byte("fixture-billing-secret"), "billing-provider:"+provider+":secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.exec(`INSERT INTO provider_connections(id,application_id,provider,public_id,api_version,secret_ciphertext)
+ VALUES($1,$2,'stripe',$1::uuid::text,$3,$4)`, provider, f.OtherApp, stripeAPIVersion, sealed)
+		b.exec(`INSERT INTO provider_mappings(id,application_id,provider_connection_id,object_type,internal_id,provider_id)
+ VALUES(gen_random_uuid(),$1,$2,'price',$3,'price_other')`, f.OtherApp, provider, f.OtherPrice)
+		b.exec(`INSERT INTO users(id,application_id,email,normalized_email,email_verified_at)
+ VALUES($1,$2,'other@example.test','other@example.test',now())`, f.OtherUser, f.OtherApp)
+		b.exec(`INSERT INTO billing_profiles(application_id,subject_type,subject_id,name)
+ VALUES($1,'user',$2,'Other profile')`, f.OtherApp, f.OtherUser)
+		b.exec(`INSERT INTO entitlement_grants(id,application_id,subject_type,subject_id,source_type,feature_values,configuration,starts_at)
+ VALUES(gen_random_uuid(),$1,'user',$2,'manual','{}','{}',now())`, f.OtherApp, f.OtherUser)
+		if mode != "fresh" {
+			exercise(t, b.router, b.app.DB, f, "before")
+		}
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Getenv("CANDIDATE"), "-test.v", "-test.run=^TestMigratedBilling$")
+		cmd.Env = append(os.Environ(), "SEED="+string(raw))
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err = cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
