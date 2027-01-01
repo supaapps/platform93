@@ -123,6 +123,18 @@ func scanAssurance(row interface{ Scan(...any) error }) (a assuranceState, ok bo
 func assurance(ctx context.Context, q tokenQueryer, app, user, workspace, sid string) (assuranceState, bool) {
 	return scanAssurance(q.QueryRow(ctx, assuranceSQL, app, user, nullableActorID(workspace), nullableActorID(sid), nil))
 }
+
+// The HTTP router still enforces membership and resource existence. On an
+// unconfigured scope leave missing workspaces to the original route handler.
+func routeAssured(ctx context.Context, q tokenQueryer, app, user, workspace, sid string) bool {
+	var unconfigured bool
+	err := q.QueryRow(ctx, `SELECT a.assurance_policy='{}'::jsonb AND u.assurance_tier='inherit' AND COALESCE(w.assurance_tier,'inherit')='inherit'
+ FROM applications a JOIN users u ON u.application_id=a.id AND u.id=$2
+ LEFT JOIN workspaces w ON w.application_id=a.id AND w.id=$3 AND w.deleted_at IS NULL
+ WHERE a.id=$1 AND a.deleted_at IS NULL`, app, user, nullableActorID(workspace)).Scan(&unconfigured)
+	return err == nil && (unconfigured || assured(ctx, q, app, user, workspace, sid))
+}
+
 func assured(ctx context.Context, q tokenQueryer, app, user, workspace, sid string) bool {
 	a, ok := assurance(ctx, q, app, user, workspace, sid)
 	return ok && a.allows(a.evidence)
@@ -161,6 +173,10 @@ func (s *Server) configureAssurance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, ctx)
+	if _, err = tx.Exec(ctx, "SET LOCAL statement_timeout='10s'"); err != nil {
+		kernel.WriteProblem(w, r, 503, "assurance_unavailable", "The assurance policy could not be evaluated.")
+		return
+	}
 	invalid := func() {
 		kernel.WriteProblem(w, r, 422, "invalid_assurance_policy", "Select one valid target and compatible requirements.")
 	}

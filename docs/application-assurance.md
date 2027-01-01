@@ -6,6 +6,16 @@ factors. This policy does not configure Platform users or machine clients.
 
 ## Rollout
 
+Personal API keys and support delegations cannot prove a second factor. A
+mandatory policy denies those credentials, including existing delegations,
+for the affected scope. Review automated workflows before enforcement. The
+enrollment preview counts users, not API keys or delegated sessions.
+
+Enabling discoverable login requires resident credentials for new WebAuthn
+registrations. After enrolling, sign in with each passkey to verify discovery;
+registration alone does not count towards the passkey minimum. Password and
+TOTP alone cannot satisfy a passkey minimum.
+
 Use the application's authentication settings, or GET and PUT
 `/v1/control/applications/{application_id}/assurance`. Preview first:
 

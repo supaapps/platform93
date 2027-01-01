@@ -811,7 +811,7 @@ JOIN users u ON u.id=k.user_id JOIN applications a ON a.id=k.application_id WHER
 			AND a.deleted_at IS NULL AND COALESCE((a.internal_config->>'personal_api_keys_enabled')::boolean,false)`, applicationID, s.app.Vault.Digest(credential)).Scan(&actor.ID, &actor.SessionID, &scopes)
 			if err == nil {
 				_, _ = s.app.DB.Exec(r.Context(), "UPDATE personal_api_keys SET last_used_at=now() WHERE id=$1", actor.SessionID)
-				if !assured(r.Context(), s.app.DB, applicationID.String(), actor.ID, chi.URLParam(r, "workspace_id"), "") {
+				if !routeAssured(r.Context(), s.app.DB, applicationID.String(), actor.ID, chi.URLParam(r, "workspace_id"), "") {
 					stepUp(w, r)
 					return
 				}
@@ -851,7 +851,7 @@ AND d.revoked_at IS NULL AND d.expires_at>now())))`,
 			kernel.WriteProblem(w, r, http.StatusUnauthorized, "inactive_user_session", "The user session is no longer active.")
 			return
 		}
-		if !assured(r.Context(), s.app.DB, applicationID.String(), claims.Subject, chi.URLParam(r, "workspace_id"), claims.SessionID) {
+		if !routeAssured(r.Context(), s.app.DB, applicationID.String(), claims.Subject, chi.URLParam(r, "workspace_id"), claims.SessionID) {
 			stepUp(w, r)
 			return
 		}

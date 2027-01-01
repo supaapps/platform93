@@ -11,13 +11,13 @@ ALTER TABLE mfa_login_challenges ADD COLUMN enrollment_only boolean NOT NULL DEF
  ADD COLUMN enrollment_digest bytea UNIQUE;
 ALTER TABLE webauthn_ceremonies ALTER COLUMN user_id DROP NOT NULL,
  DROP CONSTRAINT webauthn_ceremonies_intent_check,
- ADD CHECK ((intent='discover' AND user_id IS NULL AND user_session_id IS NULL AND mfa_challenge_id IS NULL)
+ ADD CONSTRAINT webauthn_ceremonies_discovery_check CHECK ((intent='discover' AND user_id IS NULL AND user_session_id IS NULL AND mfa_challenge_id IS NULL)
  OR (intent IN ('register','authenticate') AND user_id IS NOT NULL));
 
 -- +goose Down
 DELETE FROM webauthn_ceremonies WHERE intent='discover' OR (intent='register' AND user_session_id IS NULL);
-ALTER TABLE webauthn_ceremonies DROP CONSTRAINT webauthn_ceremonies_check,
- ALTER COLUMN user_id SET NOT NULL, ADD CHECK (intent IN ('register','authenticate'));
+ALTER TABLE webauthn_ceremonies DROP CONSTRAINT webauthn_ceremonies_discovery_check,
+ ALTER COLUMN user_id SET NOT NULL, ADD CONSTRAINT webauthn_ceremonies_intent_check CHECK (intent IN ('register','authenticate'));
 DELETE FROM mfa_login_challenges WHERE enrollment_only;
 ALTER TABLE mfa_login_challenges DROP COLUMN enrollment_only, DROP COLUMN enrollment_digest;
 ALTER TABLE user_authentication_methods DROP COLUMN discoverable_verified_at, DROP COLUMN enrollment_id;

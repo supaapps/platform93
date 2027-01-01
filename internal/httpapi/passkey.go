@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -17,11 +18,23 @@ func (s *Server) passkeysEnabled(r *http.Request) bool {
 	var p assurancePolicy
 	return s.app.DB.QueryRow(r.Context(), `SELECT assurance_policy FROM applications WHERE id=$1 AND deleted_at IS NULL`, chi.URLParam(r, "application_id")).Scan(&p) == nil && p.Discover
 }
+
+// Discovery has no account identifier. Scope both limiter buckets by tenant
+// and use the request source rather than an attacker-chosen ceremony ID.
+func (s *Server) allowPasskeyAttempt(w http.ResponseWriter, r *http.Request, phase string, limit int) bool {
+	app, err := uuid.Parse(chi.URLParam(r, "application_id"))
+	if err != nil {
+		kernel.WriteProblem(w, r, 404, "application_not_found", "The application was not found.")
+		return false
+	}
+	return s.allowAuthAttempt(w, r, "passkey_"+phase+":"+app.String(), fmt.Sprint(requestIPAddress(r)), limit, 5*time.Minute)
+}
+
 func (s *Server) beginPasskey(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Origin string `json:"origin,omitempty"`
 	}
-	if !kernel.DecodeJSON(w, r, &in) || !s.allowAuthAttempt(w, r, "passkey_begin", "discover", 60, 5*time.Minute) {
+	if !kernel.DecodeJSON(w, r, &in) || !s.allowPasskeyAttempt(w, r, "begin", 60) {
 		return
 	}
 	if !s.passkeysEnabled(r) {
@@ -56,7 +69,7 @@ func (s *Server) finishPasskey(w http.ResponseWriter, r *http.Request) {
 		ID         string          `json:"ceremony_id"`
 		Credential json.RawMessage `json:"credential"`
 	}
-	if !kernel.DecodeJSON(w, r, &in) || !s.allowAuthAttempt(w, r, "passkey_finish", in.ID, 10, 5*time.Minute) {
+	if !kernel.DecodeJSON(w, r, &in) || !s.allowPasskeyAttempt(w, r, "finish", 60) {
 		return
 	}
 	reject := func() { kernel.WriteProblem(w, r, 401, "invalid_passkey", "Passkey sign-in failed. Start again.") }

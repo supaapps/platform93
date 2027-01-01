@@ -28,10 +28,10 @@ import (
 
 // A virtual resident authenticator with a single ES256 credential.
 type residentKey struct {
-	key    *ecdsa.PrivateKey
-	id     []byte
-	handle string
- mismatch string
+	key      *ecdsa.PrivateKey
+	id       []byte
+	handle   string
+	mismatch string
 }
 
 func (k *residentKey) reply(t *testing.T, options map[string]any, uv bool) map[string]any {
@@ -43,14 +43,18 @@ func (k *residentKey) reply(t *testing.T, options map[string]any, uv bool) map[s
 		flags |= 4
 	}
 	enc := base64.RawURLEncoding.EncodeToString
-	rp,origin:="platform93.test","https://platform93.test"
- switch k.mismatch{
- case "origin":origin="https://other.example.test"
- case "rp":rp="other.example.test"
- case "challenge":pk["challenge"]=enc([]byte("different-challenge"))
- case "user":k.handle=enc(make([]byte,16))
- }
- hash := sha256.Sum256([]byte(rp))
+	rp, origin := "platform93.test", "https://platform93.test"
+	switch k.mismatch {
+	case "origin":
+		origin = "https://other.example.test"
+	case "rp":
+		rp = "other.example.test"
+	case "challenge":
+		pk["challenge"] = enc([]byte("different-challenge"))
+	case "user":
+		k.handle = enc(make([]byte, 16))
+	}
+	hash := sha256.Sum256([]byte(rp))
 	if u, ok := pk["user"].(map[string]any); ok {
 		kind = "webauthn.create"
 		flags |= 64
@@ -126,6 +130,47 @@ func (c *assuranceClient) callJSON(path, token string, body any, status int) map
 	return decodeTestResponse(t, w)
 }
 
+func TestAssuranceRateLimitIsolation(t *testing.T) {
+	f := newOAuthSecurityFixture(t)
+	c := assuranceClient{oauthSecurityFixture: f}
+	other := kernel.NewID().String()
+	f.exec(`INSERT INTO applications(id,organization_id,name,slug) SELECT $1,organization_id,'Other',$1::uuid::text FROM applications WHERE id=$2`, other, f.application)
+	for endpoint, status := range map[string]int{"options": 403, "verify": 401} {
+		path := "/v1/applications/" + f.application + "/auth/passkey/" + endpoint
+		body := func() map[string]any {
+			if endpoint == "verify" {
+				return map[string]any{"ceremony_id": kernel.NewID().String(), "credential": map[string]any{}}
+			}
+			return map[string]any{}
+		}
+		for range 60 {
+			c.callJSON(path, "", body(), status)
+		}
+		c.callJSON(path, "", body(), 429)
+		c.callJSON(strings.Replace(path, f.application, other, 1), "", body(), status)
+	}
+}
+
+func TestAssuranceRequiresDirectFactorEvidence(t *testing.T) {
+	f := newOAuthSecurityFixture(t)
+	c := assuranceClient{oauthSecurityFixture: f}
+	c.callJSON("/v1/applications/"+f.application+"/workspaces/"+kernel.NewID().String(), f.accessToken(false), nil, 404)
+	ctx := t.Context()
+	if !assured(ctx, f.app.DB, f.application, f.user, "", "") {
+		t.Fatal("optional policy rejected a key")
+	}
+	f.exec(`UPDATE applications SET assurance_policy='{"require_mfa":true,"methods":["totp"]}' WHERE id=$1`, f.application)
+	f.exec(`INSERT INTO user_authentication_methods(application_id,user_id,method_type,status) VALUES($1,$2,'totp','active')`, f.application, f.user)
+	f.exec(`UPDATE user_sessions SET amr=ARRAY['password','totp'] WHERE id=$1`, f.session)
+	if !assured(ctx, f.app.DB, f.application, f.user, "", f.session) || assured(ctx, f.app.DB, f.application, f.user, "", "") {
+		t.Fatal("mandatory policy must require direct proof")
+	}
+	f.accessToken(true)
+	if assured(ctx, f.app.DB, f.application, f.user, "", f.session) {
+		t.Fatal("delegation satisfied MFA")
+	}
+}
+
 func TestAssuranceDiscoverable(t *testing.T) {
 	f := newOAuthSecurityFixture(t)
 	c := assuranceClient{oauthSecurityFixture: f}
@@ -157,15 +202,15 @@ func TestAssuranceDiscoverable(t *testing.T) {
 		registration := map[string]any{"ceremony_id": options["ceremony_id"], "credential": key.reply(t, options, true)}
 		c.callJSON(auth+"enroll/webauthn/verify", token, registration, 200)
 		c.callJSON(auth+"enroll/webauthn/verify", token, registration, 403)
-		if i==0{
- for _,mismatch:=range []string{"origin","rp","challenge","user"}{
- wrong:=*key
- wrong.mismatch=mismatch
- options=c.callJSON(auth+"passkey/options","",empty,201)
- c.callJSON(auth+"passkey/verify","",map[string]any{"ceremony_id":options["ceremony_id"],"credential":wrong.reply(t,options,true)},401)
- }
- }
- for _, uv := range []bool{false, true} {
+		if i == 0 {
+			for _, mismatch := range []string{"origin", "rp", "challenge", "user"} {
+				wrong := *key
+				wrong.mismatch = mismatch
+				options = c.callJSON(auth+"passkey/options", "", empty, 201)
+				c.callJSON(auth+"passkey/verify", "", map[string]any{"ceremony_id": options["ceremony_id"], "credential": wrong.reply(t, options, true)}, 401)
+			}
+		}
+		for _, uv := range []bool{false, true} {
 			options = c.callJSON(auth+"passkey/options", "", empty, 201)
 			if options["options"].(map[string]any)["publicKey"].(map[string]any)["allowCredentials"] != nil {
 				t.Fatal("not discoverable")
