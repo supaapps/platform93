@@ -2,12 +2,17 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/mail"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/supaapps/platform93/internal/kernel"
+	"golang.org/x/text/language"
 )
 
 type billingProfileQuerier interface {
@@ -86,15 +91,71 @@ func (s *Server) getBillingProfile(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "billing_profile_not_found", "The billing profile was not found.")
 		return
 	}
-	var name string
-	var email, taxID *string
-	var version int64
-	err = s.app.DB.QueryRow(r.Context(), `SELECT name,email,tax_id,version FROM billing_profiles WHERE id=$1`, profileID).Scan(&name, &email, &taxID, &version)
+	profile, err := s.readBillingProfile(r.Context(), chi.URLParam(r, "application_id"), profileID)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "billing_profile_not_found", "The billing profile was not found.")
 		return
 	}
-	kernel.WriteJSON(w, http.StatusOK, map[string]any{"id": profileID, "subject_type": subjectType, "subject_id": subjectID, "name": name, "email": email, "tax_id": taxID, "version": version})
+	kernel.WriteJSON(w, http.StatusOK, profile)
+}
+
+func (s *Server) readBillingProfile(ctx context.Context, app, id string) (json.RawMessage, error) {
+	var profile json.RawMessage
+	err := s.app.DB.QueryRow(ctx, `SELECT row_to_json(profile) FROM (
+SELECT p.id,p.subject_type,p.subject_id,p.name,p.email,p.tax_id,p.version,p.customer_type,
+       p.legal_name,p.contact_name,p.billing_email,p.locale,p.tax_ids,p.merchant_id,p.accounting_reference,
+       (SELECT a.id FROM addresses a WHERE a.application_id=p.application_id AND a.billing_profile_id=p.id AND a.is_active LIMIT 1) AS default_address_id
+FROM billing_profiles p WHERE p.application_id=$1 AND p.id=$2) profile`, app, id).Scan(&profile)
+	return profile, err
+}
+
+type billingTaxID struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+var taxIDType = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+type billingIdentity struct {
+	CustomerType *string         `json:"customer_type"`
+	LegalName    *string         `json:"legal_name"`
+	ContactName  *string         `json:"contact_name"`
+	BillingEmail *string         `json:"billing_email"`
+	Locale       *string         `json:"locale"`
+	TaxIDs       *[]billingTaxID `json:"tax_ids"`
+}
+
+func (i billingIdentity) valid() bool {
+	if t := i.CustomerType; t != nil && *t != "business" && *t != "individual" {
+		return false
+	}
+	for _, field := range []*string{i.LegalName, i.ContactName} {
+		if field != nil && utf8.RuneCountInString(*field) > 200 {
+			return false
+		}
+	}
+	if e := i.BillingEmail; e != nil && *e != "" {
+		addr, err := mail.ParseAddress(*e)
+		if err != nil || addr.Address != *e || len(*e) > 254 {
+			return false
+		}
+	}
+	if l := i.Locale; l != nil && *l != "" {
+		if _, err := language.Parse(*l); err != nil || len(*l) > 64 {
+			return false
+		}
+	}
+	if i.TaxIDs != nil {
+		if len(*i.TaxIDs) > 20 {
+			return false
+		}
+		for _, id := range *i.TaxIDs {
+			if !taxIDType.MatchString(id.Type) || strings.TrimSpace(id.Value) == "" || utf8.RuneCountInString(id.Value) > 100 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Server) updateBillingProfile(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +164,7 @@ func (s *Server) updateBillingProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
+		billingIdentity
 		Name    *string `json:"name,omitempty"`
 		Email   *string `json:"email,omitempty"`
 		TaxID   *string `json:"tax_id,omitempty"`
@@ -111,19 +173,24 @@ func (s *Server) updateBillingProfile(w http.ResponseWriter, r *http.Request) {
 	if !kernel.DecodeJSON(w, r, &request) {
 		return
 	}
-	if request.Version < 1 || request.Name != nil && strings.TrimSpace(*request.Name) == "" {
+	if request.Version < 1 || request.Name != nil && strings.TrimSpace(*request.Name) == "" || !request.billingIdentity.valid() {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_billing_profile", "Billing profile fields and the current version must be valid.")
 		return
 	}
-	profileID, err := s.ensureBillingProfile(r.Context(), s.app.DB, chi.URLParam(r, "application_id"), subjectType, subjectID)
+	app := chi.URLParam(r, "application_id")
+	profileID, err := s.ensureBillingProfile(r.Context(), s.app.DB, app, subjectType, subjectID)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "billing_profile_not_found", "The billing profile was not found.")
 		return
 	}
 	result, err := s.app.DB.Exec(r.Context(), `UPDATE billing_profiles SET
 name=COALESCE($1,name),email=CASE WHEN $2::text IS NULL THEN email ELSE NULLIF(trim($2),'') END,
-tax_id=CASE WHEN $3::text IS NULL THEN tax_id ELSE NULLIF(trim($3),'') END,version=version+1,updated_at=now()
-WHERE id=$4 AND version=$5`, request.Name, request.Email, request.TaxID, profileID, request.Version)
+tax_id=CASE WHEN $3::text IS NULL THEN tax_id ELSE NULLIF(trim($3),'') END,
+customer_type=COALESCE($6,customer_type),legal_name=NULLIF(trim(COALESCE($7,legal_name)),''),
+contact_name=NULLIF(trim(COALESCE($8,contact_name)),''),billing_email=NULLIF(COALESCE($9,billing_email),''),
+locale=NULLIF(COALESCE($10,locale),''),tax_ids=COALESCE($11,tax_ids),version=version+1,updated_at=now()
+WHERE id=$4 AND version=$5 AND application_id=$12`, request.Name, request.Email, request.TaxID, profileID, request.Version,
+		request.CustomerType, request.LegalName, request.ContactName, request.BillingEmail, request.Locale, request.TaxIDs, app)
 	if err != nil || result.RowsAffected() != 1 {
 		kernel.WriteProblem(w, r, http.StatusConflict, "billing_profile_version_conflict", "The billing profile version has changed.")
 		return

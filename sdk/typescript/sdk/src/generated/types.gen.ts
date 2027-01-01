@@ -1037,6 +1037,26 @@ export type ReconciliationRun = {
     created_at: string;
 };
 
+export type BillingTaxId = {
+    type: string;
+    value: string;
+};
+
+export type CreateBillingMerchant = {
+    legal_name: string;
+};
+
+export type BillingMerchant = {
+    id: Uuid;
+    legal_name: string;
+};
+
+export type BindBillingMerchant = {
+    merchant_id: Uuid;
+    version: number;
+    accounting_reference?: string;
+};
+
 export type BillingProfile = {
     id: Uuid;
     subject_type: 'user' | 'workspace';
@@ -1044,6 +1064,17 @@ export type BillingProfile = {
     name?: string | null;
     email?: string | null;
     tax_id?: string | null;
+    /**
+     * Null until explicitly declared. Never inferred from the subject or tax IDs.
+     */
+    customer_type?: string | null;
+    legal_name?: string | null;
+    contact_name?: string | null;
+    billing_email?: string | null;
+    locale?: string | null;
+    tax_ids?: Array<BillingTaxId>;
+    merchant_id?: string | null;
+    accounting_reference?: string | null;
     default_address_id?: string | null;
     version: number;
     created_at?: string;
@@ -2026,6 +2057,12 @@ export type UpdateAddress = {
 };
 
 export type UpdateBillingProfile = {
+    customer_type?: 'individual' | 'business';
+    legal_name?: string;
+    contact_name?: string;
+    billing_email?: string;
+    locale?: string;
+    tax_ids?: Array<BillingTaxId>;
     name?: string;
     email?: string;
     tax_id?: string;
@@ -7697,6 +7734,80 @@ export type ServiceGetSubjectEntitlementsResponses = {
 };
 
 export type ServiceGetSubjectEntitlementsResponse = ServiceGetSubjectEntitlementsResponses[keyof ServiceGetSubjectEntitlementsResponses];
+
+export type CreateBillingMerchantData = {
+    body: CreateBillingMerchant;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/merchants';
+};
+
+export type CreateBillingMerchantErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type CreateBillingMerchantError = CreateBillingMerchantErrors[keyof CreateBillingMerchantErrors];
+
+export type CreateBillingMerchantResponses = {
+    /**
+     * Registered seller
+     */
+    201: BillingMerchant;
+};
+
+export type CreateBillingMerchantResponse = CreateBillingMerchantResponses[keyof CreateBillingMerchantResponses];
+
+export type BindBillingMerchantData = {
+    body: BindBillingMerchant;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/merchant';
+};
+
+export type BindBillingMerchantErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type BindBillingMerchantError = BindBillingMerchantErrors[keyof BindBillingMerchantErrors];
+
+export type BindBillingMerchantResponses = {
+    /**
+     * Seller assigned
+     */
+    204: void;
+};
+
+export type BindBillingMerchantResponse = BindBillingMerchantResponses[keyof BindBillingMerchantResponses];
 
 export type ServiceGetSubjectBillingData = {
     body?: never;

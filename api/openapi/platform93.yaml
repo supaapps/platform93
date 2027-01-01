@@ -3486,6 +3486,65 @@ paths:
                 $ref: '#/components/schemas/EntitlementGrantPage'
         '403':
           $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/merchants:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/RequiredIdempotencyKey'
+    post:
+      operationId: createBillingMerchant
+      tags: [Billing]
+      description: Requires machine billing/write permission. Registers a legal seller independently of payment connections.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBillingMerchant'
+      responses:
+        '201':
+          description: Registered seller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingMerchant'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/merchant:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [user, workspace]
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    post:
+      operationId: bindBillingMerchant
+      tags: [Billing]
+      description: Requires machine billing/write permission. Assigns a legal seller once or updates its accounting reference.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BindBillingMerchant'
+      responses:
+        '204':
+          description: Seller assigned
+        '409':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -12755,6 +12814,50 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+    BillingTaxID:
+      type: object
+      additionalProperties: false
+      required: [type, value]
+      properties:
+        type:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,39}$'
+        value:
+          type: string
+          minLength: 1
+          maxLength: 100
+    CreateBillingMerchant:
+      type: object
+      additionalProperties: false
+      required: [legal_name]
+      properties:
+        legal_name:
+          type: string
+          minLength: 1
+          maxLength: 200
+    BillingMerchant:
+      type: object
+      additionalProperties: false
+      required: [id, legal_name]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        legal_name:
+          type: string
+    BindBillingMerchant:
+      type: object
+      additionalProperties: false
+      required: [merchant_id, version]
+      properties:
+        merchant_id:
+          $ref: '#/components/schemas/UUID'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        accounting_reference:
+          type: string
+          maxLength: 200
     BillingProfile:
       type: object
       required:
@@ -12784,6 +12887,32 @@ components:
           type:
             - string
             - 'null'
+        customer_type:
+          type: [string, 'null']
+          pattern: '^(individual|business)$'
+          description: Null until explicitly declared. Never inferred from the subject or tax IDs.
+        legal_name:
+          type: [string, 'null']
+          maxLength: 200
+        contact_name:
+          type: [string, 'null']
+          maxLength: 200
+        billing_email:
+          type: [string, 'null']
+          maxLength: 254
+        locale:
+          type: [string, 'null']
+          maxLength: 64
+        tax_ids:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/BillingTaxID'
+        merchant_id:
+          type: [string, 'null']
+          format: uuid
+        accounting_reference:
+          type: [string, 'null']
         default_address_id:
           type:
             - string
@@ -15558,6 +15687,26 @@ components:
       required:
         - version
       properties:
+        customer_type:
+          type: string
+          enum: [individual, business]
+        legal_name:
+          type: string
+          maxLength: 200
+        contact_name:
+          type: string
+          maxLength: 200
+        billing_email:
+          type: string
+          maxLength: 254
+        locale:
+          type: string
+          maxLength: 64
+        tax_ids:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/BillingTaxID'
         name:
           type: string
           maxLength: 200
