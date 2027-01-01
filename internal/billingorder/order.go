@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,9 @@ import (
 var ErrConflict = errors.New("order key or outcome conflict")
 
 type Command struct {
+	Router     Router
+	Requested  ledger.Strategy
+	Recharge   bool
 	Terms      billingsnapshot.Obligation
 	MerchantID string
 	Key        string
@@ -36,7 +40,14 @@ type Result struct {
 func Create(ctx context.Context, tx pgx.Tx, c Command) (Result, error) {
 	o := c.Terms
 	checkout := o.SourceType == "checkout"
-	if (!checkout && (o.SourceType != "order" || c.MerchantID == "" || c.Key == "")) || len(c.Hash) == 0 || len(o.Lines) == 0 || len(o.Lines) > 100 {
+	purpose := "purchase"
+	if c.Recharge {
+		if !checkout || len(o.Lines) != 1 || o.Lines[0].Quantity != 1 || o.TotalMinor <= 0 || o.ExternalReference == nil || c.Key == "" {
+			return Result{}, billingsnapshot.ErrInvalid
+		}
+		purpose = "recharge"
+	}
+	if (checkout && c.Requested != "") || (!checkout && (o.SourceType != "order" || c.MerchantID == "" || c.Key == "")) || len(c.Hash) == 0 || len(o.Lines) == 0 || len(o.Lines) > 100 {
 		return Result{}, billingsnapshot.ErrInvalid
 	}
 	var result Result
@@ -45,11 +56,11 @@ func Create(ctx context.Context, tx pgx.Tx, c Command) (Result, error) {
 			return Result{}, err
 		}
 		var stored []byte
-		var source string
-		err := tx.QueryRow(ctx, `SELECT b.id,b.request_hash,s.source_type FROM billing_orders b JOIN billing_snapshots s
- ON s.application_id=b.application_id AND s.id=b.snapshot_id WHERE b.application_id=$1 AND b.request_key=$2 FOR UPDATE OF b`, o.ApplicationID, c.Key).Scan(&result.ID, &stored, &source)
+		var source, storedPurpose string
+		err := tx.QueryRow(ctx, `SELECT b.id,b.request_hash,s.source_type,b.purpose FROM billing_orders b JOIN billing_snapshots s
+ ON s.application_id=b.application_id AND s.id=b.snapshot_id WHERE b.application_id=$1 AND b.request_key=$2 FOR UPDATE OF b`, o.ApplicationID, c.Key).Scan(&result.ID, &stored, &source, &storedPurpose)
 		if err == nil {
-			if source != o.SourceType || !bytes.Equal(stored, c.Hash) {
+			if source != o.SourceType || storedPurpose != purpose || !bytes.Equal(stored, c.Hash) {
 				return Result{}, ErrConflict
 			}
 			result.Replay = true
@@ -60,6 +71,8 @@ func Create(ctx context.Context, tx pgx.Tx, c Command) (Result, error) {
  FROM billing_orders b JOIN billing_snapshots s ON s.application_id=b.application_id AND s.id=b.snapshot_id
  JOIN billing_profiles p ON p.application_id=s.application_id AND p.id=s.profile_id
  WHERE b.application_id=$1 AND b.id=$2 AND b.policy_snapshot=$3 AND b.settled_attempt_id IS NULL
+ AND b.strategy='direct' AND ((b.purpose='purchase' AND p.default_strategy='direct' AND 'direct'=ANY(p.permitted_strategies))
+ OR (b.purpose='recharge' AND 'prepaid'=ANY(p.permitted_strategies)))
  AND b.fulfillment_source_id IS NULL AND s.customer IS NOT NULL AND p.merchant_id IS NOT DISTINCT FROM (s.seller->>'merchant_id')::uuid
  AND NOT EXISTS(SELECT FROM checkout_sessions WHERE application_id=$1 AND order_id=$2 AND status NOT IN ('failed','expired'))`, o.ApplicationID, result.ID, c.Policy).Scan(&s.ID, &s.Lines, &s.Customer.Name, &s.Customer.Email, &s.Customer.Address)
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -73,13 +86,37 @@ func Create(ctx context.Context, tx pgx.Tx, c Command) (Result, error) {
 		}
 	}
 	result.ID = kernel.NewID().String()
+	var p purchase
+	var err error
+	p.SubjectType, p.Unit, p.Amount = o.SubjectType, o.Currency, o.TotalMinor
+	p.ApplicationID, err = uuid.Parse(o.ApplicationID)
+	if err != nil {
+		return Result{}, billingsnapshot.ErrInvalid
+	}
+	p.SubjectID, err = uuid.Parse(o.SubjectID)
+	if err != nil {
+		return Result{}, billingsnapshot.ErrInvalid
+	}
 	if !checkout {
 		o.SourceID = result.ID
-		var bound bool
-		err := tx.QueryRow(ctx, `SELECT true FROM billing_profiles WHERE application_id=$1 AND subject_type=$2 AND subject_id=$3 AND merchant_id=$4 FOR SHARE`, o.ApplicationID, o.SubjectType, o.SubjectID, c.MerchantID).Scan(&bound)
-		if err != nil {
-			return Result{}, err
+		p.MerchantID, err = uuid.Parse(c.MerchantID)
+		if err != nil || p.MerchantID == uuid.Nil {
+			return Result{}, billingsnapshot.ErrInvalid
 		}
+	}
+	d, err := loadDecision(ctx, tx, &p, c.Requested)
+	if err != nil {
+		return Result{}, err
+	}
+	if c.Recharge {
+		if !slices.Contains(d.Permitted, "prepaid") {
+			return Result{}, ErrUnavailable
+		}
+		// Funding is a separate card payment, never a debit against the balance.
+		d.Strategy = Direct
+	}
+	if checkout && d.Strategy != Direct {
+		return Result{}, ErrUnavailable
 	}
 	o.Lines = append([]billingsnapshot.Line(nil), o.Lines...)
 	for i := range o.Lines {
@@ -90,21 +127,33 @@ func Create(ctx context.Context, tx pgx.Tx, c Command) (Result, error) {
 		return Result{}, err
 	}
 	result.Snapshot = snapshot
-	_, err = tx.Exec(ctx, `INSERT INTO billing_orders(id,application_id,snapshot_id,strategy,policy_snapshot,request_key,request_hash)
- VALUES($1,$2,$3,'direct',$4,NULLIF($5,''),$6)`, result.ID, o.ApplicationID, snapshot.ID, c.Policy, c.Key, c.Hash)
+	for _, line := range snapshot.Lines {
+		if (len(line.CreditBalance) > 0) != c.Recharge || c.Recharge && line.Mode != "one_time" {
+			return Result{}, billingsnapshot.ErrInvalid
+		}
+	}
+	p.Precision = snapshot.Lines[0].CurrencyExponent
+	d, err = c.Router.checkCapacity(ctx, tx, p, d)
+	if err != nil {
+		return Result{}, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO billing_orders(id,application_id,snapshot_id,strategy,policy_snapshot,request_key,request_hash,routing_snapshot,purpose)
+ VALUES($1,$2,$3,$7,$4,NULLIF($5,''),$6,$8,$9)`, result.ID, o.ApplicationID, snapshot.ID, c.Policy, c.Key, c.Hash, d.Strategy, d, purpose)
 	return result, err
 }
 
 // Post validates the correlation before delegating to the existing journal.
 // Posting (especially reserving funds) never marks an order paid or fulfilled.
+// Routed backend collections must use CollectTx, not an arbitrary journal leg.
 func Post(ctx context.Context, tx pgx.Tx, book ledger.Service, c ledger.Command) (uuid.UUID, error) {
 	var valid bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM billing_orders o JOIN billing_snapshots s
  ON s.application_id=o.application_id AND s.id=o.snapshot_id
  WHERE o.application_id=$1 AND o.id=$2 AND s.subject_type=$3 AND s.subject_id=$4
  AND (s.seller->>'merchant_id')::uuid=$5 AND s.currency=$6
+ AND (o.routing_snapshot IS NULL OR s.source_type='checkout' OR $8='reservation')
  AND ($7::uuid IS NULL OR EXISTS(SELECT FROM checkout_sessions a WHERE a.application_id=o.application_id AND a.order_id=o.id AND a.id=$7)))`,
-		c.ApplicationID, c.OrderID, c.SubjectType, c.SubjectID, c.MerchantID, c.Unit, uuid.NullUUID{UUID: c.AttemptID, Valid: c.AttemptID != uuid.Nil}).Scan(&valid)
+		c.ApplicationID, c.OrderID, c.SubjectType, c.SubjectID, c.MerchantID, c.Unit, uuid.NullUUID{UUID: c.AttemptID, Valid: c.AttemptID != uuid.Nil}, c.Kind).Scan(&valid)
 	if err != nil {
 		return uuid.Nil, err
 	}

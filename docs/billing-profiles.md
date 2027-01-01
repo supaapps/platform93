@@ -103,7 +103,8 @@ default together, for example:
 {"version":4,"default_strategy":"prepaid","permitted_strategies":["direct","prepaid"]}
 ```
 
-This example **blocks legacy checkout** with 409 `order_routing_required`,
+This example **blocks legacy checkout** with 409 `order_routing_required`
+or `insufficient_balance` for a configured account shortfall,
 even if direct is permitted. It does not collect money. Reconcile open,
 pending or unresolved recurring attempts before changing defaults. Historical
 attempts are not converted. Postpaid requires [separate business approval](postpaid-policy.md);
@@ -117,9 +118,9 @@ The generated TypeScript control operations are `listBillingCustomers`,
 User/workspace profile and machine billing reads include optional
 `payment_options`: the account default, `checkout_available` for the legacy
 route and `choices` for explicitly allowed, implemented whole-order routes.
-Currently only direct accounts can route, and only direct can appear in the
-list. No choice is sent to legacy checkout. The order router must enforce
-credit limits, reserve capacity and snapshot terms separately.
+Direct and configured prepaid money accounts can appear in the list. No
+choice is sent to legacy checkout. See [order routing](billing-orders.md#choosing-a-strategy)
+for capacity checks, provider handoff and explicit reapproval.
 
 ## Workspace ownership and payment consent
 
@@ -194,7 +195,7 @@ and a non-owner `PLATFORM93_TEST_RUNTIME_URL`, run:
 release=$(mktemp -d)
 npm install --prefix "$release" --ignore-scripts @supaapps/platform93-sdk@0.9.1
 PLATFORM93_RELEASED_SDK="$release/node_modules/@supaapps/platform93-sdk" \
-  go test ./internal/httpapi -count=1 -run 'TestBilling(Identity|Merchant|Customer)|TestWorkspacePayment' -v
+  go test ./internal/httpapi -count=1 -run 'TestBilling(Identity|Merchant|Customer)|TestWorkspacePayment|TestRouting' -v
 ```
 
 The published client reads and updates an upgraded profile, then checks out

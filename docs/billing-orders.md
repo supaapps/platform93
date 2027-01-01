@@ -2,8 +2,8 @@
 
 Orders record approved terms. Creating an order does **not** create a
 checkout, reserve funds, charge a provider, issue an invoice or grant access.
-Only the direct strategy is recorded. Strategy selection and initiating
-collection against a backend-created order are not available.
+Each new order records one strategy. Initiating collection against a
+backend-created order is an internal integration, not a public HTTP operation.
 
 ## Backend API
 
@@ -68,12 +68,78 @@ is invented. A definitive failure can be retried under the same key with the
 original terms and unchanged policy. Ambiguous attempts use existing checkout
 recovery. Without a key, separate checkout requests remain separate purchases.
 
-Checkout session IDs are attempt IDs. A paid checkout or successful intent
+Checkout session IDs are attempt IDs. For ordinary purchases, a paid checkout or successful intent
 can establish settlement. The first successful attempt wins; a different
 intent cannot replace it. A one-time grant's source is the checkout ID; a
 subscription grant's source is the subscription ID. Fulfillment and settlement
 are independent, and the order is completed only when both are recorded.
 Subscription renewals remain governed by the subscription lifecycle.
+
+For [journal entries](billing-ledger.md) a reservation is not settlement.
+Legacy journal references remain valid without an order. No historical
+records are backfilled.
+
+## Saved card setup retries
+
+Retry a pending setup with the same request and idempotency key within
+23 hours. The provider customer and hosted session use separate stable
+keys derived from the same consent ID. After activation or revocation,
+the setup URL is not reissued: a retry returns `409 setup_conflict`.
+Read the current payment methods instead of opening a second setup.
+
+## Choosing a strategy
+
+Omit `strategy` to use the account default (initially `direct`). A backend
+relaying a deliberate customer choice may submit one name from the profile's
+`payment_options.choices`. The app allowlist is empty by default. Even a
+permitted account strategy cannot be explicitly selected without it. Order
+creation checks the entire approved total, captures the decision separately
+from the checkout policy and does not debit or reserve funds. A later debit
+rechecks the policy and capacity under the profile lock.
+
+- Direct checkout keeps its original payload. A non-direct default cannot
+  silently use the provider. Legacy checkout can return a capacity denial,
+  or `order_routing_required` when it cannot represent the chosen route.
+- Prepaid uses [unexpired, unreserved money lots](prepaid-lots.md) of matching
+  currency and precision. A shortfall returns `insufficient_balance`. Recharge
+  separately, never combine a partial spend with a card charge.
+- [Postpaid](postpaid-policy.md) requires active business approval and a trusted
+  invoicing and suspension check. A finite ceiling includes held and outstanding
+  amounts. Insufficient capacity returns `credit_limit_exceeded`. Without that
+  integration, routing fails closed and postpaid is not offered as a choice.
+  Unlimited still posts the entire receivable. Free access uses manual grants.
+
+## Payment track integration
+
+Use the application-scoped database and READ COMMITTED. Authorize the payer
+before calling the service. Supply the same trusted `billingorder.Router` to
+order creation and collection. Its `Book` posts real charges. Its optional
+`Check` is the transactional postpaid eligibility boundary, not a request flag.
+
+1. Call `Router.CollectTx` with the order ID, actor, approved strategy and a
+   stable unique attempt ID. Never supply an amount. The service reads the
+   immutable order. Roll back on errors. Commit successful charges and durable
+   denials; surface the returned denial code without dispatching a provider.
+2. Only a **new**, committed pending direct attempt may dispatch provider I/O.
+   Use the attempt ID as provider idempotency key and correlate the entire
+   snapshot total. A replay is not permission to dispatch again. Legacy
+   checkout sessions keep their own recovery protocol.
+3. Use `billingorder.RecordDirectTx` to record authoritative success (charged)
+   or confirmed non-collection (denied). Mark timeouts uncertain. A reconciler
+   must verify the provider outcome before closing uncertainty. A customer
+   cannot report provider outcomes.
+4. Only after denial may the caller approve another full-order attempt with
+   a new ID, the denied `PreviousID`, and an explicitly allowed strategy.
+   Pending, uncertain and charged predecessors block replacements. The order
+   read model shows the latest choice and retains each previous decision.
+   Never call generic posting helpers to collect a routed backend order.
+
+Reapply runtime grants after migration 00030. Downgrade refuses to discard
+recorded routing decisions or attempts.
+
+[Prepaid recharges](prepaid-funding.md) have `purpose: recharge`. Only a
+confirmed automatic payment settles them. Their fulfillment source is a
+ledger entry, never an entitlement.
 
 For order-related [journal entries](billing-ledger.md) use
 `billingorder.Post` in the caller's scoped transaction. It validates the

@@ -120,10 +120,17 @@ func (s *Server) readBillingProfile(ctx context.Context, app, id string) (json.R
 SELECT p.id,p.subject_type,p.subject_id,p.name,p.email,p.tax_id,p.version,p.customer_type,
        p.legal_name,p.contact_name,p.billing_email,p.locale,p.tax_ids,p.merchant_id,p.accounting_reference,
        jsonb_build_object('default_strategy',p.default_strategy,
-         'checkout_available',p.default_strategy='direct',
-         'choices',CASE WHEN p.default_strategy='direct' AND 'direct'=ANY(p.permitted_strategies)
-           AND EXISTS(SELECT FROM billing_choice_policies c WHERE c.application_id=p.application_id AND 'direct'=ANY(c.allowlist))
-           THEN ARRAY['direct'] ELSE ARRAY[]::text[] END) AS payment_options,
+         'checkout_available',p.default_strategy='direct' AND NOT EXISTS(SELECT FROM workspaces w
+           WHERE p.subject_type='workspace' AND w.application_id=p.application_id AND w.id=p.subject_id AND w.billing_review_required),
+         'choices',ARRAY(SELECT option FROM billing_choice_policies c
+           CROSS JOIN LATERAL unnest(c.allowlist) WITH ORDINALITY AS choices(option,position)
+           WHERE c.application_id=p.application_id AND option=ANY(p.permitted_strategies)
+           AND NOT EXISTS(SELECT FROM workspaces w WHERE p.subject_type='workspace' AND w.application_id=p.application_id
+             AND w.id=p.subject_id AND w.billing_review_required)
+           AND (option='direct' OR (option='prepaid' AND EXISTS(
+             SELECT FROM billing_prepaid_accounts a WHERE a.application_id=p.application_id AND a.merchant_id=p.merchant_id
+             AND a.subject_type=p.subject_type AND a.subject_id=p.subject_id AND left(a.unit,6)='MONEY_')))
+           ORDER BY position)) AS payment_options,
        (SELECT a.id FROM addresses a WHERE a.application_id=p.application_id AND a.billing_profile_id=p.id AND a.is_active LIMIT 1) AS default_address_id
 FROM billing_profiles p WHERE p.application_id=$1 AND p.id=$2) profile`, app, id).Scan(&profile)
 	return profile, err

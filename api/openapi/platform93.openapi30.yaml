@@ -4305,7 +4305,7 @@ paths:
       operationId: serviceCreateBillingOrder
       tags:
         - Billing
-      summary: Record a direct order without initiating collection
+      summary: Record a single-strategy order without initiating collection
       description: >-
         Requires a machine client with billing/write. Supply both product and price IDs for a catalog line, or description, unit amount, currency exponent and
         tax behavior for a custom line. Amounts are in minor units.
@@ -4397,7 +4397,7 @@ paths:
       operationId: controlCreateBillingOrder
       tags:
         - Billing
-      summary: Record a direct order without initiating collection
+      summary: Record a single-strategy order without initiating collection
       security:
         - controlBearer: []
         - controlCookie: []
@@ -6419,6 +6419,262 @@ paths:
       responses:
         '204':
           description: Provider credentials verified
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: listSavedPaymentMethods
+      tags:
+        - Billing
+      summary: List active masked personal methods
+      description: Requires billing:payment_methods:manage and the personal payer's own user or owned workspace.
+      responses:
+        '200':
+          description: List active masked personal methods
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedPaymentMethods'
+        '403':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/setup:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: setupPaymentMethod
+      tags:
+        - Billing
+      summary: Record explicit consent and start hosted setup without reserving funds
+      description: Requires billing:payment_methods:manage and the personal payer's own user or owned workspace.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentMethodAgreement'
+      responses:
+        '201':
+          description: Record explicit consent and start hosted setup without reserving funds
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostedMethodSetup'
+        '403':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/{method_id}/default:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: method_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: defaultPaymentMethod
+      tags:
+        - Billing
+      summary: Choose the default for this account, currency and purpose
+      description: Requires billing:payment_methods:manage and the personal payer's own user or owned workspace.
+      responses:
+        '204':
+          description: Choose the default for this account, currency and purpose
+        '403':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/{method_id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: method_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: removePaymentMethod
+      tags:
+        - Billing
+      summary: Withdraw consent and detach the method
+      description: Requires billing:payment_methods:manage and the personal payer's own user or owned workspace.
+      responses:
+        '202':
+          description: Consent revoked locally. Retry removal to finish provider detachment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MethodDetachPending'
+        '204':
+          description: Withdraw consent and detach the method
+        '403':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/balance-adjustments:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: controlAdjustPrepaidBalance
+      tags:
+        - Billing
+      description: Requires Platform billing administrator access. Adds a positive audited lot.
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BalanceAdjustment'
+      responses:
+        '201':
+          description: Journal entry identifying the lot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceAdjustmentReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/balance-adjustments:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceAdjustPrepaidBalance
+      tags:
+        - Billing
+      description: Requires a machine client with application billing/adjust. Adds a positive audited lot.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BalanceAdjustment'
+      responses:
+        '201':
+          description: Journal entry identifying the lot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceAdjustmentReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/recharges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: createBalanceRecharge
+      tags:
+        - Billing
+      description: Explicit customer checkout for a separate one-time funding order. Never retries a purchase. Requires a prepaid-enabled account with a seller.
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBalanceRecharge'
+      responses:
+        '200':
+          description: Recovered funding checkout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutSession'
+        '201':
+          description: New funding checkout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutSession'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/billing/checkout-sessions:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -11800,6 +12056,172 @@ components:
           schema:
             $ref: '#/components/schemas/OwnershipTransferResult'
   schemas:
+    PaymentMethodAgreement:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - provider_id
+        - agreement_version
+        - purpose
+        - timing
+        - currency
+        - max_amount_minor
+        - agreed
+        - success_uri
+        - cancel_uri
+      properties:
+        merchant_id:
+          type: string
+          format: uuid
+        provider_id:
+          type: string
+          format: uuid
+        agreement_version:
+          type: string
+          enum:
+            - off_session_v1
+        purpose:
+          type: string
+          enum:
+            - invoice
+            - subscription
+        timing:
+          type: string
+          enum:
+            - on_due_date
+            - on_renewal
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        max_amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        agreed:
+          type: boolean
+          enum:
+            - true
+        success_uri:
+          type: string
+          format: uri
+        cancel_uri:
+          type: string
+          format: uri
+    HostedMethodSetup:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - agreed_at
+        - checkout_uri
+        - funds_reserved
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreed_at:
+          type: string
+          format: date-time
+        checkout_uri:
+          type: string
+          format: uri
+        funds_reserved:
+          type: boolean
+          enum:
+            - false
+    SavedPaymentMethod:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - agreed_at
+        - merchant_id
+        - provider_id
+        - agreement_version
+        - purpose
+        - timing
+        - currency
+        - max_amount_minor
+        - brand
+        - last_four
+        - exp_month
+        - exp_year
+        - is_default
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreed_at:
+          type: string
+          format: date-time
+        merchant_id:
+          type: string
+          format: uuid
+        provider_id:
+          type: string
+          format: uuid
+        agreement_version:
+          type: string
+          enum:
+            - off_session_v1
+        purpose:
+          type: string
+          enum:
+            - invoice
+            - subscription
+        timing:
+          type: string
+          enum:
+            - on_due_date
+            - on_renewal
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        max_amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        brand:
+          type: string
+        last_four:
+          type: string
+          pattern: ^[0-9]{4}$
+        exp_month:
+          type: integer
+          minimum: 1
+          maximum: 12
+        exp_year:
+          type: integer
+        is_default:
+          type: boolean
+    SavedPaymentMethods:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SavedPaymentMethod'
+    MethodDetachPending:
+      type: object
+      additionalProperties: false
+      required:
+        - revoked
+        - detach_pending
+      properties:
+        revoked:
+          type: boolean
+          enum:
+            - true
+        detach_pending:
+          type: boolean
+          enum:
+            - true
     StepRule:
       type: object
       additionalProperties: false
@@ -14466,6 +14888,117 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+    CreditBalance:
+      type: object
+      additionalProperties: false
+      description: Fixed positive decimal quantity, not a payment amount. Currency uses three letters and at most six fractional digits.
+      required:
+        - denomination
+        - unit
+        - precision
+        - amount
+      properties:
+        denomination:
+          type: string
+          enum:
+            - currency
+            - service
+        unit:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]{0,26}$
+        precision:
+          type: integer
+          minimum: 0
+          maximum: 18
+        amount:
+          type: string
+          maxLength: 40
+          pattern: ^[0-9]+([.][0-9]+)?$
+    BalanceAdjustment:
+      type: object
+      additionalProperties: false
+      required:
+        - merchant_id
+        - subject_type
+        - subject_id
+        - source
+        - credit_balance
+        - reason
+        - external_reference
+      properties:
+        merchant_id:
+          $ref: '#/components/schemas/UUID'
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        credit_balance:
+          $ref: '#/components/schemas/CreditBalance'
+        source:
+          type: string
+          enum:
+            - adjusted
+            - promotional
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        external_reference:
+          type: string
+          minLength: 1
+          maxLength: 255
+        expires_at:
+          type: string
+          format: date-time
+          description: Only promotional lots can expire.
+    BalanceAdjustmentReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - entry_id
+      properties:
+        entry_id:
+          $ref: '#/components/schemas/UUID'
+    CreateBalanceRecharge:
+      type: object
+      additionalProperties: false
+      required:
+        - price_id
+        - success_uri
+        - cancel_uri
+        - external_reference
+      properties:
+        price_id:
+          $ref: '#/components/schemas/UUID'
+        provider_id:
+          $ref: '#/components/schemas/UUID'
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        success_uri:
+          type: string
+          format: uri
+        cancel_uri:
+          type: string
+          format: uri
+        external_reference:
+          type: string
+          minLength: 1
+          maxLength: 255
+        payment_methods:
+          type: array
+          items:
+            type: string
+            enum:
+              - card
+              - twint
     Product:
       type: object
       required:
@@ -14479,6 +15012,8 @@ components:
         - features
         - version
       properties:
+        credit_balance:
+          $ref: '#/components/schemas/CreditBalance'
         id:
           $ref: '#/components/schemas/UUID'
         key:
@@ -14927,6 +15462,9 @@ components:
         - total_minor
         - lines
       properties:
+        strategy:
+          $ref: '#/components/schemas/PaymentStrategy'
+          description: Explicit full-order choice. Omit to use the account default. Requires the application allowlist and account permission.
         subject_type:
           type: string
           enum:
@@ -15009,6 +15547,8 @@ components:
         - currency_exponent
         - tax_behavior
       properties:
+        credit_balance:
+          $ref: '#/components/schemas/CreditBalance'
         product_id:
           $ref: '#/components/schemas/UUID'
         price_id:
@@ -15075,6 +15615,12 @@ components:
         - status
         - payment_ids
       properties:
+        strategy:
+          $ref: '#/components/schemas/PaymentStrategy'
+        previous_id:
+          $ref: '#/components/schemas/UUID'
+        denial_code:
+          type: string
         id:
           $ref: '#/components/schemas/UUID'
         status:
@@ -15101,6 +15647,12 @@ components:
         - fulfillment_status
         - attempts
       properties:
+        purpose:
+          type: string
+          enum:
+            - purchase
+            - recharge
+          description: A recharge funds a prepaid balance only. It never settles a prior purchase or grants catalog access.
         subject_type:
           type: string
           enum:
@@ -15129,9 +15681,7 @@ components:
           type: string
           format: date-time
         strategy:
-          type: string
-          enum:
-            - direct
+          $ref: '#/components/schemas/PaymentStrategy'
         status:
           type: string
           enum:
@@ -20766,6 +21316,8 @@ components:
         - key
         - name
       properties:
+        credit_balance:
+          $ref: '#/components/schemas/CreditBalance'
         key:
           type: string
         name:

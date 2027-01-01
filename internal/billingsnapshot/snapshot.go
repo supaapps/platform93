@@ -24,28 +24,29 @@ type Obligation struct {
 // Line is either catalog-backed (both IDs, resolved at capture) or backend-priced
 // (neither ID). Amounts are in minor units, before any provider-calculated tax.
 type Line struct {
-	ID                   string     `json:"id,omitempty"`
-	InvoiceLineReference string     `json:"invoice_line_reference,omitempty"`
-	ProductID            string     `json:"product_id,omitempty"`
-	PriceID              string     `json:"price_id,omitempty"`
-	ProductName          string     `json:"product_name,omitempty"`
-	ProductKey           string     `json:"product_key,omitempty"`
-	PriceKey             string     `json:"price_key,omitempty"`
-	Description          string     `json:"description"`
-	Quantity             int64      `json:"quantity"`
-	Unit                 string     `json:"unit"`
-	UnitAmountMinor      int64      `json:"unit_amount_minor"`
-	Currency             string     `json:"currency"`
-	CurrencyExponent     int        `json:"currency_exponent"`
-	TaxBehavior          string     `json:"tax_behavior"`
-	Reference            *string    `json:"reference,omitempty"`
-	ServiceStart         *time.Time `json:"service_start,omitempty"`
-	ServiceEnd           *time.Time `json:"service_end,omitempty"`
-	Mode                 string     `json:"mode,omitempty"`
-	Interval             *string    `json:"interval_unit,omitempty"`
-	IntervalCount        *int       `json:"interval_count,omitempty"`
-	ValiditySeconds      *int64     `json:"validity_seconds,omitempty"`
-	GraceSeconds         int64      `json:"grace_seconds"`
+	CreditBalance        json.RawMessage `json:"credit_balance,omitempty"`
+	ID                   string          `json:"id,omitempty"`
+	InvoiceLineReference string          `json:"invoice_line_reference,omitempty"`
+	ProductID            string          `json:"product_id,omitempty"`
+	PriceID              string          `json:"price_id,omitempty"`
+	ProductName          string          `json:"product_name,omitempty"`
+	ProductKey           string          `json:"product_key,omitempty"`
+	PriceKey             string          `json:"price_key,omitempty"`
+	Description          string          `json:"description"`
+	Quantity             int64           `json:"quantity"`
+	Unit                 string          `json:"unit"`
+	UnitAmountMinor      int64           `json:"unit_amount_minor"`
+	Currency             string          `json:"currency"`
+	CurrencyExponent     int             `json:"currency_exponent"`
+	TaxBehavior          string          `json:"tax_behavior"`
+	Reference            *string         `json:"reference,omitempty"`
+	ServiceStart         *time.Time      `json:"service_start,omitempty"`
+	ServiceEnd           *time.Time      `json:"service_end,omitempty"`
+	Mode                 string          `json:"mode,omitempty"`
+	Interval             *string         `json:"interval_unit,omitempty"`
+	IntervalCount        *int            `json:"interval_count,omitempty"`
+	ValiditySeconds      *int64          `json:"validity_seconds,omitempty"`
+	GraceSeconds         int64           `json:"grace_seconds"`
 }
 
 type Customer struct {
@@ -103,11 +104,11 @@ func Capture(ctx context.Context, tx pgx.Tx, o Obligation) (Snapshot, error) {
 			continue
 		}
 		err := tx.QueryRow(ctx, `SELECT p.key,p.name,p.description,pr.key,pr.mode,pr.amount_minor,pr.currency,pr.currency_exponent,
-      pr.tax_behavior,pr.interval_unit,pr.interval_count,pr.validity_seconds,pr.grace_seconds
+      pr.tax_behavior,pr.interval_unit,pr.interval_count,pr.validity_seconds,pr.grace_seconds,p.credit_balance
     FROM prices pr JOIN products p ON p.application_id=pr.application_id AND p.id=pr.product_id
     WHERE pr.application_id=$1 AND p.id=$2 AND pr.id=$3 AND pr.active AND p.status='active'
     FOR SHARE OF pr,p`, o.ApplicationID, l.ProductID, l.PriceID).Scan(&l.ProductKey, &l.ProductName, &l.Description, &l.PriceKey, &l.Mode,
-			&l.UnitAmountMinor, &l.Currency, &l.CurrencyExponent, &l.TaxBehavior, &l.Interval, &l.IntervalCount, &l.ValiditySeconds, &l.GraceSeconds)
+			&l.UnitAmountMinor, &l.Currency, &l.CurrencyExponent, &l.TaxBehavior, &l.Interval, &l.IntervalCount, &l.ValiditySeconds, &l.GraceSeconds, &l.CreditBalance)
 		if err != nil {
 			return Snapshot{}, err
 		}

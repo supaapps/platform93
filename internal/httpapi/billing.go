@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/supaapps/platform93/internal/billingorder"
 	"github.com/supaapps/platform93/internal/billingsnapshot"
 	"github.com/supaapps/platform93/internal/kernel"
+	"github.com/supaapps/platform93/internal/ledger"
 )
 
 const stripeAPIVersion = "2026-04-22.dahlia"
@@ -146,6 +148,22 @@ func (s *Server) writeBillingProviderPage(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) createCheckoutSession(w http.ResponseWriter, r *http.Request) {
+	s.startCheckout(w, r, false)
+}
+
+func (s *Server) createRecharge(w http.ResponseWriter, r *http.Request) {
+	if actor(r).Type != "user" {
+		kernel.WriteProblem(w, r, 403, "customer_required", "A customer must initiate a recharge.")
+		return
+	}
+	if strings.TrimSpace(r.Header.Get("Idempotency-Key")) == "" {
+		kernel.WriteProblem(w, r, 400, "invalid_idempotency_key", "A recharge requires an Idempotency-Key.")
+		return
+	}
+	s.startCheckout(w, r, true)
+}
+
+func (s *Server) startCheckout(w http.ResponseWriter, r *http.Request, recharge bool) {
 	rawRequest, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		kernel.WriteProblem(w, r, 400, "invalid_request_body", "The request body could not be read.")
@@ -192,10 +210,22 @@ func (s *Server) createCheckoutSession(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_external_reference", "External reference must contain between 1 and 255 characters.")
 		return
 	}
+	if recharge && request.ExternalReference == nil {
+		kernel.WriteProblem(w, r, 422, "invalid_external_reference", "Provide a reference unique to this funding order.")
+		return
+	}
 	// Check before recovery can contact the provider. The reservation
 	// transaction repeats this check under lock.
-	if !directCheckoutAllowed(w, r, s.app.DB, request.SubjectType, request.SubjectID) {
-		return
+	if !recharge {
+		err = pgx.BeginFunc(r.Context(), s.app.DB, func(tx pgx.Tx) error {
+			return s.orderRouter().CheckLegacy(r.Context(), tx, chi.URLParam(r, "application_id"), request.SubjectType, request.SubjectID, request.PriceID)
+		})
+		if err != nil {
+			if !paymentDenied(w, r, err) {
+				billingUnavailable(w, r)
+			}
+			return
+		}
 	}
 	if !s.billingRedirectAllowed(r, request.SuccessURI) || !s.billingRedirectAllowed(r, request.CancelURI) {
 		kernel.WriteProblem(w, r, 422, "redirect_not_allowed", "Checkout redirects must exactly match an enabled client redirect URI.")
@@ -211,12 +241,17 @@ AND ($2='' OR candidate.id::text=$2) AND (candidate.application_id=pr.applicatio
 (candidate.application_id IS NULL AND candidate.organization_id=a.organization_id AND candidate.inheritable) OR
 (candidate.application_id IS NULL AND candidate.organization_id IS NULL AND candidate.inheritable))
 ORDER BY CASE WHEN candidate.application_id IS NOT NULL THEN 0 WHEN candidate.organization_id IS NOT NULL THEN 1 ELSE 2 END,candidate.created_at DESC LIMIT 1) pc ON true
-WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') AND pr.active=true AND p.status='active'`, request.PriceID, request.ProviderID, chi.URLParam(r, "application_id")).Scan(&mode, &currency, &checkoutConfig, &secretCipher, &apiVersion, &providerConnectionID, &amount, &productID)
+WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') AND pr.active=true AND p.status='active'
+AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.amount_minor>0))`, request.PriceID, request.ProviderID, chi.URLParam(r, "application_id"), recharge).Scan(&mode, &currency, &checkoutConfig, &secretCipher, &apiVersion, &providerConnectionID, &amount, &productID)
 	if err != nil {
 		kernel.WriteProblem(w, r, 422, "checkout_unavailable", "The selected price or provider is unavailable.")
 		return
 	}
 	config := decodeMap(checkoutConfig)
+	if recharge && boolValue(config["promotion_codes"]) {
+		kernel.WriteProblem(w, r, 422, "invalid_funding_price", "Recharge requires a fixed price without promotion codes.")
+		return
+	}
 	if len(request.PaymentMethods) == 0 {
 		request.PaymentMethods = stringSlice(config["payment_methods"])
 	}
@@ -236,7 +271,7 @@ WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') 
 		kernel.WriteJSON(w, 200, resume)
 		return
 	}
-	tx, ok := s.guardRecurringCheckout(w, r, request.SubjectType, request.SubjectID, productID, request.PriceID, policy)
+	tx, ok := s.guardCheckout(w, r, request.SubjectType, request.SubjectID, productID, policy, recharge)
 	if !ok {
 		return
 	}
@@ -251,7 +286,9 @@ WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') 
 	var order billingorder.Result
 	if err == nil {
 		order, err = billingorder.Create(r.Context(), tx, billingorder.Command{
-			Key: requestKey, Hash: requestHash, Policy: policyJSON,
+			Router:   s.orderRouter(),
+			Recharge: recharge,
+			Key:      requestKey, Hash: requestHash, Policy: policyJSON,
 			Terms: billingsnapshot.Obligation{
 				ApplicationID: appID, SubjectType: request.SubjectType, SubjectID: request.SubjectID,
 				SourceType: "checkout", SourceID: sessionID.String(), ExternalReference: request.ExternalReference,
@@ -261,12 +298,26 @@ WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') 
 		})
 	}
 	snapshot := order.Snapshot
-	if err == billingorder.ErrConflict {
+	if paymentDenied(w, r, err) {
+		return
+	}
+	if err == billingorder.ErrConflict || uniqueConstraint(err, "recharge_reference") {
 		kernel.WriteProblem(w, r, 409, "order_conflict", "The existing order cannot start a new checkout.")
 		return
 	}
 	if err == nil && snapshot.Lines[0].Mode != mode {
 		err = fmt.Errorf("checkout mode changed")
+	}
+	if err == nil && recharge {
+		err = s.prepareRecharge(r.Context(), tx, appID, order.ID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows), errors.Is(err, ledger.ErrInvalid), errors.Is(err, ledger.ErrUnbound), errors.Is(err, ledger.ErrPrepaidAccount):
+			kernel.WriteProblem(w, r, 409, "recharge_unavailable", "Check prepaid access, seller and credit unit precision.")
+			return
+		case err != nil:
+			billingUnavailable(w, r)
+			return
+		}
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO checkout_sessions (id,application_id,subject_type,subject_id,price_id,provider_connection_id,payment_methods,policy_snapshot,success_uri,cancel_uri,external_reference,request_key,request_hash,order_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14)`, sessionID, appID, request.SubjectType, request.SubjectID, request.PriceID, providerConnectionID, request.PaymentMethods, policyJSON, request.SuccessURI, request.CancelURI, request.ExternalReference, requestKey, requestHash, order.ID)
@@ -433,7 +484,10 @@ func (s *Server) stripeEventApplicationsFromRecords(ctx context.Context, connect
 	refundID, disputeID := "", ""
 	checkoutID := ""
 	clientReference := ""
+	methodID := ""
 	switch {
+	case strings.HasPrefix(eventType, "payment_method."):
+		methodID = objectID
 	case strings.HasPrefix(eventType, "checkout.session."):
 		checkoutID = objectID
 		clientReference = stringValue(object["client_reference_id"])
@@ -462,7 +516,9 @@ UNION ALL SELECT application_id,5 FROM billing_customers WHERE provider_connecti
 UNION ALL SELECT application_id,6 FROM refunds WHERE provider_connection_id=$1 AND provider_refund_id=NULLIF($7,'')
 UNION ALL SELECT application_id,7 FROM disputes WHERE provider_connection_id=$1 AND provider_dispute_id=NULLIF($8,'')
 UNION ALL SELECT application_id,8 FROM checkout_sessions WHERE provider_connection_id=$1 AND id::text=NULLIF($9,'')
-) candidates`, connectionID, checkoutID, subscriptionID, invoiceID, paymentID, customerID, refundID, disputeID, clientReference)
+UNION ALL SELECT application_id,9 FROM checkout_sessions WHERE provider_connection_id=$1 AND recharge_intent_id=NULLIF($5,'')
+UNION ALL SELECT application_id,10 FROM payment_method_consents WHERE provider_connection_id=$1 AND payment_method_id=NULLIF($10,'')
+) candidates`, connectionID, checkoutID, subscriptionID, invoiceID, paymentID, customerID, refundID, disputeID, clientReference, methodID)
 	if err != nil {
 		return nil, err
 	}
@@ -780,11 +836,15 @@ func safeRedirect(value string) bool {
 }
 
 func (s *Server) billingRedirectAllowed(r *http.Request, value string) bool {
+	return registeredBillingRedirect(r, s.app.DB, value)
+}
+
+func registeredBillingRedirect(r *http.Request, q tokenQueryer, value string) bool {
 	if !safeRedirect(value) {
 		return false
 	}
 	var allowed bool
-	_ = s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM clients
+	_ = q.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM clients
 WHERE application_id=$1 AND disabled_at IS NULL AND NOT resource_only AND $2=ANY(redirect_uris))`, chi.URLParam(r, "application_id"), value).Scan(&allowed)
 	return allowed
 }
