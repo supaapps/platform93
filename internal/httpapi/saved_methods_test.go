@@ -220,6 +220,36 @@ func TestSavedSharedConnectionAndWithdrawal(t *testing.T) {
 	f.check(f.use, false)
 }
 
+func TestSavedWithdrawalRacesActivation(t *testing.T) {
+	f := newSaved(t, "user")
+	f.request("POST", "/setup", 201)
+	withdraw, fail := true, true
+	http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
+		if withdraw && strings.HasPrefix(r.URL.Path, "/v1/setup_intents/") {
+			withdraw = false
+			f.request("DELETE", "/"+f.id, 204)
+		}
+		if fail && strings.HasSuffix(r.URL.Path, "/detach") {
+			fail = false
+			return billingProviderJSON(map[string]string{"error": "temporarily unavailable"}, 503), nil
+		}
+		return f.provider(r)
+	})
+	f.complete("cus_personal", 503)
+	f.complete("cus_personal", 503)
+	var pending bool
+	err := f.app.DB.QueryRow(t.Context(), `SELECT revoked_at IS NOT NULL AND activated_at IS NULL AND detached_at IS NULL
+ FROM payment_method_consents WHERE id=$1`, f.id).Scan(&pending)
+	if err != nil || !pending || withdraw || fail {
+		t.Fatal("expected withdrawn method awaiting cleanup", err, pending, withdraw, fail)
+	}
+	f.complete("cus_personal", 200)
+	if f.detaches != 1 {
+		t.Fatal("retry did not complete cleanup")
+	}
+	f.check(f.use, false)
+}
+
 func TestSavedWithdrawalBeforeCompletion(t *testing.T) {
 	f := newSaved(t, "user")
 	f.request("POST", "/setup", 201)

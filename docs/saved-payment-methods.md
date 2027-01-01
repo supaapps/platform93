@@ -70,7 +70,11 @@ and expanded card against the stored setup. Only a successful off-session
 intent activates a method. Setup payloads and client secrets are not retained;
 activation is idempotent on the stored session. Revoked setups cannot reactivate.
 Abandoned sessions expire at Stripe; withdrawing pending consent blocks local
-use but does not close an already open hosted page.
+use but does not close an already open hosted page. If the customer finishes
+later, a verified completion webhook detaches the card without activating it.
+Temporary cleanup failures return 503 for redelivery. If delivery retries
+are exhausted or the provider connection has changed, verify the original
+setup at Stripe and detach any remaining card from its setup customer there.
 
 These routes never initiate collection. Future charge code must independently
 authorize the actor, establish the obligation and due date, and call
