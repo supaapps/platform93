@@ -16,6 +16,7 @@ type holdChecks struct{ ready, partial, eligible bool }
 func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *holdChecks) error {
 	err := tx.QueryRow(ctx, `SELECT p.provider_connection_id,p.provider_payment_id,p.provider_customer_id,
  p.authorization_snapshot_id,c.id,p.currency,p.authorized_minor,p.capturable_minor,pc.secret_ciphertext,pc.api_version,
+ c.subject_type,c.subject_id,price.product_id,c.price_id,
  coalesce(p.status='requires_capture' AND p.captured_minor=0 AND p.amount_received_minor=0
  AND ($3='release' OR o.settled_attempt_id IS NULL)
  AND p.capture_before>clock_timestamp() AND p.capturable_minor BETWEEN 1 AND p.authorized_minor,false),
@@ -32,8 +33,9 @@ func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *hol
  AND c.provider_connection_id=pc.id AND c.manual_intent_id=p.provider_payment_id
  JOIN prices price ON price.application_id=c.application_id AND price.id=c.price_id AND price.capture_method='manual'
  JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id AND o.strategy='direct'
- AND o.snapshot_id=p.authorization_snapshot_id AND o.policy_snapshot->>'capture_method'='manual'
+ AND o.purpose='purchase' AND o.snapshot_id=p.authorization_snapshot_id AND o.policy_snapshot->>'capture_method'='manual'
  JOIN billing_snapshots s ON s.application_id=p.application_id AND s.id=o.snapshot_id
+ AND s.source_type='checkout' AND NOT (s.lines->0 ? 'credit_balance')
  AND (s.subject_type,s.subject_id)=(c.subject_type,c.subject_id) AND s.currency=p.currency AND s.total_minor=p.authorized_minor
  JOIN billing_customers b ON b.application_id=p.application_id AND b.id=p.billing_customer_id
  AND b.provider_connection_id=pc.id AND b.provider_customer_id=p.provider_customer_id
@@ -42,7 +44,8 @@ func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *hol
  AND ((c.subject_type='user' AND EXISTS(SELECT FROM users WHERE application_id=$1 AND id=c.subject_id AND status='active'))
  OR (c.subject_type='workspace' AND EXISTS(SELECT FROM workspaces WHERE application_id=$1 AND id=c.subject_id
  AND deleted_at IS NULL AND NOT billing_review_required))) FOR UPDATE OF c,p`, op.app, op.payment, op.action).Scan(
-		&op.connection, &op.intent, &op.customer, &op.snapshot, &op.checkout, &op.currency, &op.initial, &op.available, &op.cipher, &op.version, &checks.ready, &checks.partial, &checks.eligible)
+		&op.connection, &op.intent, &op.customer, &op.snapshot, &op.checkout, &op.currency, &op.initial, &op.available, &op.cipher, &op.version,
+		&op.subjectType, &op.subjectID, &op.productID, &op.priceID, &checks.ready, &checks.partial, &checks.eligible)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errHoldMissing
 	}

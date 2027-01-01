@@ -117,6 +117,7 @@ var errHoldMissing = errors.New("authorization not found")
 type paymentOperation struct {
 	app, payment, action, id                                   string
 	connection, intent, customer, snapshot, checkout, currency string
+	subjectType, subjectID, productID, priceID                 string
 	cipher, version                                            string
 	initial, amount, available                                 int64
 	lease                                                      time.Time

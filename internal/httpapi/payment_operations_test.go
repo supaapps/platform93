@@ -245,6 +245,12 @@ func TestPaymentOperationProviderChecks(t *testing.T) {
 			attempt(503)
 			intent[k] = original
 		}
+		original := intent["metadata"]
+		for _, k := range []string{"platform93_application_id", "platform93_checkout_id", "platform93_subject_id", "platform93_subject_type", "platform93_product_id", "platform93_price_id", "platform93_custom_attempt"} {
+			intent["metadata"] = map[string]any{k: uuid.NewString()}
+			attempt(503)
+		}
+		intent["metadata"] = original
 		if len(providerKeys) != 0 {
 			t.Fatal("mismatched provider object dispatched")
 		}
@@ -264,10 +270,42 @@ func TestPaymentOperationProviderChecks(t *testing.T) {
 	})
 }
 
+func TestPaymentOperationDeadlineDuringRead(t *testing.T) {
+	exerciseManualCapture(t, false, func(b *billingReviewFixture, id string, intent map[string]any, f *stripeWebhookFixture) {
+		token := paymentTokens(b)("billing/payments/capture")
+		reads := 0
+		http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Method != "GET" {
+				t.Fatal("dispatched after expiry")
+			}
+			reads++
+			b.exec("UPDATE payments SET capture_before=clock_timestamp()-interval '1 second' WHERE id=$1", id)
+			return billingProviderJSON(intent, 200), nil
+		})
+		for range 2 {
+			w := b.jsonCall("/billing/payments/"+id+"/capture", map[string]string{"reason": "Delivered"}, token, "deadline-read")
+			if w.Code != 503 {
+				t.Fatal(w.Code, w.Body)
+			}
+		}
+		var pending bool
+		err := b.app.DB.QueryRow(t.Context(), `SELECT dispatched_at IS NULL AND completed_at IS NULL
+ AND NOT fulfill_entitlement AND NOT EXISTS(SELECT FROM entitlement_grants)
+ FROM payment_operations WHERE payment_id=$1`, id).Scan(&pending)
+		if err != nil || !pending || reads != 2 {
+			t.Fatal(err, pending, reads)
+		}
+	})
+}
+
 func TestPaymentOperationUserWildcard(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", nil)
 	r = r.WithContext(kernel.WithActor(r.Context(), kernel.Actor{Type: "user", Permissions: []string{"*", applicationPermission(r, "billing/payments/capture")}}))
 	if (&Server{}).paymentAuthority(r, "capture", false) {
 		t.Fatal("application user allowed")
+	}
+	r = r.WithContext(kernel.WithActor(r.Context(), kernel.Actor{Type: "client", Permissions: []string{"*", applicationPermission(r, "billing/*")}}))
+	if (&Server{}).paymentAuthority(r, "capture", false) || (&Server{}).paymentAuthority(r, "release", false) {
+		t.Fatal("machine wildcard granted a payment action")
 	}
 }

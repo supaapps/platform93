@@ -1,7 +1,7 @@
 -- +goose Up
 -- An operation is a final decision about a Stripe authorization, not a local
 -- ledger reservation. Keep its replay fence after the HTTP cache expires.
-ALTER TABLE public.payments ADD CONSTRAINT payment_tenant_key UNIQUE(application_id,id);
+-- The composite payment foreign key uses the existing payments_application_identity index.
 CREATE TABLE public.payment_operations (
  id uuid PRIMARY KEY,
  application_id uuid NOT NULL,
@@ -65,4 +65,3 @@ END $$;
 -- +goose StatementEnd
 DROP TABLE public.payment_operations;
 DROP FUNCTION public.guard_payment_decision();
-ALTER TABLE public.payments DROP CONSTRAINT payment_tenant_key;
