@@ -269,6 +269,16 @@ final class MachineClient
         return $this->request('POST', '/billing/orders', $order, $idempotencyKey);
     }
 
+    /**
+     * Reuse the same attempt_id for retries and to close a reservation.
+     * @param array{action:'purchase'|'reserve'|'capture'|'release',attempt_id:string,previous_id?:string,amount_minor?:int} $operation
+     * @return array{attempt_id:string,status:'reserved'|'charged'|'released',amount_minor:int,expires_at?:string,charge_id?:string}
+     */
+    public function postpaidOrder(string $orderId, array $operation): array
+    {
+        return $this->request('POST', '/billing/orders/' . rawurlencode($orderId) . '/postpaid', $operation);
+    }
+
     public function cancelWorkspaceBilling(string $workspaceId, string $idempotencyKey, bool $atPeriodEnd = true): void
     {
         $this->request('POST', '/subjects/' . $this->subject('workspace', $workspaceId) . '/billing/cancel', ['at_period_end' => $atPeriodEnd], $idempotencyKey);

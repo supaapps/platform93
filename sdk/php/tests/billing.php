@@ -9,6 +9,13 @@ use Supaapps\Platform93\MachineClient;
 $client = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
     static function (string $method, string $url, array $headers, ?string $body): array {
         if (str_ends_with($url, '/oidc/token')) return ['access_token' => 'machine', 'expires_in' => 300];
+        if (str_ends_with($url, '/v1/applications/app/billing/orders/order%2Fid/postpaid')) {
+            if ($method !== 'POST' || !in_array('Authorization: Bearer machine', $headers, true)
+                || json_decode((string) $body, true, 32, JSON_THROW_ON_ERROR) !== ['action' => 'capture', 'attempt_id' => 'attempt', 'amount_minor' => 750]) {
+                throw new RuntimeException('Unexpected postpaid capture request.');
+            }
+            return ['attempt_id' => 'attempt', 'status' => 'charged', 'amount_minor' => 750, 'charge_id' => 'charge'];
+        }
         if (str_ends_with($url, '/billing/cancel')) {
             if ($method !== 'POST' || !in_array('Idempotency-Key: cancel-key', $headers, true)
                 || json_decode((string) $body, true, 32, JSON_THROW_ON_ERROR) !== ['at_period_end' => false]) {
@@ -23,6 +30,10 @@ if ($summary['subscriptions'][0]['provider_subscription_id'] !== 'sub_fixture') 
     throw new RuntimeException('Billing summary lost its provider identifier.');
 }
 $client->cancelWorkspaceBilling('workspace', 'cancel-key', false);
+$receipt = $client->postpaidOrder('order/id', ['action' => 'capture', 'attempt_id' => 'attempt', 'amount_minor' => 750]);
+if ($receipt['charge_id'] !== 'charge' || $receipt['amount_minor'] !== 750) {
+    throw new RuntimeException('Postpaid receipt lost its charge or captured amount.');
+}
 
 function checkContract(bool $ok, string $message): void
 {

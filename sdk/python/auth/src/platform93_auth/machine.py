@@ -174,6 +174,21 @@ class Subscription(TypedDict):
     external_reference: str | None
 
 
+class PostpaidOperation(TypedDict):
+    action: Literal["purchase", "reserve", "capture", "release"]
+    attempt_id: str
+    previous_id: NotRequired[str]
+    amount_minor: NotRequired[int]
+
+
+class PostpaidReceipt(TypedDict):
+    attempt_id: str
+    status: Literal["reserved", "charged", "released"]
+    amount_minor: int
+    expires_at: NotRequired[str]
+    charge_id: NotRequired[str]
+
+
 class BillingSummary(TypedDict):
     subject_type: str
     subject_id: str
@@ -475,6 +490,11 @@ class MachineClient:
         if not 8 <= len(idempotency_key.strip()) <= 255 or "\r" in idempotency_key or "\n" in idempotency_key:
             raise ValueError("Invalid billing order idempotency key")
         return cast(BillingOrder, self._request("POST", "/billing/orders", dict(order), idempotency_key))
+
+    def postpaid_order(self, order_id: str, operation: PostpaidOperation) -> PostpaidReceipt:
+        """Reuse the same attempt_id for retries and to close a reservation."""
+        path = f"/billing/orders/{quote(order_id, safe='')}/postpaid"
+        return cast(PostpaidReceipt, self._request("POST", path, dict(operation)))
 
     def cancel_workspace_billing(self, workspace_id: str, idempotency_key: str, *, at_period_end: bool = True) -> None:
         self._request("POST", f"/subjects/{self._subject('workspace', workspace_id)}/billing/cancel", {"at_period_end": at_period_end}, idempotency_key)
