@@ -3711,6 +3711,39 @@ paths:
           $ref: '#/components/responses/Problem'
         '422':
           $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/ledger:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: subject_type, in: path, required: true, schema: {type: string, enum: [user, workspace]}}
+      - {name: subject_id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      operationId: serviceListLedgerEntries
+      tags: [Billing]
+      summary: Read a subject's ledger and current balances
+      description: Requires a machine client with application billing/read. Filter entries by exact match. Balances reflect the whole selected unit or all units, not the filtered page.
+      parameters:
+        - {name: merchant_id, in: query, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: unit, in: query, schema: {type: string, pattern: '^[A-Z][A-Z0-9_]{0,31}$'}}
+        - {name: kind, in: query, schema: {$ref: '#/components/schemas/LedgerKind'}}
+        - {name: external_reference, in: query, schema: {type: string, minLength: 1}}
+        - {name: entry_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: order_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: attempt_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: cursor, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Newest entries first and current balances in exact integer strings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerPage'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -12929,6 +12962,52 @@ components:
           type: string
           minLength: 10
           maxLength: 512
+    LedgerKind:
+      type: string
+      enum: [reservation, charge, payment, original_payment_refund, postpaid_waiver, reversal]
+    LedgerEntry:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, kind, unit, from_account, to_account, amount, external_reference, actor_type, actor_id, reason, event_id]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        created_at: {type: string, format: date-time}
+        kind: {$ref: '#/components/schemas/LedgerKind'}
+        unit: {type: string}
+        from_account: {type: string}
+        to_account: {type: string}
+        amount: {type: string, pattern: '^[1-9][0-9]*$'}
+        original_id: {$ref: '#/components/schemas/UUID'}
+        order_id: {$ref: '#/components/schemas/UUID'}
+        attempt_id: {$ref: '#/components/schemas/UUID'}
+        external_reference: {type: string}
+        actor_type: {type: string}
+        actor_id: {type: string}
+        reason: {type: string}
+        event_id: {$ref: '#/components/schemas/UUID'}
+    LedgerTotals:
+      type: object
+      additionalProperties: false
+      required: [unit, available, reserved, posted, postpaid_available, postpaid_reserved, postpaid_posted, accounts]
+      properties:
+        unit: {type: string}
+        available: {type: string}
+        reserved: {type: string}
+        posted: {type: string, description: Available plus reserved prepaid funds.}
+        postpaid_available: {type: string}
+        postpaid_reserved: {type: string}
+        postpaid_posted: {type: string, description: Net postpaid balance excluding movements between available and reserved.}
+        accounts:
+          type: object
+          additionalProperties: {type: string}
+    LedgerPage:
+      type: object
+      additionalProperties: false
+      required: [items, totals, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/LedgerEntry'}}
+        totals: {type: array, items: {$ref: '#/components/schemas/LedgerTotals'}}
+        next_cursor: {type: [string, 'null']}
     SubjectBillingSummary:
       type: object
       additionalProperties: false

@@ -29,9 +29,12 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: platform93 <init|serve|worker|dispatcher|migrate|doctor|version|bootstrap|recover|backup|restore>")
+		return fmt.Errorf("usage: platform93 <init|serve|worker|dispatcher|migrate|doctor|ledger-check|version|bootstrap|recover|backup|restore>")
 	}
 	command := os.Args[1]
+	if command == "ledger-check" {
+		return checkLedger(context.Background(), os.Args[2:], os.Stdout)
+	}
 	if command == "init" {
 		dir := "secrets"
 		if len(os.Args) > 3 {

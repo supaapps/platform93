@@ -958,6 +958,51 @@ export type ResolveCheckoutNotCreated = {
     reason: string;
 };
 
+export type LedgerKind = 'reservation' | 'charge' | 'payment' | 'original_payment_refund' | 'postpaid_waiver' | 'reversal';
+
+export type LedgerEntry = {
+    id: Uuid;
+    created_at: string;
+    kind: LedgerKind;
+    unit: string;
+    from_account: string;
+    to_account: string;
+    amount: string;
+    original_id?: Uuid;
+    order_id?: Uuid;
+    attempt_id?: Uuid;
+    external_reference: string;
+    actor_type: string;
+    actor_id: string;
+    reason: string;
+    event_id: Uuid;
+};
+
+export type LedgerTotals = {
+    unit: string;
+    available: string;
+    reserved: string;
+    /**
+     * Available plus reserved prepaid funds.
+     */
+    posted: string;
+    postpaid_available: string;
+    postpaid_reserved: string;
+    /**
+     * Net postpaid balance excluding movements between available and reserved.
+     */
+    postpaid_posted: string;
+    accounts: {
+        [key: string]: string;
+    };
+};
+
+export type LedgerPage = {
+    items: Array<LedgerEntry>;
+    totals: Array<LedgerTotals>;
+    next_cursor: string | null;
+};
+
 export type SubjectBillingSummary = {
     subject_type: 'user' | 'workspace';
     subject_id: Uuid;
@@ -8207,6 +8252,53 @@ export type BindBillingMerchantResponses = {
 };
 
 export type BindBillingMerchantResponse = BindBillingMerchantResponses[keyof BindBillingMerchantResponses];
+
+export type ServiceListLedgerEntriesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query: {
+        merchant_id: Uuid;
+        unit?: string;
+        kind?: LedgerKind;
+        external_reference?: string;
+        entry_id?: Uuid;
+        order_id?: Uuid;
+        attempt_id?: Uuid;
+        cursor?: Uuid;
+        limit?: number;
+    };
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/ledger';
+};
+
+export type ServiceListLedgerEntriesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceListLedgerEntriesError = ServiceListLedgerEntriesErrors[keyof ServiceListLedgerEntriesErrors];
+
+export type ServiceListLedgerEntriesResponses = {
+    /**
+     * Newest entries first and current balances in exact integer strings
+     */
+    200: LedgerPage;
+};
+
+export type ServiceListLedgerEntriesResponse = ServiceListLedgerEntriesResponses[keyof ServiceListLedgerEntriesResponses];
 
 export type ServiceGetSubjectBillingData = {
     body?: never;

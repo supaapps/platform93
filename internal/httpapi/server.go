@@ -452,6 +452,7 @@ func New(app *platform.App, adminAssets string) http.Handler {
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/billing/merchants", s.createBillingMerchant)
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/merchant", s.bindBillingMerchant)
 		r.With(s.requireApplicationActor).Get("/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing", s.serviceSubjectBilling)
+		r.With(s.requireApplicationActor).Get("/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/ledger", s.ledgerHistory)
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/cancel", s.serviceCancelSubjectBilling)
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/permission-grants", s.createPermissionGrant)
 		r.With(s.requireApplicationActor).Get("/applications/{application_id}/permission-grants", s.listPermissionGrants)
