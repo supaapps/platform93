@@ -2,6 +2,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Platform93MachineClient } from "../dist/index.js";
 
+test("catalog charge uses a fixed price and reads the original attempt", async () => {
+  const input = { merchant_id: "seller", subject_type: "user", subject_id: "buyer", payment_method_id: "card",
+    price_id: "price", external_reference: "sale", reason: "Approved sale" };
+  const fetch = async (url, init) => {
+    if (new URL(url).pathname === "/oidc/token") return Response.json({ access_token: "machine", expires_in: 300 });
+    assert.equal(new URL(url).pathname, "/v1/applications/app/billing/catalog-charges");
+    if (init.method === "GET") return Response.json({ items: [] });
+    assert.equal(init.headers["Idempotency-Key"], "charge-once");
+    assert.deepEqual(JSON.parse(init.body), input);
+    return Response.json({ status: "action_required" });
+  };
+  const client = new Platform93MachineClient({ baseUrl: "https://platform93.example", applicationId: "app", clientId: "client", clientSecret: "fixture", fetch });
+  assert.equal((await client.chargeCatalog(input, "charge-once")).status, "action_required");
+  assert.deepEqual((await client.listCatalogCharges()).items, []);
+});
+
 test("custom checkout sends an approved order, not a catalog checkout", async () => {
   const input = {
     merchant_id: "seller", subject_type: "user", subject_id: "buyer", currency: "EUR", total_minor: 250,

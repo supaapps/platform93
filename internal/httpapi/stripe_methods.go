@@ -72,6 +72,8 @@ func (s *Server) hostedMethodSetup(ctx context.Context, app, id uuid.UUID, in se
 	schedule := "each invoice on its due date"
 	if in.Purpose == "subscription" {
 		schedule = "each subscription renewal"
+	} else if in.Price != nil {
+		schedule = "one catalog purchase at price " + in.Price.String()
 	}
 	form.Set("custom_text[submit][message]", fmt.Sprintf("Save this card for off-session use for %s, up to %d minor units of %s per charge. No funds are reserved. You can remove this card to withdraw consent.", schedule, in.Maximum, in.Currency))
 	for k, v := range metadata {

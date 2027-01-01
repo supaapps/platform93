@@ -239,6 +239,33 @@ class Subscription(TypedDict):
     external_reference: str | None
 
 
+class CatalogPurchase(TypedDict):
+    subject_type: Literal["user", "workspace"]
+    subject_id: str
+    payment_method_id: str
+    price_id: str
+    external_reference: str
+
+
+class CatalogChargeRequest(CatalogPurchase):
+    merchant_id: str
+    reason: str
+
+
+class CatalogCharge(CatalogPurchase):
+    attempt_id: str
+    order_id: str
+    payment_id: str | None
+    status: Literal["pending", "declined", "action_required", "succeeded"]
+    amount_minor: int
+    currency: str
+    created_at: str
+
+
+class CatalogChargePage(TypedDict):
+    items: list[CatalogCharge]
+
+
 class CustomCheckoutLine(TypedDict):
     description: str
     quantity: int
@@ -638,6 +665,13 @@ class MachineClient:
 
     def get_entitlements(self, subject_type: str, subject_id: str) -> EntitlementPage:
         return cast(EntitlementPage, self._request("GET", f"/subjects/{self._subject(subject_type, subject_id)}/entitlements"))
+
+    def charge_catalog(self, request: CatalogChargeRequest, idempotency_key: str) -> CatalogCharge:
+        return cast(CatalogCharge, self._request("POST", "/billing/catalog-charges", dict(request), idempotency_key))
+
+    def list_catalog_charges(self, cursor: str | None = None) -> CatalogChargePage:
+        query = "?" + urlencode({"cursor": cursor}) if cursor else ""
+        return cast(CatalogChargePage, self._request("GET", "/billing/catalog-charges" + query))
 
     def create_custom_checkout(self, request: CustomCheckoutCreate, idempotency_key: str) -> CustomCheckout:
         return cast(CustomCheckout, self._request("POST", "/billing/custom-checkouts", dict(request), idempotency_key))

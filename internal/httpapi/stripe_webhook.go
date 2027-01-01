@@ -138,7 +138,7 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 			kernel.WriteProblem(w, r, 503, "provider_event_routing_failed", "The payment could not be checked.")
 			return
 		}
-		customOnly = !held
+		customOnly = !held && metadataString(event.Data.Object, "platform93_saved_attempt") == ""
 	}
 	if stripeNormalizers[event.Type] == nil || (customOnly && metadataString(event.Data.Object, "platform93_custom_attempt") == "") {
 		s.ignoreStripeEvent(w, r, connectionID, event, "unsupported_event")

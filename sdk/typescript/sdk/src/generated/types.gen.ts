@@ -255,12 +255,54 @@ export type BillingRunPreview = {
     items: Array<BillingRun>;
 };
 
+export type CatalogChargeRequest = {
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    payment_method_id: Uuid;
+    price_id: Uuid;
+    external_reference: string;
+    merchant_id: Uuid;
+    reason: string;
+};
+
+export type CatalogCharge = {
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    payment_method_id: Uuid;
+    price_id: Uuid;
+    external_reference: string;
+    order_id: Uuid;
+    attempt_id: Uuid;
+    payment_id: string | null;
+    amount_minor: number;
+    currency: string;
+    status: 'pending' | 'declined' | 'action_required' | 'succeeded';
+    created_at: string;
+};
+
+export type CatalogChargePage = {
+    items: Array<CatalogCharge>;
+};
+
+export type CatalogChallengeRequest = {
+    attempt_id: Uuid;
+};
+
+export type CatalogChallenge = {
+    client_secret: string;
+    status: 'requires_payment_method' | 'requires_action';
+};
+
 export type PaymentMethodAgreement = {
     merchant_id: string;
     provider_id: string;
     agreement_version: 'off_session_v1';
-    purpose: 'invoice' | 'subscription';
-    timing: 'on_due_date' | 'on_renewal';
+    purpose: 'invoice' | 'subscription' | 'catalog';
+    timing: 'on_due_date' | 'on_renewal' | 'once';
+    /**
+     * Required for one catalog purchase only.
+     */
+    catalog_price_id?: string | null;
     currency: string;
     max_amount_minor: number;
     agreed: true;
@@ -281,8 +323,12 @@ export type SavedPaymentMethod = {
     merchant_id: string;
     provider_id: string;
     agreement_version: 'off_session_v1';
-    purpose: 'invoice' | 'subscription';
-    timing: 'on_due_date' | 'on_renewal';
+    purpose: 'invoice' | 'subscription' | 'catalog';
+    timing: 'on_due_date' | 'on_renewal' | 'once';
+    /**
+     * Required for one catalog purchase only.
+     */
+    catalog_price_id?: string | null;
     currency: string;
     max_amount_minor: number;
     brand: string;
@@ -2018,6 +2064,10 @@ export type BillingCustomer = {
     billing_email?: string | null;
     merchant_id?: string | null;
     accounting_reference?: string | null;
+    /**
+     * Recent administrator with an eligible direct billing account.
+     */
+    can_charge_catalog?: boolean;
     masked_tax_id?: string | null;
     address?: CustomerPostalAddress;
 };
@@ -10703,6 +10753,176 @@ export type ServiceGetPaymentAuthorizationResponses = {
 
 export type ServiceGetPaymentAuthorizationResponse = ServiceGetPaymentAuthorizationResponses[keyof ServiceGetPaymentAuthorizationResponses];
 
+export type ServiceListCatalogChargesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: {
+        subject_type?: 'user' | 'workspace';
+        subject_id?: string;
+        cursor?: string;
+    };
+    url: '/v1/applications/{application_id}/billing/catalog-charges';
+};
+
+export type ServiceListCatalogChargesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ServiceListCatalogChargesError = ServiceListCatalogChargesErrors[keyof ServiceListCatalogChargesErrors];
+
+export type ServiceListCatalogChargesResponses = {
+    /**
+     * Current result
+     */
+    200: CatalogChargePage;
+};
+
+export type ServiceListCatalogChargesResponse = ServiceListCatalogChargesResponses[keyof ServiceListCatalogChargesResponses];
+
+export type ServiceChargeCatalogData = {
+    body: CatalogChargeRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/catalog-charges';
+};
+
+export type ServiceChargeCatalogErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ServiceChargeCatalogError = ServiceChargeCatalogErrors[keyof ServiceChargeCatalogErrors];
+
+export type ServiceChargeCatalogResponses = {
+    /**
+     * Current result
+     */
+    200: CatalogCharge;
+};
+
+export type ServiceChargeCatalogResponse = ServiceChargeCatalogResponses[keyof ServiceChargeCatalogResponses];
+
+export type AdminListCatalogChargesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: {
+        subject_type?: 'user' | 'workspace';
+        subject_id?: string;
+        cursor?: string;
+    };
+    url: '/v1/control/applications/{application_id}/billing/catalog-charges';
+};
+
+export type AdminListCatalogChargesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type AdminListCatalogChargesError = AdminListCatalogChargesErrors[keyof AdminListCatalogChargesErrors];
+
+export type AdminListCatalogChargesResponses = {
+    /**
+     * Current result
+     */
+    200: CatalogChargePage;
+};
+
+export type AdminListCatalogChargesResponse = AdminListCatalogChargesResponses[keyof AdminListCatalogChargesResponses];
+
+export type AdminChargeCatalogData = {
+    body: CatalogChargeRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/catalog-charges';
+};
+
+export type AdminChargeCatalogErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type AdminChargeCatalogError = AdminChargeCatalogErrors[keyof AdminChargeCatalogErrors];
+
+export type AdminChargeCatalogResponses = {
+    /**
+     * Current result
+     */
+    200: CatalogCharge;
+};
+
+export type AdminChargeCatalogResponse = AdminChargeCatalogResponses[keyof AdminChargeCatalogResponses];
+
 export type ServiceCapturePaymentAuthorizationData = {
     body: CapturePaymentRequest;
     headers: {
@@ -13273,6 +13493,48 @@ export type SetupPaymentMethodResponses = {
 };
 
 export type SetupPaymentMethodResponse = SetupPaymentMethodResponses[keyof SetupPaymentMethodResponses];
+
+export type AuthenticateCatalogChargeData = {
+    body: CatalogChallengeRequest;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: string;
+        method_id: string;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/{method_id}/authenticate';
+};
+
+export type AuthenticateCatalogChargeErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type AuthenticateCatalogChargeError = AuthenticateCatalogChargeErrors[keyof AuthenticateCatalogChargeErrors];
+
+export type AuthenticateCatalogChargeResponses = {
+    /**
+     * Current result
+     */
+    200: CatalogChallenge;
+};
+
+export type AuthenticateCatalogChargeResponse = AuthenticateCatalogChargeResponses[keyof AuthenticateCatalogChargeResponses];
 
 export type DefaultPaymentMethodData = {
     body?: never;

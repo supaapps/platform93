@@ -292,6 +292,18 @@ final class MachineClient
         return $this->request('POST', '/billing/custom-checkouts', $input, $idempotencyKey);
     }
 
+    /** @param array<string,string> $input @return array<string,mixed> */
+    public function chargeCatalog(array $input, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/catalog-charges', $input, $idempotencyKey);
+    }
+
+    /** @return array{items:list<array<string,mixed>>} */
+    public function listCatalogCharges(?string $cursor = null): array
+    {
+        return $this->request('GET', '/billing/catalog-charges'.($cursor ? '?cursor='.rawurlencode($cursor) : ''));
+    }
+
     /** @return BillingSummary */
     public function getBilling(string $subjectType, string $subjectId): array
     {

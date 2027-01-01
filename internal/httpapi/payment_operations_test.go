@@ -20,7 +20,10 @@ import (
 )
 
 func paymentTokens(b *billingReviewFixture) func(...string) string {
-	permissions := []string{"billing:read", "billing:write", "billing:payments:capture", "billing:payments:release", "billing:payments:fulfill"}
+	return issueBillingTokens(b, []string{"billing:read", "billing:write", "billing:payments:capture", "billing:payments:release", "billing:payments:fulfill"})
+}
+
+func issueBillingTokens(b *billingReviewFixture, permissions []string) func(...string) string {
 	var scopes []string
 	for _, p := range permissions {
 		scopes = append(scopes, b.scope(strings.ReplaceAll(p, ":", "/")))
@@ -157,6 +160,9 @@ func TestPaymentOperationRace(t *testing.T) {
 		}
 		if _, err = provider.ApplyVersion(t.Context(), 41, false); err == nil || !strings.Contains(err.Error(), "ERROR: cannot discard payment lifecycle history (SQLSTATE P0001)") {
 			t.Fatalf("expected payment replay fence on downgrade, got %v", err)
+		}
+		if _, err = provider.ApplyVersion(t.Context(), 38, false); err == nil || !strings.Contains(err.Error(), "cannot discard payment decisions") {
+			t.Fatalf("expected protected payment decisions on downgrade, got %v", err)
 		}
 	})
 }

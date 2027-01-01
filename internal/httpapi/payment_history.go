@@ -111,12 +111,16 @@ const paymentHistorySQL = `SELECT jsonb_build_object(
  'fulfillment_mode',hold.mode,'fulfillment_eligible',hold.eligible,
  'price_id',s.lines#>>'{0,price_id}','product_name',s.lines#>>'{0,product_name}')
  END
- || CASE WHEN @control AND @detail THEN jsonb_build_object(
+ || CASE WHEN @control AND @detail AND c.saved_method_id IS NULL THEN jsonb_build_object(
  'application_id',p.application_id,'provider_connection_id',p.provider_connection_id,
  'provider_customer_id',p.provider_customer_id,'provider_invoice_id',p.provider_invoice_id,
  'billing_customer_id',p.billing_customer_id,'funding_charge_id',p.funding_charge_id,
  'authorization_observed_at',p.authorization_observed_at) ELSE '{}'::jsonb END
- || CASE WHEN @control THEN jsonb_build_object(
+ || CASE WHEN @control AND c.saved_method_id IS NOT NULL THEN jsonb_build_object(
+ 'amount_minor',p.amount_minor,'amount_received_minor',p.amount_received_minor,'checkout_session_id',p.checkout_session_id,
+ 'payment_method_type',p.payment_method_type,'updated_at',p.updated_at,
+ 'customer_name',coalesce(nullif(profile.legal_name,''),nullif(profile.name,''),customer.id::text))
+ WHEN @control THEN jsonb_build_object(
  'amount_minor',p.amount_minor,'amount_received_minor',p.amount_received_minor,'provider_id',p.provider_connection_id,
  'provider_payment_id',p.provider_payment_id,'invoice_id',p.invoice_id,'checkout_session_id',p.checkout_session_id,
  'payment_method_type',p.payment_method_type,'failure_code',p.failure_code,'failure_message',p.failure_message,

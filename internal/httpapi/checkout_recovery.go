@@ -71,7 +71,7 @@ type checkoutAttempt struct {
 func (s *Server) recoverCheckoutAttempts(ctx context.Context, app, subjectType, subject, product, key string, hash []byte, all bool) (map[string]any, error) {
 	rows, err := s.app.DB.Query(ctx, `SELECT c.id,c.provider_connection_id,COALESCE(c.provider_session_id,''),p.secret_ciphertext,p.api_version,pr.mode,c.status,c.provider_request,c.created_at,c.request_key,c.request_hash,c.checkout_uri,c.external_reference
 FROM checkout_sessions c JOIN prices pr ON pr.id=c.price_id JOIN provider_connections p ON p.id=c.provider_connection_id
-WHERE c.application_id=$1 AND c.subject_type=$2 AND c.subject_id=$3 AND pr.product_id=$4
+WHERE c.application_id=$1 AND c.subject_type=$2 AND c.subject_id=$3 AND pr.product_id=$4 AND c.saved_method_id IS NULL
 AND (c.status IN('pending','open') OR c.status='completed' AND pr.mode='recurring' AND NOT EXISTS(SELECT 1 FROM subscriptions s WHERE s.application_id=c.application_id AND s.metadata->>'platform93_checkout_id'=c.id::text))
 AND ($5 OR ($6<>'' AND c.request_key=$6)) ORDER BY c.created_at LIMIT 101`, app, subjectType, subject, product, all, key)
 	if err != nil {
