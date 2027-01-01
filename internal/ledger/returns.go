@@ -19,8 +19,8 @@ type Return struct {
 }
 
 type ReturnResult struct {
-	Funding, Stale bool
-	Amount         int64
+	Funding, Stale, ReconcileOnly bool
+	Amount                        int64
 }
 
 type originalFunding struct {
@@ -115,9 +115,10 @@ func (s Service) ReturnTx(ctx context.Context, tx pgx.Tx, r Return) (ReturnResul
 		}
 		if request {
 			// Do not resubmit ambiguous requests past provider key retention.
-			if !retryable || state != "held" {
+			if state != "held" {
 				return out, ErrConflict
 			}
+			out.ReconcileOnly = !retryable
 			return out, nil
 		}
 		if state == "released" || (state == "posted" && !r.released()) || (status == r.Status && provider != "") {
@@ -148,7 +149,9 @@ func (s Service) ReturnTx(ctx context.Context, tx pgx.Tx, r Return) (ReturnResul
 	case previous == "posted" && state == "released":
 		c.Kind = Reversal
 		c.IdempotencyKey = "reinstate:" + id.String()
-		err = tx.QueryRow(ctx, `SELECT id FROM billing_ledger_entries WHERE return_id=$1 AND kind='original_payment_refund'`, id).Scan(&c.OriginalID)
+		err = tx.QueryRow(ctx, `SELECT e.id FROM billing_prepaid_returns r JOIN billing_ledger_entries e
+ ON e.application_id=r.application_id AND (e.return_id=r.id OR e.id=r.legacy_entry_id)
+ WHERE r.id=$1 AND e.kind='original_payment_refund'`, id).Scan(&c.OriginalID)
 		if err != nil {
 			return out, err
 		}
