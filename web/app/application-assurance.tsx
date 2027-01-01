@@ -39,6 +39,7 @@ export function ApplicationAssurance({ api, basePath, onError }: {
   }
 
   if (!policy) return <p>{failed ? "Unable to load policy." : "Loading policy..."}</p>;
+  if (!Array.isArray(policy.methods)) return <p>Unable to load policy.</p>;
   return <form onSubmit={submit} onChange={() => setImpact(undefined)}>
     <fieldset disabled={busy}>
       <label>Applies to<select value={scope} onChange={event => setScope(event.target.value)}>

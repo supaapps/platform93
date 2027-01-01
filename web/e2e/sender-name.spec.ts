@@ -19,6 +19,7 @@ test("edits and resets an app sender without changing inherited SMTP", async ({ 
   await page.route("**/v1/control/organizations?*", (route) => route.fulfill({ json: { items: [{ id: organizationID, name: "Organization", role: "owner" }], installation_role: "owner" } }));
   await page.route(`**/v1/control/organizations/${organizationID}/applications?*`, (route) => route.fulfill({ json: { items: [application] } }));
   await page.route(`**${base}/**`, (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
+  await page.route(`**${base}/assurance`, (route) => route.fulfill({ json: { require_mfa: false, passkey_login: false, methods: ["totp", "webauthn"], minimum_passkeys: 0 } }));
   await page.route(`**${base}`, (route) => route.fulfill({ json: application }));
   await page.route(`**${base}/notification-providers`, async (route) => {
     if (route.request().method() !== "GET") providerWrites++;
