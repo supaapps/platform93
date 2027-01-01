@@ -13,6 +13,7 @@ import (
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/platform"
 	"github.com/supaapps/platform93/internal/secure"
+	"github.com/supaapps/platform93/internal/testdb"
 )
 
 func appleAtomicityFixture(t *testing.T) (*Server, string, externalAuthProviderConfig) {
@@ -164,6 +165,9 @@ func TestAppleInvitationRetentionRollsBackAcceptance(t *testing.T) {
 
 func TestAppleUnlinkQueuesRevocation(t *testing.T) {
 	server, application, provider := appleAtomicityFixture(t)
+	runtimeApp := *server.app
+	runtimeApp.DB = &database.Pool{Pool: testdb.Runtime(t, server.app.DB.Pool)}
+	runtime := &Server{app: &runtimeApp}
 	user, identity, google := kernel.NewID().String(), kernel.NewID().String(), kernel.NewID().String()
 	for _, q := range []struct {
 		sql  string
@@ -179,7 +183,7 @@ func TestAppleUnlinkQueuesRevocation(t *testing.T) {
 	unlink := func(id string) *httptest.ResponseRecorder {
 		request := requestWithRoute(t, http.MethodDelete, "/", nil, map[string]string{"application_id": application, "identity_id": id}, kernel.Actor{Type: "user", ID: user})
 		response := httptest.NewRecorder()
-		server.unlinkMyIdentity(response, request)
+		runtime.unlinkMyIdentity(response, request)
 		return response
 	}
 	if response := unlink(google); response.Code != http.StatusNoContent {
@@ -204,7 +208,7 @@ func TestAppleUnlinkQueuesRevocation(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	request := requestWithRoute(t, http.MethodDelete, "/", nil, map[string]string{"application_id": application}, kernel.Actor{Type: "user", ID: user})
-	server.deleteMyAccount(response, request)
+	runtime.deleteMyAccount(response, request)
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("deletion after unlink: %d %s", response.Code, response.Body.String())
 	}

@@ -10,6 +10,8 @@ clean-install prerelease and must not be tagged `v1.0.0` yet.
 - Separate Platform user and application-user sessions, one installation
   issuer, exact control/application audiences and actor types, audit records, and
   cross-organization/application middleware tests.
+- PostgreSQL tenant policies, transaction-local context, separate runtime and
+  owner logins, and restricted-role isolation tests (migration 00015).
 - Platform user account profile, footer logout, email code/link and optional Argon2id
   password login, recent-auth password enrollment, and session revocation controls.
 - Password, email code/link, Google, Apple, Microsoft, Facebook, and LinkedIn provider authentication, rotating refresh
@@ -81,8 +83,6 @@ clean-install prerelease and must not be tagged `v1.0.0` yet.
 
 ## Blocking `v1.0.0`
 
-- Enforce PostgreSQL row-level security with a non-owner runtime role and request-
-  scoped application context. Current isolation is enforced by middleware and scoped SQL.
 - Replace remaining handwritten persistence queries with the accepted sqlc boundary,
   or record an ADR changing that requirement with equivalent compile-time verification.
 - Run real-provider Stripe test-clock suites across Checkout, portal, subscription

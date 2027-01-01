@@ -6,3 +6,4 @@ node_modules
 **/out
 platform93
 .env*
+deploy/compose/secrets

@@ -66,6 +66,8 @@ func queueAppleRevocations(ctx context.Context, tx pgx.Tx, userID, applicationID
 }
 
 func queueAppleRevocationsForIdentity(ctx context.Context, tx pgx.Tx, userID, applicationID string, identityID *string) error {
+	// The queue is insert-only for applications. Naming an arbiter column
+	// would require SELECT under RLS. Its only unique key is identity_id.
 	var missing bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_identities i LEFT JOIN apple_identity_tokens t ON t.identity_id=i.id WHERE i.user_id=$1 AND i.application_id=$2 AND i.provider='apple' AND ($3::uuid IS NULL OR i.id=$3) AND t.identity_id IS NULL)`, userID, applicationID, identityID).Scan(&missing)
 	if err != nil {
@@ -74,7 +76,7 @@ func queueAppleRevocationsForIdentity(ctx context.Context, tx pgx.Tx, userID, ap
 	if missing {
 		return fmt.Errorf("apple_reauthentication_required")
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO apple_token_revocations(identity_id,auth_provider_config_id,client_id,token_ciphertext,signing_credentials_ciphertext) SELECT t.identity_id,t.auth_provider_config_id,t.client_id,t.token_ciphertext,t.signing_credentials_ciphertext FROM apple_identity_tokens t JOIN user_identities i ON i.id=t.identity_id WHERE i.user_id=$1 AND i.application_id=$2 AND i.provider='apple' AND ($3::uuid IS NULL OR i.id=$3) ON CONFLICT(identity_id) DO NOTHING`, userID, applicationID, identityID)
+	_, err = tx.Exec(ctx, `INSERT INTO apple_token_revocations(identity_id,auth_provider_config_id,client_id,token_ciphertext,signing_credentials_ciphertext) SELECT t.identity_id,t.auth_provider_config_id,t.client_id,t.token_ciphertext,t.signing_credentials_ciphertext FROM apple_identity_tokens t JOIN user_identities i ON i.id=t.identity_id WHERE i.user_id=$1 AND i.application_id=$2 AND i.provider='apple' AND ($3::uuid IS NULL OR i.id=$3) ON CONFLICT DO NOTHING`, userID, applicationID, identityID)
 	return err
 }
 

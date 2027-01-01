@@ -9,6 +9,7 @@ import (
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/platform"
 	"github.com/supaapps/platform93/internal/secure"
+	"github.com/supaapps/platform93/internal/testdb"
 )
 
 func TestDispatcherHandlesInstallationEventWithoutApplication(t *testing.T) {
@@ -25,7 +26,7 @@ func TestDispatcherHandlesInstallationEventWithoutApplication(t *testing.T) {
 	}
 	defer db.Close()
 	vault, _ := secure.NewVault(make([]byte, 32))
-	runner := New(platform.New(db, vault, "https://platform93.test"))
+	runner := New(platform.New(testdb.Runtime(t, db), vault, "https://platform93.test"))
 	eventID, outboxID := kernel.NewID(), kernel.NewID()
 	if _, err = db.Exec(context.Background(), `INSERT INTO domain_events(id,application_id,event_type,subject,actor,data) VALUES($1,NULL,'installation.test','installation', '{}'::jsonb,'{}'::jsonb)`, eventID); err != nil {
 		t.Fatal(err)
@@ -62,7 +63,7 @@ func TestDispatcherRoutesCustomEventOnlyToMatchingSubscribers(t *testing.T) {
 	}
 	defer db.Close()
 	vault, _ := secure.NewVault(make([]byte, 32))
-	runner := New(platform.New(db, vault, "https://platform93.test"))
+	runner := New(platform.New(testdb.Runtime(t, db), vault, "https://platform93.test"))
 	organizationID, applicationID := kernel.NewID(), kernel.NewID()
 	matchingEndpointID, otherEndpointID := kernel.NewID(), kernel.NewID()
 	eventID, outboxID := kernel.NewID(), kernel.NewID()

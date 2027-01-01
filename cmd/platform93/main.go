@@ -29,9 +29,19 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: platform93 <serve|worker|dispatcher|migrate|doctor|version|bootstrap|recover|backup|restore>")
+		return fmt.Errorf("usage: platform93 <init|serve|worker|dispatcher|migrate|doctor|version|bootstrap|recover|backup|restore>")
 	}
 	command := os.Args[1]
+	if command == "init" {
+		dir := "secrets"
+		if len(os.Args) > 3 {
+			return errors.New("usage: platform93 init [compose-secrets-directory]")
+		}
+		if len(os.Args) == 3 {
+			dir = os.Args[2]
+		}
+		return config.InitCompose(dir)
+	}
 	if command == "version" {
 		fmt.Printf("Platform93 %s (%s, %s)\n", buildinfo.Version, buildinfo.Commit, buildinfo.Date)
 		return nil
@@ -43,8 +53,50 @@ func run() error {
 		}
 		switch command {
 		case "migrate":
-			return database.Migrate(databaseURL)
+			mode := os.Getenv("PLATFORM93_PROVISIONING")
+			runtimeURL, err := config.RuntimeURL()
+			if err != nil {
+				return err
+			}
+			if mode != "" && mode != "automatic" && mode != "external" {
+				return errors.New("unknown database provisioning mode")
+			}
+			if name := os.Getenv("PLATFORM93_RUNTIME_SECRET"); name != "" {
+				if mode != "automatic" || runtimeURL != "" {
+					return errors.New("conflicting runtime Secret configuration")
+				}
+				runtimeURL, err = config.KubernetesRuntimeURL(context.Background(), databaseURL, name)
+				if err != nil {
+					return err
+				}
+			}
+			if (mode == "") != (runtimeURL == "") {
+				return errors.New("provide both provisioning mode and runtime database URL")
+			}
+			if err := database.Migrate(databaseURL); err != nil {
+				return err
+			}
+			if mode != "" {
+				return database.Provision(context.Background(), databaseURL, runtimeURL, mode)
+			}
+			if role := os.Getenv("PLATFORM93_RUNTIME_ROLE"); role != "" {
+				return database.GrantRuntime(context.Background(), databaseURL, role)
+			}
+			return nil
 		case "doctor":
+			owner, err := database.IsMaintenance(context.Background(), databaseURL)
+			if err != nil {
+				return err
+			}
+			if !owner {
+				pool, err := database.OpenRuntime(context.Background(), databaseURL)
+				if err != nil {
+					return err
+				}
+				pool.Close()
+				fmt.Println("database: runtime privileges and row security verified")
+				return nil
+			}
 			if err := database.Status(databaseURL); err != nil {
 				return err
 			}
@@ -53,6 +105,7 @@ func run() error {
 			}
 			fmt.Println("database: ready")
 			fmt.Println("authorization: valid")
+			fmt.Println("role: maintenance owner (run doctor with the runtime URL to verify row security)")
 			return nil
 		case "backup":
 			if len(os.Args) != 3 {
@@ -72,7 +125,7 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	pool, err := database.OpenRuntime(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
@@ -101,7 +154,7 @@ func run() error {
 	}
 	switch command {
 	case "bootstrap", "recover":
-		token, err := app.CreateBootstrapCredential(ctx, command == "recover")
+		token, err := app.CreateBootstrapCredential(database.Installation(ctx), command == "recover")
 		if err != nil {
 			return err
 		}

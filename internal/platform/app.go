@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"math/big"
 	"strings"
 	"time"
@@ -23,14 +24,14 @@ import (
 )
 
 type App struct {
-	DB        *pgxpool.Pool
+	DB        *database.Pool
 	Vault     *secure.Vault
 	PublicURL string
 	Now       func() time.Time
 }
 
 func New(db *pgxpool.Pool, vault *secure.Vault, publicURL string) *App {
-	return &App{DB: db, Vault: vault, PublicURL: strings.TrimRight(publicURL, "/"), Now: time.Now}
+	return &App{DB: &database.Pool{Pool: db}, Vault: vault, PublicURL: strings.TrimRight(publicURL, "/"), Now: time.Now}
 }
 
 func (a *App) Issuer() string { return a.PublicURL + "/oidc" }

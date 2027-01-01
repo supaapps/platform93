@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"math/big"
 	"net"
 	"net/http"
@@ -29,7 +30,7 @@ import (
 // All containers, credentials and application records are disposable fixtures.
 func testHostedPostalCompatibility(t *testing.T, app *platform.App, router http.Handler, application, client, email string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := database.Application(context.Background(), application)
 	run := func(args ...string) string {
 		t.Helper()
 		command := exec.Command("docker", args...)

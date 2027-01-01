@@ -75,7 +75,7 @@ func (s *Server) revalidateInvitationAuthority(r *http.Request, tx pgx.Tx, id st
 	}
 	if kind == "control_user" {
 		var allowed bool
-		err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM control_users u WHERE u.id=$2 AND u.status='active' AND (EXISTS(SELECT 1 FROM installation_control_user_roles i WHERE i.control_user_id=u.id AND i.role IN ('owner','admin')) OR EXISTS(SELECT 1 FROM organization_memberships m JOIN applications a ON a.organization_id=m.organization_id WHERE a.id=$1 AND a.deleted_at IS NULL AND m.control_user_id=u.id AND m.role IN ('owner','admin'))))`, app, *inviter).Scan(&allowed)
+		err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM control_users u WHERE u.id=$2 AND u.status='active' AND (EXISTS(SELECT 1 FROM installation_control_user_roles i WHERE i.control_user_id=u.id AND i.role IN ('owner','admin')) OR public.p93_org_inviter($1,u.id)))`, app, *inviter).Scan(&allowed)
 		if err != nil || !allowed {
 			return fmt.Errorf("inviter authority unavailable")
 		}

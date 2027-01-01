@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/supaapps/platform93/internal/database"
 	"io"
 	"net/http"
 	"net/url"
@@ -282,6 +283,11 @@ func (s *Server) loadHostedInteraction(w http.ResponseWriter, r *http.Request, l
 		return nil, "", false
 	}
 	i := &hostedInteraction{ID: id}
+	if err := s.app.DB.QueryRow(database.Installation(r.Context()), "SELECT application_id FROM hosted_auth_interactions WHERE id=$1 AND browser_digest=$2", id, s.app.Vault.Digest(browser)).Scan(&i.ApplicationID); err != nil {
+		kernel.WriteProblem(w, r, 401, "hosted_interaction_unavailable", "This sign-in request is unavailable. Restart sign-in from your application.")
+		return nil, "", false
+	}
+	*r = *r.WithContext(database.Application(r.Context(), i.ApplicationID))
 	var params []byte
 	var cipher string
 	query := `SELECT h.application_id,COALESCE(h.authorization_parameters->'client_id'->>0,c.client_id),CASE WHEN c.resource_only THEN b.name ELSE c.name END,h.authorization_parameters,h.private_state_ciphertext,h.created_at,h.expires_at,h.session_id

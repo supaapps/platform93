@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"net/http"
 	"net/url"
 	"time"
@@ -32,7 +33,7 @@ WHERE id=$1 AND provider='stripe' AND status IN('active','error') AND (applicati
 VALUES($1,$2,$3,'pending')`, runID, chi.URLParam(r, "application_id"), providerID)
 	}
 	if err == nil {
-		err = jobqueue.InsertBillingReconciliation(r.Context(), s.app.DB, tx, runID.String())
+		err = jobqueue.InsertBillingReconciliation(r.Context(), s.app.DB.Pool, tx, runID.String())
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
@@ -92,6 +93,10 @@ func reconciliationResponse(id, providerID, status string, findings, repairs []b
 func RunBillingReconciliation(ctx context.Context, app *platform.App, runID string) error {
 	s := &Server{app: app}
 	var applicationID, connectionID, ciphertext, version string
+	if err := app.DB.QueryRow(database.Installation(ctx), "SELECT application_id FROM reconciliation_runs WHERE id=$1", runID).Scan(&applicationID); err != nil {
+		return err
+	}
+	ctx = database.Application(ctx, applicationID)
 	err := app.DB.QueryRow(ctx, `UPDATE reconciliation_runs rr SET status='running',started_at=COALESCE(started_at,now()),last_error=NULL
 FROM provider_connections pc WHERE rr.id=$1 AND rr.provider_connection_id=pc.id AND rr.status IN('pending','running')
 RETURNING rr.application_id,rr.provider_connection_id,pc.secret_ciphertext,pc.api_version`, runID).

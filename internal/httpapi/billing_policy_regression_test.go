@@ -100,7 +100,7 @@ func TestBillingPolicyPostgresConcurrencyAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	b.app.DB = pool
+	b.app.DB.Pool = pool
 	token := b.accessToken(false)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -514,7 +514,7 @@ func TestBillingPolicyPostgresSignedReceiptGraceAndStaleEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	b.app.DB = pool
+	b.app.DB.Pool = pool
 	secret := "whsec_grace_fixture_only"
 	sealed, err := b.app.Vault.Encrypt([]byte(secret), "billing-provider:"+b.provider+":webhook")
 	if err != nil {

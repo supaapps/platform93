@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/supaapps/platform93/internal/database"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -590,7 +591,13 @@ func (s *Server) requestContext(next http.Handler) http.Handler {
 			requestID = kernel.NewID().String()
 		}
 		w.Header().Set("X-Request-ID", requestID)
-		next.ServeHTTP(w, r.WithContext(kernel.WithRequestID(r.Context(), requestID)))
+		ctx := kernel.WithRequestID(r.Context(), requestID)
+		if id := applicationIDFromAPIPath(r.URL.Path); id != "" {
+			ctx = database.Application(ctx, id)
+		} else if strings.HasPrefix(r.URL.Path, "/v1/setup/") || strings.HasPrefix(r.URL.Path, "/v1/control/auth/") || strings.HasPrefix(r.URL.Path, "/v1/control/invitations/") {
+			ctx = database.Installation(ctx)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -681,6 +688,11 @@ WHERE id=$3 AND last_used_at<now()-interval '5 minutes'`, requestIPAddress(r), t
 		if !setup {
 			var organizationID *string
 			installationRole, hasInstallationRole := s.installationRole(r.WithContext(kernel.WithActor(r.Context(), actor)))
+			if hasInstallationRole || strings.HasPrefix(r.URL.Path, "/v1/control/auth/") {
+				r = r.WithContext(database.Installation(r.Context()))
+			} else {
+				r = r.WithContext(database.Member(r.Context(), actor.ID))
+			}
 			if applicationID := chi.URLParam(r, "application_id"); applicationID != "" {
 				var ownerOrganizationID string
 				err = s.app.DB.QueryRow(r.Context(), `SELECT organization_id FROM applications WHERE id=$1 AND deleted_at IS NULL`, applicationID).Scan(&ownerOrganizationID)
@@ -703,6 +715,16 @@ WHERE organization_id=$1 AND control_user_id=$2`, ownerOrganizationID, actor.ID)
 					return
 				}
 				organizationID = &ownerOrganizationID
+				r = r.WithContext(database.Application(r.Context(), applicationID))
+			} else if org := chi.URLParam(r, "organization_id"); org != "" {
+				if !hasInstallationRole {
+					var member bool
+					if err := s.app.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT FROM organization_memberships WHERE organization_id=$1 AND control_user_id=$2)", org, actor.ID).Scan(&member); err != nil || !member {
+						kernel.WriteProblem(w, r, 404, "organization_not_found", "The organization was not found.")
+						return
+					}
+				}
+				r = r.WithContext(database.Organization(r.Context(), org))
 			}
 			request := r.WithContext(kernel.WithActor(r.Context(), actor))
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {

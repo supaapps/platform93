@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"github.com/supaapps/platform93/internal/database"
 	"io"
 	"net/http"
 	"net/url"
@@ -50,11 +51,12 @@ func (s *Server) resolveResourceOAuth(w http.ResponseWriter, r *http.Request) (*
 		return r, false
 	}
 	var appID, id string
-	err := s.app.DB.QueryRow(r.Context(), `SELECT application_id,id FROM oauth_resources WHERE uri=$1 AND enabled`, values[0]).Scan(&appID, &id)
+	err := s.app.DB.QueryRow(database.Installation(r.Context()), `SELECT application_id,id FROM oauth_resources WHERE uri=$1 AND enabled`, values[0]).Scan(&appID, &id)
 	if err != nil {
 		kernel.WriteProblem(w, r, 400, "invalid_target", "The requested resource is unavailable.")
 		return r, false
 	}
+	r = r.WithContext(database.Application(r.Context(), appID))
 	resource, err := s.loadOAuthResource(r.Context(), appID, id)
 	config, configErr := loadApplicationInternalConfig(r.Context(), s.app.DB, appID)
 	if err != nil || configErr != nil || !config.ResourceAuthorizationEnabled {

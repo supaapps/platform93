@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"github.com/supaapps/platform93/internal/database"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,6 +46,12 @@ ORDER BY o.updated_at,o.id FOR UPDATE OF o SKIP LOCKED LIMIT 1`))
 	}
 	if err != nil {
 		return false, err
+	}
+	if app := parseOptionalUUID(object.ApplicationID); app != nil {
+		ctx = database.Application(ctx, app.String())
+		if err = database.Bind(ctx, tx); err != nil {
+			return false, err
+		}
 	}
 	provider, err := scanStorageProvider(tx.QueryRow(ctx, storageProviderSelect+` WHERE sp.id=$1 AND sp.status='active' AND sp.verified_at IS NOT NULL`, object.ProviderID))
 	if err != nil {

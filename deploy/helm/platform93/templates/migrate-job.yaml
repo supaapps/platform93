@@ -3,7 +3,9 @@ kind: Job
 metadata:
   name: {{ include "platform93.fullname" . }}-migrate-{{ .Release.Revision }}
   labels: {{- include "platform93.labels" . | nindent 4 }}
-  annotations: { "helm.sh/hook": pre-install,pre-upgrade, "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded }
+  annotations:
+    helm.sh/hook: "pre-install,pre-upgrade"
+    helm.sh/hook-delete-policy: "before-hook-creation,hook-succeeded"
 spec:
   backoffLimit: 4
   ttlSecondsAfterFinished: 60
@@ -14,7 +16,12 @@ spec:
         app.kubernetes.io/component: migrate
     spec:
       restartPolicy: OnFailure
+      {{- if eq .Values.database.provisioning "automatic" }}
+      serviceAccountName: {{ include "platform93.runtime" . }}
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: migrate
@@ -22,5 +29,14 @@ spec:
           args: ["migrate"]
           env:
             - name: PLATFORM93_DATABASE_URL
-              valueFrom: { secretKeyRef: { name: {{ .Values.database.existingSecret }}, key: {{ .Values.database.urlKey }} } }
+              valueFrom: { secretKeyRef: { name: {{ include "platform93.maintenance" . }}, key: {{ .Values.database.urlKey }} } }
+            - name: PLATFORM93_PROVISIONING
+              value: {{ .Values.database.provisioning | quote }}
+            {{- if eq .Values.database.provisioning "automatic" }}
+            - name: PLATFORM93_RUNTIME_SECRET
+              value: {{ include "platform93.runtime" . | quote }}
+            {{- else }}
+            - name: PLATFORM93_RUNTIME_URL
+              valueFrom: { secretKeyRef: { name: {{ include "platform93.runtime" . }}, key: database-url } }
+            {{- end }}
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"github.com/supaapps/platform93/internal/database"
 	"net"
 	"net/http"
 	"net/url"
@@ -38,7 +39,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		if !allowed && applicationID != "" {
 			allowed = s.applicationOriginAllowed(r.Context(), applicationID, origin)
 		} else if !allowed && strings.HasPrefix(r.URL.Path, "/oidc/") {
-			allowed = s.oauthOriginAllowed(r.Context(), origin)
+			allowed = s.oauthOriginAllowed(database.Installation(r.Context()), origin)
 		} else if applicationID == "" && !strings.HasPrefix(r.URL.Path, "/oidc/") {
 			next.ServeHTTP(w, r)
 			return

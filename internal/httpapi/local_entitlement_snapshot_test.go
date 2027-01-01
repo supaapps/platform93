@@ -123,6 +123,9 @@ func requestWithRoute(t *testing.T, method, target string, body any, params map[
 		route.URLParams.Add(key, value)
 	}
 	ctx := context.WithValue(request.Context(), chi.RouteCtxKey, route)
+	if id := params["application_id"]; id != "" {
+		ctx = database.Application(ctx, id)
+	}
 	ctx = kernel.WithActor(ctx, current)
 	return request.WithContext(ctx)
 }

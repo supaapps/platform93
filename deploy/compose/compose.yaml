@@ -1,5 +1,12 @@
 name: platform93
 services:
+  init:
+    image: ${PLATFORM93_IMAGE:-ghcr.io/supaapps/platform93:latest}
+    profiles: [setup]
+    user: "${PLATFORM93_UID:-65532}"
+    command: ["init", "/secrets"]
+    network_mode: none
+    volumes: ["./secrets:/secrets"]
   postgres:
     image: postgres:16-alpine
     ports: ["${PLATFORM93_POSTGRES_PORT:-15434}:5432"]
@@ -16,24 +23,29 @@ services:
       retries: 20
     restart: unless-stopped
   migrate:
+    user: "${PLATFORM93_UID:-65532}"
     image: ${PLATFORM93_IMAGE:-ghcr.io/supaapps/platform93:latest}
     command: ["migrate"]
-    environment: &platform93_application
+    environment:
       PLATFORM93_DATABASE_URL_FILE: /run/secrets/database_url
-      PLATFORM93_PUBLIC_URL: ${PLATFORM93_PUBLIC_URL:-http://localhost:8093}
-      PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS: ${PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS:-false}
-      PLATFORM93_MASTER_KEY_FILE: /run/secrets/platform93_master_key
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
-    secrets: [platform93_master_key, database_url]
+      PLATFORM93_RUNTIME_URL_FILE: /run/secrets/runtime_url
+      PLATFORM93_PROVISIONING: ${PLATFORM93_PROVISIONING:-automatic}
+    secrets: [database_url, runtime_url]
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
   api:
+    user: "${PLATFORM93_UID:-65532}"
     image: ${PLATFORM93_IMAGE:-ghcr.io/supaapps/platform93:latest}
     command: ["serve"]
-    environment: *platform93_application
-    secrets: [platform93_master_key, database_url]
-    ports: ["8093:8093"]
+    environment: &platform93_application
+      PLATFORM93_DATABASE_URL_FILE: /run/secrets/runtime_url
+      PLATFORM93_PUBLIC_URL: ${PLATFORM93_PUBLIC_URL:-http://localhost:8093}
+      PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS: ${PLATFORM93_REQUIRE_TRACKED_ACCESS_TOKENS:-false}
+      PLATFORM93_MASTER_KEY_FILE: /run/secrets/platform93_master_key
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    secrets: [platform93_master_key, runtime_url]
+    ports: ["${PLATFORM93_API_PORT:-8093}:8093"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
@@ -45,20 +57,22 @@ services:
     tmpfs: [/tmp]
     restart: unless-stopped
   worker:
+    user: "${PLATFORM93_UID:-65532}"
     image: ${PLATFORM93_IMAGE:-ghcr.io/supaapps/platform93:latest}
     command: ["worker"]
     environment: *platform93_application
-    secrets: [platform93_master_key, database_url]
+    secrets: [platform93_master_key, runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }
     read_only: true
     tmpfs: [/tmp]
     restart: unless-stopped
   dispatcher:
+    user: "${PLATFORM93_UID:-65532}"
     image: ${PLATFORM93_IMAGE:-ghcr.io/supaapps/platform93:latest}
     command: ["dispatcher"]
     environment: *platform93_application
-    secrets: [platform93_master_key, database_url]
+    secrets: [platform93_master_key, runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }
     read_only: true
@@ -71,5 +85,7 @@ secrets:
     file: ./secrets/platform93_master_key
   database_url:
     file: ./secrets/database_url
+  runtime_url:
+    file: ./secrets/runtime_url
 volumes:
   platform93_postgres:
