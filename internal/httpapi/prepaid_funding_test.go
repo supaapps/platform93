@@ -176,6 +176,14 @@ func testFundingRecharge(t *testing.T, checkoutFirst bool) {
 	token := b.accessToken(false)
 	body := b.checkoutBody(false)
 	path := "/billing/recharges"
+	for _, kind := range []string{"user", "workspace"} {
+		foreign := b.checkoutBody(false)
+		foreign["subject_type"], foreign["subject_id"] = kind, uuid.NewString()
+		foreign["external_reference"] = "denied-" + kind
+		if denied := b.jsonCall(path, foreign, token, "foreign-"+kind); denied.Code != 403 || calls.Load() != 0 {
+			t.Fatalf("unauthorized %s recharge: %d %s", kind, denied.Code, denied.Body)
+		}
+	}
 	if w = b.jsonCall(path, body, token, "missing-ref"); w.Code != 422 {
 		t.Fatal(w.Code, w.Body)
 	}

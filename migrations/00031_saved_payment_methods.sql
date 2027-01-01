@@ -89,6 +89,7 @@ BEGIN
            OLD.payer_id,OLD.payer_generation,OLD.provider_connection_id,OLD.provider_generation,
            OLD.agreement_version,OLD.agreed_at,OLD.purpose,OLD.timing,OLD.currency,OLD.max_amount_minor,OLD.request_key,OLD.request_hash)
         OR (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
+        OR (OLD.detached_at IS NOT NULL AND NEW.detached_at IS DISTINCT FROM OLD.detached_at)
         OR (OLD.provider_customer_id IS NOT NULL AND NEW.provider_customer_id IS DISTINCT FROM OLD.provider_customer_id)
         OR (OLD.provider_session_id IS NOT NULL AND NEW.provider_session_id IS DISTINCT FROM OLD.provider_session_id)
         OR (OLD.activated_at IS NOT NULL AND (NEW.setup_intent_id,NEW.payment_method_id,NEW.activated_at)

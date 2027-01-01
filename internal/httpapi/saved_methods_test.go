@@ -235,6 +235,9 @@ func TestSavedSignedDetachment(t *testing.T) {
 		}
 		f.check(f.use, false)
 	}
+	if _, err := f.app.DB.Exec(t.Context(), "UPDATE payment_method_consents SET detached_at=NULL WHERE id=$1", f.id); err == nil || !strings.Contains(err.Error(), "23514") {
+		t.Fatalf("clearing a confirmed detachment: %v", err)
+	}
 	var alerts int
 	if err := f.app.DB.QueryRow(t.Context(), "SELECT count(*) FROM security_deliveries WHERE kind='payment_method'").Scan(&alerts); err != nil || alerts != 1 {
 		t.Fatal(alerts, err)

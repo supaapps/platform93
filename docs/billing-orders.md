@@ -79,6 +79,14 @@ For [journal entries](billing-ledger.md) a reservation is not settlement.
 Legacy journal references remain valid without an order. No historical
 records are backfilled.
 
+## Saved card setup retries
+
+Retry a pending setup with the same request and idempotency key within
+23 hours. The provider customer and hosted session use separate stable
+keys derived from the same consent ID. After activation or revocation,
+the setup URL is not reissued: a retry returns `409 setup_conflict`.
+Read the current payment methods instead of opening a second setup.
+
 ## Choosing a strategy
 
 Omit `strategy` to use the account default (initially `direct`). A backend
