@@ -52,5 +52,5 @@ or expiration scheduling.
 A clean check exits zero with empty stdout. Each discrepancy produces one
 JSON line on stdout; a null projected or replayed amount denotes a missing
 row. The command exits nonzero on drift or execution failure. Keep the report
-restricted to authorized operators. Investigate before taking corrective
+restricted to authorized administrators. Investigate before taking corrective
 action: the job never writes balances, events or compensations.

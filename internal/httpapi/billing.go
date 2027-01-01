@@ -188,8 +188,8 @@ func (s *Server) createCheckoutSession(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_external_reference", "External reference must contain between 1 and 255 characters.")
 		return
 	}
-	// Recovery may itself contact the provider. Check again under the
-	// reservation lock to close the race with a concurrent policy change.
+	// Check before recovery can contact the provider. The reservation
+	// transaction repeats this check under lock.
 	if !directCheckoutAllowed(w, r, s.app.DB, request.SubjectType, request.SubjectID) {
 		return
 	}
