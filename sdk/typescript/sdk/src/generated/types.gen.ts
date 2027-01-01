@@ -4,6 +4,47 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type AssurancePolicy = {
+    require_mfa: boolean;
+    methods: Array<'totp' | 'webauthn'>;
+    passkey_login: boolean;
+    /**
+     * Positive values require mandatory MFA and discoverable passkey login. Counts verified credential IDs not devices.
+     */
+    minimum_passkeys: number;
+};
+
+/**
+ * Supply policy or a tier with exactly one user or workspace ID. Preview rolls back the proposed change.
+ */
+export type AssuranceChange = {
+    preview: boolean;
+    policy?: AssurancePolicy;
+    user_id?: Uuid;
+    workspace_id?: Uuid;
+    tier?: 'inherit' | 'mfa' | 'passkey' | 'two_passkeys';
+};
+
+export type AssuranceImpact = {
+    applied: boolean;
+    previous_policy: AssurancePolicy;
+    previous_tier: string;
+    users: number;
+    needs_enrollment: number;
+    without_recovery_codes: number;
+};
+
+export type BeginPasskeyLogin = {
+    origin?: string;
+};
+
+export type AuthenticationContinuation = {
+    methods: Array<'totp' | 'webauthn'>;
+    expires_in: number;
+    challenge_id?: Uuid;
+    mfa_required?: boolean;
+};
+
 export type ApplicationManagedSession = {
     id: Uuid;
     user_agent: string | null;
@@ -171,7 +212,8 @@ export type HostedAuthView = {
     application_id: Uuid;
     client_name: string;
     branding: HostedBranding;
-    stage: 'login' | 'email_code' | 'mfa' | 'external_email' | 'consent' | 'invitation' | 'recovery';
+    stage: 'login' | 'email_code' | 'mfa' | 'enroll' | 'external_email' | 'consent' | 'invitation' | 'recovery';
+    passkey_login?: boolean;
     user?: HostedAuthUser;
     consent_required: boolean;
     verification_pending?: boolean;
@@ -191,10 +233,10 @@ export type HostedAuthRedirect = {
     redirect_url: string;
 };
 
-export type HostedAuthResult = HostedAuthView | HostedAuthRedirect | WebAuthnChallenge;
+export type HostedAuthResult = HostedAuthView | HostedAuthRedirect | WebAuthnChallenge | MfaEnrollment | MfaActivation;
 
 export type HostedAuthAction = {
-    action: 'password' | 'signup' | 'email_start' | 'email_verify' | 'mfa' | 'webauthn_options' | 'webauthn_verify' | 'reset_start' | 'reset_verify' | 'provider' | 'external_email_start' | 'external_email_verify' | 'invitation' | 'verify_email_start' | 'verify_email' | 'approve' | 'deny' | 'switch_account' | 'logout' | 'restart';
+    action: 'password' | 'signup' | 'email_start' | 'email_verify' | 'mfa' | 'webauthn_options' | 'webauthn_verify' | 'passkey_options' | 'passkey_verify' | 'register_options' | 'register_verify' | 'enroll_totp' | 'activate_totp' | 'reset_start' | 'reset_verify' | 'provider' | 'external_email_start' | 'external_email_verify' | 'invitation' | 'verify_email_start' | 'verify_email' | 'approve' | 'deny' | 'switch_account' | 'logout' | 'restart';
     email?: string;
     first_name?: string;
     last_name?: string;
@@ -1113,7 +1155,7 @@ export type AccountExport = {
 
 export type MfaEnrollment = {
     method_id: Uuid;
-    provisioning_uri: string;
+    otpauth_uri: string;
 };
 
 export type MfaActivation = {
@@ -2843,6 +2885,14 @@ export type CreateCheckout = {
     external_reference?: string;
 };
 
+export type AuthenticationContinuationWritable = {
+    methods: Array<'totp' | 'webauthn'>;
+    expires_in: number;
+    enrollment_token?: string;
+    challenge_id?: Uuid;
+    mfa_required?: boolean;
+};
+
 export type InvitationEmailAuthenticationStartWritable = {
     invitation_id?: Uuid;
     email?: string;
@@ -2878,8 +2928,10 @@ export type InvitationDeliveryResultWritable = {
     resend_available_at?: string;
 };
 
+export type HostedAuthResultWritable = HostedAuthView | HostedAuthRedirect | WebAuthnChallenge | MfaEnrollmentWritable | MfaActivationWritable;
+
 export type HostedAuthActionWritable = {
-    action: 'password' | 'signup' | 'email_start' | 'email_verify' | 'mfa' | 'webauthn_options' | 'webauthn_verify' | 'reset_start' | 'reset_verify' | 'provider' | 'external_email_start' | 'external_email_verify' | 'invitation' | 'verify_email_start' | 'verify_email' | 'approve' | 'deny' | 'switch_account' | 'logout' | 'restart';
+    action: 'password' | 'signup' | 'email_start' | 'email_verify' | 'mfa' | 'webauthn_options' | 'webauthn_verify' | 'passkey_options' | 'passkey_verify' | 'register_options' | 'register_verify' | 'enroll_totp' | 'activate_totp' | 'reset_start' | 'reset_verify' | 'provider' | 'external_email_start' | 'external_email_verify' | 'invitation' | 'verify_email_start' | 'verify_email' | 'approve' | 'deny' | 'switch_account' | 'logout' | 'restart';
     email?: string;
     password?: string;
     first_name?: string;
@@ -3046,7 +3098,7 @@ export type PersonalApiKeyCreatedWritable = {
 export type MfaEnrollmentWritable = {
     method_id: Uuid;
     secret: string;
-    provisioning_uri: string;
+    otpauth_uri: string;
 };
 
 export type MfaActivationWritable = {
@@ -5804,6 +5856,51 @@ export type UpdateInternalApplicationConfigResponses = {
 
 export type UpdateInternalApplicationConfigResponse = UpdateInternalApplicationConfigResponses[keyof UpdateInternalApplicationConfigResponses];
 
+export type GetApplicationAssuranceData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/assurance';
+};
+
+export type GetApplicationAssuranceResponses = {
+    /**
+     * Current application floor
+     */
+    200: AssurancePolicy;
+};
+
+export type GetApplicationAssuranceResponse = GetApplicationAssuranceResponses[keyof GetApplicationAssuranceResponses];
+
+export type ConfigureApplicationAssuranceData = {
+    body: AssuranceChange;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/assurance';
+};
+
+export type ConfigureApplicationAssuranceErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type ConfigureApplicationAssuranceError = ConfigureApplicationAssuranceErrors[keyof ConfigureApplicationAssuranceErrors];
+
+export type ConfigureApplicationAssuranceResponses = {
+    /**
+     * Active users in scope, setup gaps and recovery code availability
+     */
+    200: AssuranceImpact;
+};
+
+export type ConfigureApplicationAssuranceResponse = ConfigureApplicationAssuranceResponses[keyof ConfigureApplicationAssuranceResponses];
+
 export type UpdateAuthConfigData = {
     body: ApplicationAuthConfig2;
     path: {
@@ -8379,6 +8476,128 @@ export type CreateFeatureResponses = {
 
 export type CreateFeatureResponse = CreateFeatureResponses[keyof CreateFeatureResponses];
 
+export type ContinuationStartTotpEnrollmentData = {
+    body: StartTotp;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/auth/enroll/totp';
+};
+
+export type ContinuationStartTotpEnrollmentResponses = {
+    /**
+     * One-time TOTP secret and provisioning URI
+     */
+    201: MfaEnrollment;
+};
+
+export type ContinuationStartTotpEnrollmentResponse = ContinuationStartTotpEnrollmentResponses[keyof ContinuationStartTotpEnrollmentResponses];
+
+export type ContinuationActivateTotpEnrollmentData = {
+    body: ActivateTotp;
+    path: {
+        application_id: Uuid;
+        method_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/auth/enroll/totp/{method_id}/activate';
+};
+
+export type ContinuationActivateTotpEnrollmentResponses = {
+    /**
+     * TOTP activated and recovery codes returned once
+     */
+    200: MfaActivation;
+};
+
+export type ContinuationActivateTotpEnrollmentResponse = ContinuationActivateTotpEnrollmentResponses[keyof ContinuationActivateTotpEnrollmentResponses];
+
+export type ContinuationBeginWebAuthnRegistrationData = {
+    body: BeginWebAuthnRegistration;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/auth/enroll/webauthn/options';
+};
+
+export type ContinuationBeginWebAuthnRegistrationResponses = {
+    /**
+     * WebAuthn credential creation options and opaque ceremony identifier
+     */
+    201: WebAuthnChallenge;
+};
+
+export type ContinuationBeginWebAuthnRegistrationResponse = ContinuationBeginWebAuthnRegistrationResponses[keyof ContinuationBeginWebAuthnRegistrationResponses];
+
+export type ContinuationFinishWebAuthnRegistrationData = {
+    body: FinishWebAuthnCeremony;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/auth/enroll/webauthn/verify';
+};
+
+export type ContinuationFinishWebAuthnRegistrationResponses = {
+    /**
+     * WebAuthn credential activated and recovery codes returned once when created
+     */
+    200: MfaActivation;
+};
+
+export type ContinuationFinishWebAuthnRegistrationResponse = ContinuationFinishWebAuthnRegistrationResponses[keyof ContinuationFinishWebAuthnRegistrationResponses];
+
+export type BeginPasskeyLoginData = {
+    body: BeginPasskeyLogin;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/auth/passkey/options';
+};
+
+export type BeginPasskeyLoginResponses = {
+    /**
+     * WebAuthn assertion options and opaque ceremony identifier
+     */
+    201: WebAuthnChallenge;
+};
+
+export type BeginPasskeyLoginResponse = BeginPasskeyLoginResponses[keyof BeginPasskeyLoginResponses];
+
+export type FinishPasskeyLoginData = {
+    body: FinishWebAuthnCeremony;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/auth/passkey/verify';
+};
+
+export type FinishPasskeyLoginErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    401: Problem;
+};
+
+export type FinishPasskeyLoginError = FinishPasskeyLoginErrors[keyof FinishPasskeyLoginErrors];
+
+export type FinishPasskeyLoginResponses = {
+    /**
+     * Rotating user session
+     */
+    200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
+};
+
+export type FinishPasskeyLoginResponse = FinishPasskeyLoginResponses[keyof FinishPasskeyLoginResponses];
+
 export type PasswordSignUpData = {
     body: PasswordSignUpWritable;
     path: {
@@ -8414,6 +8633,10 @@ export type PasswordSignUpResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type PasswordSignUpResponse = PasswordSignUpResponses[keyof PasswordSignUpResponses];
@@ -8441,6 +8664,10 @@ export type PasswordSignInResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type PasswordSignInResponse = PasswordSignInResponses[keyof PasswordSignInResponses];
@@ -8495,6 +8722,10 @@ export type EmailVerifyResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type EmailVerifyResponse = EmailVerifyResponses[keyof EmailVerifyResponses];
@@ -8549,6 +8780,10 @@ export type PasswordResetVerifyResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type PasswordResetVerifyResponse = PasswordResetVerifyResponses[keyof PasswordResetVerifyResponses];
@@ -8610,6 +8845,10 @@ export type ExchangeGoogleAuthResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type ExchangeGoogleAuthResponse = ExchangeGoogleAuthResponses[keyof ExchangeGoogleAuthResponses];
@@ -8658,6 +8897,10 @@ export type ExchangeAppleAuthResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type ExchangeAppleAuthResponse = ExchangeAppleAuthResponses[keyof ExchangeAppleAuthResponses];
@@ -8696,6 +8939,10 @@ export type ExchangeSocialAuthResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type ExchangeSocialAuthResponse = ExchangeSocialAuthResponses[keyof ExchangeSocialAuthResponses];
@@ -8741,6 +8988,10 @@ export type VerifyExternalEmailEnrollmentResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type VerifyExternalEmailEnrollmentResponse = VerifyExternalEmailEnrollmentResponses[keyof VerifyExternalEmailEnrollmentResponses];
@@ -8768,6 +9019,10 @@ export type VerifyMfaResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type VerifyMfaResponse = VerifyMfaResponses[keyof VerifyMfaResponses];
@@ -8813,6 +9068,10 @@ export type FinishWebAuthnAuthenticationResponses = {
      * Rotating user session
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type FinishWebAuthnAuthenticationResponse = FinishWebAuthnAuthenticationResponses[keyof FinishWebAuthnAuthenticationResponses];
@@ -8903,6 +9162,10 @@ export type RedeemApplicationInvitationResponses = {
      * Authentication completed or MFA challenge returned
      */
     200: TokenResponse;
+    /**
+     * No session issued. Prove an existing factor or use the enrollment-only bearer.
+     */
+    202: AuthenticationContinuation;
 };
 
 export type RedeemApplicationInvitationResponse = RedeemApplicationInvitationResponses[keyof RedeemApplicationInvitationResponses];

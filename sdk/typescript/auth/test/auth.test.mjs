@@ -179,10 +179,17 @@ test("explicit restart gets a fresh PKCE verifier and stale request IDs cannot r
 for (const outcome of ["success", "failure"]) {
   test(`late start ${outcome} cannot erase or overwrite a restarted request`, async () => {
     const pending = deferred();
+    const started = deferred();
     let calls = 0;
-    const auth = recoveryAuth(async () => ++calls === 1 ? pending.promise : googleAuthorization());
+    const auth = recoveryAuth(async () => {
+      if (++calls !== 1) return googleAuthorization();
+      started.resolve();
+      return pending.promise;
+    });
     const first = auth.startGoogleAuth({ redirectUri: "https://app.test/callback" });
     const rejected = assert.rejects(first, (error) => error.recovery === "cancelled");
+    // PKCE generation is asynchronous. Wait for the first fetch, not just its request ID.
+    await started.promise;
     const oldID = auth.pendingExternalAuth("google").requestId;
     const second = await auth.restartExternalAuth("google", { redirectUri: "https://app.test/callback" }, oldID);
     if (outcome === "success") pending.resolve(googleAuthorization()); else pending.reject(new TypeError("offline"));

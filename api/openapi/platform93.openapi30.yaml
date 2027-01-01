@@ -2146,6 +2146,45 @@ paths:
           description: Internal application policy updated and disabled credentials revoked
         '412':
           $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/assurance:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    get:
+      operationId: getApplicationAssurance
+      tags:
+        - Control
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      responses:
+        '200':
+          description: Current application floor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssurancePolicy'
+    put:
+      operationId: configureApplicationAssurance
+      tags:
+        - Control
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssuranceChange'
+      responses:
+        '200':
+          description: Active users in scope, setup gaps and recovery code availability
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssuranceImpact'
+        '422':
+          $ref: '#/components/responses/Problem'
   /v1/control/applications/{application_id}/auth-config:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4282,6 +4321,137 @@ paths:
           $ref: '#/components/responses/Problem'
         '500':
           $ref: '#/components/responses/CreationFailure'
+  /v1/applications/{application_id}/auth/enroll/totp:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      description: Requires a five-minute enrollment token as bearer. Sign in again after activation.
+      operationId: continuation_startTOTPEnrollment
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartTOTP'
+      responses:
+        '201':
+          description: One-time TOTP secret and provisioning URI
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MFAEnrollment'
+  /v1/applications/{application_id}/auth/enroll/totp/{method_id}/activate:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: method_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    post:
+      description: Requires a five-minute enrollment token as bearer. Sign in again after activation.
+      operationId: continuation_activateTOTPEnrollment
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActivateTOTP'
+      responses:
+        '200':
+          description: TOTP activated and recovery codes returned once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MFAActivation'
+  /v1/applications/{application_id}/auth/enroll/webauthn/options:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      description: Requires a five-minute enrollment token as bearer. Sign in again after activation.
+      operationId: continuation_beginWebAuthnRegistration
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BeginWebAuthnRegistration'
+      responses:
+        '201':
+          description: WebAuthn credential creation options and opaque ceremony identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebAuthnChallenge'
+  /v1/applications/{application_id}/auth/enroll/webauthn/verify:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      description: Requires a five-minute enrollment token as bearer. Sign in again after activation.
+      operationId: continuation_finishWebAuthnRegistration
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishWebAuthnCeremony'
+      responses:
+        '200':
+          description: WebAuthn credential activated and recovery codes returned once when created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MFAActivation'
+  /v1/applications/{application_id}/auth/passkey/options:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: beginPasskeyLogin
+      tags:
+        - Identity
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BeginPasskeyLogin'
+      responses:
+        '201':
+          description: WebAuthn assertion options and opaque ceremony identifier
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebAuthnChallenge'
+  /v1/applications/{application_id}/auth/passkey/verify:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: finishPasskeyLogin
+      tags:
+        - Identity
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishWebAuthnCeremony'
+      responses:
+        '200':
+          $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
+        '401':
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/auth/password/sign-up:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4299,6 +4469,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
         '403':
           $ref: '#/components/responses/Problem'
         '409':
@@ -4324,6 +4496,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
         '401':
           $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/auth/methods:
@@ -4379,6 +4553,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
   /v1/applications/{application_id}/auth/token/refresh:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4434,6 +4610,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
   /v1/applications/{application_id}/auth/providers:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4496,6 +4674,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
   /v1/applications/{application_id}/auth/providers/apple/start:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4558,6 +4738,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
   /v1/applications/{application_id}/auth/providers/{provider}/start:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4612,6 +4794,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
   /v1/auth/providers/{provider}/callback:
     parameters:
       - name: provider
@@ -4668,6 +4852,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
   /v1/applications/{application_id}/auth/mfa/verify:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -4685,6 +4871,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
         '401':
           $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/auth/mfa/webauthn/options:
@@ -4725,6 +4913,8 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Tokens'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
         '401':
           $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/auth/invitations/exchange:
@@ -4822,6 +5012,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
+        '202':
+          $ref: '#/components/responses/AuthenticationContinuation'
         '401':
           $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/me:
@@ -10550,6 +10742,12 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    AuthenticationContinuation:
+      description: No session issued. Prove an existing factor or use the enrollment-only bearer.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthenticationContinuation'
     Tokens:
       description: Rotating user session
       content:
@@ -10563,6 +10761,108 @@ components:
           schema:
             $ref: '#/components/schemas/OwnershipTransferResult'
   schemas:
+    AssurancePolicy:
+      type: object
+      additionalProperties: false
+      required:
+        - require_mfa
+        - methods
+        - passkey_login
+        - minimum_passkeys
+      properties:
+        require_mfa:
+          type: boolean
+        methods:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - totp
+              - webauthn
+        passkey_login:
+          type: boolean
+        minimum_passkeys:
+          type: integer
+          minimum: 0
+          maximum: 10
+          description: Positive values require mandatory MFA and discoverable passkey login. Counts verified credential IDs not devices.
+    AssuranceChange:
+      type: object
+      description: Supply policy or a tier with exactly one user or workspace ID. Preview rolls back the proposed change.
+      additionalProperties: false
+      required:
+        - preview
+      properties:
+        preview:
+          type: boolean
+        policy:
+          $ref: '#/components/schemas/AssurancePolicy'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        workspace_id:
+          $ref: '#/components/schemas/UUID'
+        tier:
+          type: string
+          enum:
+            - inherit
+            - mfa
+            - passkey
+            - two_passkeys
+    AssuranceImpact:
+      type: object
+      additionalProperties: false
+      required:
+        - applied
+        - previous_policy
+        - previous_tier
+        - users
+        - needs_enrollment
+        - without_recovery_codes
+      properties:
+        applied:
+          type: boolean
+        previous_policy:
+          $ref: '#/components/schemas/AssurancePolicy'
+        previous_tier:
+          type: string
+        users:
+          type: integer
+        needs_enrollment:
+          type: integer
+        without_recovery_codes:
+          type: integer
+    BeginPasskeyLogin:
+      type: object
+      additionalProperties: false
+      properties:
+        origin:
+          type: string
+          format: uri
+    AuthenticationContinuation:
+      type: object
+      additionalProperties: false
+      required:
+        - methods
+        - expires_in
+      properties:
+        methods:
+          type: array
+          items:
+            type: string
+            enum:
+              - totp
+              - webauthn
+        expires_in:
+          type: integer
+        enrollment_token:
+          type: string
+          writeOnly: true
+        challenge_id:
+          $ref: '#/components/schemas/UUID'
+        mfa_required:
+          type: boolean
     ApplicationManagedSession:
       type: object
       additionalProperties: false
@@ -11050,10 +11350,13 @@ components:
             - login
             - email_code
             - mfa
+            - enroll
             - external_email
             - consent
             - invitation
             - recovery
+        passkey_login:
+          type: boolean
         user:
           $ref: '#/components/schemas/HostedAuthUser'
         consent_required:
@@ -11105,6 +11408,8 @@ components:
         - $ref: '#/components/schemas/HostedAuthView'
         - $ref: '#/components/schemas/HostedAuthRedirect'
         - $ref: '#/components/schemas/WebAuthnChallenge'
+        - $ref: '#/components/schemas/MFAEnrollment'
+        - $ref: '#/components/schemas/MFAActivation'
     HostedAuthAction:
       type: object
       additionalProperties: false
@@ -11121,6 +11426,12 @@ components:
             - mfa
             - webauthn_options
             - webauthn_verify
+            - passkey_options
+            - passkey_verify
+            - register_options
+            - register_verify
+            - enroll_totp
+            - activate_totp
             - reset_start
             - reset_verify
             - provider
@@ -13825,14 +14136,14 @@ components:
       required:
         - method_id
         - secret
-        - provisioning_uri
+        - otpauth_uri
       properties:
         method_id:
           $ref: '#/components/schemas/UUID'
         secret:
           type: string
           writeOnly: true
-        provisioning_uri:
+        otpauth_uri:
           type: string
           format: uri
       additionalProperties: false

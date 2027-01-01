@@ -42,7 +42,7 @@ func TestApplicationInvitationCredentialRecoveryPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			oldSession := httptest.NewRecorder()
-			f.server.issueSession(oldSession, requestWithRoute(t, "POST", "/", nil, map[string]string{"application_id": f.app}, kernel.Actor{}), f.target, []string{"pwd"})
+			f.server.issueSession(oldSession, requestWithRoute(t, "POST", "/", nil, map[string]string{"application_id": f.app}, kernel.Actor{}), f.target, []string{"pwd", "totp"})
 			var old struct {
 				Access string `json:"access_token"`
 			}

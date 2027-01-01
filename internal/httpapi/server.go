@@ -199,6 +199,8 @@ func New(app *platform.App, adminAssets string) http.Handler {
 			r.Patch("/control/applications/{application_id}/public-config", s.updatePublicApplicationConfig)
 			r.Patch("/control/applications/{application_id}/internal-config", s.updateInternalApplicationConfig)
 			r.Patch("/control/applications/{application_id}/auth-config", s.updateAuthConfig)
+			r.Get("/control/applications/{application_id}/assurance", s.getAssurance)
+			r.Put("/control/applications/{application_id}/assurance", s.configureAssurance)
 			r.Put("/control/applications/{application_id}/auth/providers/google", s.configureGoogleProvider)
 			r.Put("/control/applications/{application_id}/auth/providers/apple", s.configureAppleProvider)
 			r.Put("/control/applications/{application_id}/auth/providers/{provider}", s.configureApplicationAuthProvider)
@@ -397,6 +399,12 @@ func New(app *platform.App, adminAssets string) http.Handler {
 		r.Post("/applications/{application_id}/auth/external-email/start", s.startExternalEmailEnrollment)
 		r.Post("/applications/{application_id}/auth/external-email/verify", s.verifyExternalEmailEnrollment)
 		r.Post("/applications/{application_id}/auth/mfa/verify", s.verifyMFA)
+		r.Post("/applications/{application_id}/auth/enroll/totp", s.enrollmentHandler("totp", s.startTOTPEnrollment))
+		r.Post("/applications/{application_id}/auth/enroll/totp/{method_id}/activate", s.enrollmentHandler("totp", s.activateTOTPEnrollment))
+		r.Post("/applications/{application_id}/auth/enroll/webauthn/options", s.enrollmentHandler("webauthn", s.beginWebAuthnRegistration))
+		r.Post("/applications/{application_id}/auth/enroll/webauthn/verify", s.enrollmentHandler("webauthn", s.finishWebAuthnRegistration))
+		r.Post("/applications/{application_id}/auth/passkey/options", s.beginPasskey)
+		r.Post("/applications/{application_id}/auth/passkey/verify", s.finishPasskey)
 		r.Post("/applications/{application_id}/auth/mfa/webauthn/options", s.beginWebAuthnAuthentication)
 		r.Post("/applications/{application_id}/auth/mfa/webauthn/verify", s.finishWebAuthnAuthentication)
 		r.Post("/applications/{application_id}/auth/invitations/exchange", s.exchangeInvitation)
@@ -805,6 +813,10 @@ JOIN users u ON u.id=k.user_id JOIN applications a ON a.id=k.application_id WHER
 			AND a.deleted_at IS NULL AND COALESCE((a.internal_config->>'personal_api_keys_enabled')::boolean,false)`, applicationID, s.app.Vault.Digest(credential)).Scan(&actor.ID, &actor.SessionID, &scopes)
 			if err == nil {
 				_, _ = s.app.DB.Exec(r.Context(), "UPDATE personal_api_keys SET last_used_at=now() WHERE id=$1", actor.SessionID)
+				if !routeAssured(r.Context(), s.app.DB, applicationID.String(), actor.ID, chi.URLParam(r, "workspace_id"), "") {
+					stepUp(w, r)
+					return
+				}
 				actor.Type, actor.ApplicationID = "user_api_key", applicationID.String()
 				actor.Permissions = reducePermissions(s.permissions(r, applicationID, actor.ID), scopes)
 				next.ServeHTTP(w, r.WithContext(kernel.WithActor(r.Context(), actor)))
@@ -839,6 +851,10 @@ AND d.revoked_at IS NULL AND d.expires_at>now())))`,
 		}
 		if !live {
 			kernel.WriteProblem(w, r, http.StatusUnauthorized, "inactive_user_session", "The user session is no longer active.")
+			return
+		}
+		if !routeAssured(r.Context(), s.app.DB, applicationID.String(), claims.Subject, chi.URLParam(r, "workspace_id"), claims.SessionID) {
+			stepUp(w, r)
 			return
 		}
 		if claims.ClientID != "" {
