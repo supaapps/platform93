@@ -94,4 +94,14 @@ func TestSecurityDeliveryPostgres(t *testing.T) {
 	if processed, err := r.deliverSecurity(ctx, "sms"); err != nil || !processed || sms.calls != 3 {
 		t.Fatal("SMS cap", processed, err)
 	}
+	exec("UPDATE security_sms_limits SET attempts=80")
+	for i, kind := range []string{"sign_in", "suspicious_activity"} {
+		exec(`INSERT INTO security_deliveries(application_id,contact_id,kind,event_key) SELECT application_id,id,$1,'reserve' FROM security_contacts WHERE channel='sms'`, kind)
+		if processed, err := r.deliverSecurity(ctx, "sms"); err != nil || !processed || sms.calls != 3+i {
+			t.Fatal("SMS reserve", kind, sms.calls, err)
+		}
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT count(*)=2 FROM security_deliveries WHERE status='queued' AND results=ARRAY['limited'] AND due_at>now()+interval '23 hours'`).Scan(&ok); err != nil || !ok {
+		t.Fatal("limited alerts must wait until the next window", err)
+	}
 }

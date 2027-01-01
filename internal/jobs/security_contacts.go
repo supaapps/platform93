@@ -73,17 +73,24 @@ func (r *Runner) deliverSecurity(ctx context.Context, channel string) (bool, err
 	status, result := "dead", "inactive"
 	if eligible && channel == "sms" {
 		// Count attempts, including provider errors, against a per-application cap.
+		limit := 100
+		if kind == "sign_in" {
+			limit = 80
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO security_sms_limits(application_id) VALUES($1)
  ON CONFLICT(application_id) DO UPDATE SET
  attempts=CASE WHEN security_sms_limits.window_start<=now()-interval '1 day' THEN 1 ELSE security_sms_limits.attempts+1 END,
  window_start=CASE WHEN security_sms_limits.window_start<=now()-interval '1 day' THEN now() ELSE security_sms_limits.window_start END
- WHERE security_sms_limits.attempts<100 OR security_sms_limits.window_start<=now()-interval '1 day'`, app)
+ WHERE security_sms_limits.attempts<$2 OR security_sms_limits.window_start<=now()-interval '1 day'`, app, limit)
 		if err != nil {
 			return false, err
 		}
 		if tag.RowsAffected() == 0 {
 			eligible = false
 			result = "limited"
+			if attempts < 2 && kind != "verification" {
+				status = "queued"
+			}
 		}
 	}
 	if eligible {
@@ -109,7 +116,8 @@ func (r *Runner) deliverSecurity(ctx context.Context, channel string) (bool, err
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE security_deliveries SET attempts=attempts+1,last_attempt_at=now(),results=array_append(results,$3),
- status=$2,due_at=now()+(attempts+1)*interval '1 minute',proof_ciphertext=CASE WHEN $2='queued' THEN proof_ciphertext END
+ status=$2,due_at=CASE WHEN $3='limited' THEN (SELECT window_start+interval '1 day' FROM security_sms_limits WHERE application_id=security_deliveries.application_id)
+ ELSE now()+(attempts+1)*interval '1 minute' END,proof_ciphertext=CASE WHEN $2='queued' THEN proof_ciphertext END
  WHERE id=$1`, id, status, result)
 	if err != nil {
 		return false, err

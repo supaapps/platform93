@@ -55,7 +55,10 @@ need the previous customer reference if the current one is absent.
   `platform.SecuritySMS` installed on the API and worker apps. Honor the
   context deadline, deduplicate by delivery ID and use a fixed secure provider,
   not a user-provided endpoint. The worker caps attempts at 100 per application
-  per 24-hour window, including verification and retries.
+  per 24-hour window, including verification and retries. Sign-in alerts stop
+  at 80 attempts to reserve capacity for other messages. Limited alerts retry
+  in the next window within the three-attempt budget. Verification codes are
+  never carried over to a new window.
 - Webhooks require public HTTPS on port 443, no credentials, query or fragment,
   and a separately generated shared signing key (32-128 characters) in the
   `signing_key` body field. Never put secrets in paths or URLs. Resolution is
