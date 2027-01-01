@@ -13,14 +13,17 @@ pre-change stable release (0.9.1), its previous patch (0.9.0) and the previous
 minor (0.8.0). The latter two are regression baselines, not a new general
 support policy. No additional version window is specified in this repository.
 
-Each row pins the same version across these public artifacts:
+Each row pins the same version across these top-level public SDK artifacts.
+The pins do not lock transitive dependencies, test tools or the runner image.
+The three rows vary the consumers, not the server: v0.9.1 is the only released
+server and contract baseline, and the candidate is built from the working tree.
 
 | Key | Artifact | Integrity check |
 | --- | --- | --- |
 | sdk, server, events | npm @supaapps/platform93-{sdk,server,events} | npm tarball SHA-512 SRI |
 | go, mod | github.com/supaapps/platform93 | Go checksum database h1 for module and go.mod |
 | composer | Packagist supaapps/platform93 | Git commit for both source and dist, not a ZIP hash |
-| wheel, auth | PyPI supaapps-platform93-{webhooks,auth} | SHA-256 of each wheel |
+| wheel, identity_wheel_sha256 | PyPI supaapps-platform93-{webhooks,auth}, respectively | SHA-256 of each wheel |
 
 Refresh pins explicitly from the public registries before moving the boundary.
 Never substitute a workspace build or floating tag. A missing artifact, bad
@@ -47,6 +50,14 @@ migrates it through all pending migrations and serves with a restricted role.
   provider call, payment, checkout, event or grant. This is a price policy;
   there is no separate account strategy selector in this baseline.
 
+Each seed includes a second application with a user, billing profile and manual
+grant. The browser token cannot read or update the other application's profile
+or check out for its user. In legacy and fresh runs, the TypeScript machine
+token is rejected on the other application's billing and entitlement routes.
+On its own routes the foreign user returns billing not found and no grants.
+The database owner checks that the foreign user, profile and grant remain
+unchanged after each run. The single scenario's zero-grant check excludes the seed.
+
 TypeScript server, Go, PHP and Python clients obtain machine tokens and read billing
 and grants. A read-only machine cannot cancel billing. The shared HTTP control
 fixtures handle grant creation and approval, which are not user or machine
@@ -56,7 +67,11 @@ live payment or webhook delivery test.
 
 The job logs and step summary report release, phase and scenario. The contract
 gate follows legacy OpenAPI references, checks event schemas and preserves
-the billing event registry. Keep new fields optional on legacy contracts.
+the billing event registry. New optional object properties are accepted if
+the required list stays unchanged. Existing parameter arrays must retain
+length and order, even for optional parameters. Path-level parameters default
+to an empty array. Only an operation with no prior parameters array can add
+one, and then only with inline, optional parameters.
 Use separate operations and distinct versioned event types for incompatible
 semantics; do not extend legacy enums. Add a dedicated behavioral probe when
 introducing a new strategy or event. Static comparison cannot prove which

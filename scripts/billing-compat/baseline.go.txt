@@ -27,6 +27,15 @@ func TestPublishedBilling(t *testing.T) {
    VALUES($1,'reader','Reader','application',ARRAY['billing:read','entitlements:read']) RETURNING id)
    INSERT INTO role_assignments(application_id,role_id,client_id) SELECT $1,id,$2 FROM role`, b.application, b.client)
 		f := fixture{DB: b.app.DB.Config().ConnConfig.Database, App: b.application, User: b.user, Client: b.client, Token: b.accessToken(false), Control: b.controlToken, Price: b.price, Local: local, Mode: mode}
+		f.OtherApp, f.OtherUser = kernel.NewID().String(), kernel.NewID().String()
+		b.exec(`INSERT INTO applications(id,organization_id,name,slug)
+ SELECT $1,organization_id,'Other application',$1::uuid::text FROM applications WHERE id=$2`, f.OtherApp, f.App)
+		b.exec(`INSERT INTO users(id,application_id,email,normalized_email,email_verified_at)
+ VALUES($1,$2,'other@example.test','other@example.test',now())`, f.OtherUser, f.OtherApp)
+		b.exec(`INSERT INTO billing_profiles(application_id,subject_type,subject_id,name)
+ VALUES($1,'user',$2,'Other profile')`, f.OtherApp, f.OtherUser)
+		b.exec(`INSERT INTO entitlement_grants(id,application_id,subject_type,subject_id,source_type,feature_values,configuration,starts_at)
+ VALUES(gen_random_uuid(),$1,'user',$2,'manual','{}','{}',now())`, f.OtherApp, f.OtherUser)
 		if mode != "fresh" {
 			exercise(t, b.router, b.app.DB, f, "before")
 		}

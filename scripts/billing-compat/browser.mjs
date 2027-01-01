@@ -15,33 +15,44 @@ try {
   const page = await browser.newPage();
   await page.goto(f.URL);
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  await page.evaluate(({ App, Token }) => {
-    window.app = new sdk.Platform93Client({
-      baseUrl: location.origin, applicationId: App, accessToken: () => Token,
+  await page.evaluate(({ App, OtherApp, Token }) => {
+    const application = applicationId => new sdk.Platform93Client({
+      baseUrl: location.origin, applicationId, accessToken: () => Token,
       fetch: async (...args) => {
         const response = await fetch(...args);
         window.statusCode = response.status;
         return response;
       },
     }).application();
+    window.app = application(App);
+    window.other = application(OtherApp);
   }, f);
 
-  async function call(method, status, ...args) {
-    const result = await page.evaluate(async ({ method, args }) => {
+  const forApp = target => async (method, status, ...args) => {
+    const result = await page.evaluate(async ({ target, method, args }) => {
       window.statusCode = null;
       try {
-        return { body: await window.app[method](...args), status: window.statusCode };
+        return { body: await window[target][method](...args), status: window.statusCode };
       } catch (e) {
         if (!e.problem) throw e;
         return { body: e.problem, status: window.statusCode };
       }
-    }, { method, args });
+    }, { target, method, args });
     assert.equal(result.status, status, method + ": " + JSON.stringify(result.body));
     return result.body;
-  }
+  };
+  const call = forApp("app");
+  const other = forApp("other");
 
   const callback = "https://client.example.test/callback";
   const input = { price_id: f.Price, success_uri: callback, cancel_uri: callback };
+  assert.equal((await other("getBillingProfile", 401)).code, "invalid_access_token");
+  assert.equal((await other("updateBillingProfile", 401, { name: "Denied", version: 1 })).code, "invalid_access_token");
+  for (const [method, body] of [["checkout", input], ["localCheckout", { price_id: f.Local }]]) {
+    const problem = await call(method, 403, { ...body, subject_type: "user", subject_id: f.OtherUser }, "other-" + method);
+    assert.equal(problem.code, "subject_forbidden");
+  }
+  pass("browser cross-application isolation");
   if (f.Mode === "single") {
     for (const key of ["policy-deny-1", "policy-deny-1", "policy-deny-2"]) {
       assert.equal((await call("checkout", 409, input, key)).code, "subscription_exists");
@@ -76,10 +87,6 @@ try {
     assert.ok(Date.parse(sub.trial_end) > Date.now());
     pass("browser profile + trial subscription");
 
-    for (const [method, body] of [["checkout", input], ["localCheckout", { price_id: f.Local }]]) {
-      const problem = await call(method, 403, { ...body, subject_type: "user", subject_id: f.Client }, "other-" + method);
-      assert.equal(problem.code, "subject_forbidden");
-    }
     const local = await call("localCheckout", 201, { price_id: f.Local }, "local-key");
     assert.equal(local.status, "pending");
     assert.equal(local.price_snapshot.mode, "local");

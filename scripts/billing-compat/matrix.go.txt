@@ -15,6 +15,7 @@ import (
 
 type fixture struct {
 	DB, App, User, Client, Token, Control, Price, Local, Mode, URL, Event string
+	OtherApp, OtherUser                                                   string
 }
 
 func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture, phase string) {
@@ -41,11 +42,34 @@ func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture,
 	}))
 	defer server.Close()
 	f.URL = server.URL
-	if _, err := owner.Exec(t.Context(), `INSERT INTO clients(application_id,client_id,name,client_type,redirect_uris)
- VALUES($1,gen_random_uuid()::text,'Browser','public',ARRAY[$2::text])`, f.App, f.URL+"/callback"); err != nil {
-		t.Fatal(err)
+	// Allow both origins so CORS cannot mask a token audience regression.
+	for _, app := range []string{f.App, f.OtherApp} {
+		if _, err := owner.Exec(t.Context(), `INSERT INTO clients(application_id,client_id,name,client_type,redirect_uris)
+ VALUES($1,gen_random_uuid()::text,'Browser','public',ARRAY[$2::text])`, app, f.URL+"/callback"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	label := os.Getenv("RELEASE") + " " + phase + " " + f.Mode
+	// Read as owner so runtime row policies cannot mask a cross-application write.
+	foreignRows := func() string {
+		var rows string
+		if err := owner.QueryRow(t.Context(), `SELECT jsonb_build_array(u,p,g)::text
+ FROM users u JOIN billing_profiles p ON p.application_id=u.application_id AND p.subject_id=u.id
+ JOIN entitlement_grants g ON g.application_id=u.application_id AND g.subject_id=u.id
+ WHERE u.application_id=$1 AND u.id=$2 AND p.subject_type='user' AND g.subject_type='user'
+ AND (SELECT count(*) FROM billing_profiles WHERE subject_id=$2)=1
+ AND (SELECT count(*) FROM entitlement_grants WHERE subject_id=$2)=1
+ AND NOT EXISTS (SELECT FROM entitlement_grant_actions WHERE grant_id=g.id)`, f.OtherApp, f.OtherUser).Scan(&rows); err != nil {
+			t.Fatalf("%s foreign subject rows: %v", label, err)
+		}
+		return rows
+	}
+	before := foreignRows()
+	defer func() {
+		if foreignRows() != before {
+			t.Fatalf("%s foreign subject rows changed", label)
+		}
+	}()
 	consumer := func(args ...string) {
 		raw, err := json.Marshal(f)
 		if err != nil {
@@ -80,7 +104,7 @@ func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture,
 	count("subscriptions", 1)
 	if f.Mode == "single" {
 		count("checkout_sessions", 0)
-		count("entitlement_grants", 0)
+		count("entitlement_grants", 1) // Only the foreign seed.
 		count("domain_events", 0)
 		fmt.Println("PASS", label, "zero provider calls")
 		return
@@ -90,7 +114,7 @@ func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture,
 	count("checkout_sessions WHERE subject_type='user' AND status='open'", 1)
 	count("checkout_sessions", 1)
 	count("local_entitlement_requests", 1)
-	count("entitlement_grants", 2)
+	count("entitlement_grants", 3) // Two new grants plus the foreign seed.
 	count("domain_events WHERE event_type='entitlement.granted'", 2)
 	count("domain_events WHERE event_type='local_entitlement_request.created'", 1)
 	count("domain_events WHERE event_type='local_entitlement_request.approved'", 1)

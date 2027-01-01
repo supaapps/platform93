@@ -17,6 +17,19 @@ assert.ok(Date.parse(summary.subscriptions[0].trial_end) > Date.now());
 const grants = await client.getEntitlements("user", f.User);
 assert.deepEqual(grants.items.map(g => g.source_type).sort(), ["local_request", "manual"]);
 
+await assert.rejects(client.getBilling("user", f.OtherUser),
+  e => e.problem?.status === 404 && e.problem.code === "billing_subject_not_found");
+assert.deepEqual((await client.getEntitlements("user", f.OtherUser)).items, []);
+const token = await client.token();
+for (const resource of ["billing", "entitlements"]) {
+  const response = await fetch(`${f.URL}/v1/applications/${f.OtherApp}/subjects/user/${f.OtherUser}/${resource}`, {
+    headers: { Authorization: "Bearer " + token },
+  });
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).code, "invalid_access_token");
+}
+console.log("PASS", process.env.LABEL, "machine cross-application isolation");
+
 await assert.rejects(client.cancelWorkspaceBilling(f.User, "forbidden-cancel"),
   e => e.problem?.status === 403 && e.problem.code === "application_permission_required");
 const timestamp = Math.floor(Date.now() / 1000);
