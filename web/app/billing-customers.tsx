@@ -65,7 +65,6 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           const allowlist = form.getAll("strategy") as Choice["allowlist"];
-          if (policy.allowlist.includes("postpaid")) allowlist.push("postpaid");
           void save("/payment-choices", { version: policy.version, allowlist,
             default_expiry_action: field(form, "default_expiry_action") === "capture" ? "capture" : "release",
             allow_capture_on_expiry: form.has("allow_capture_on_expiry"),
@@ -74,7 +73,7 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
           <p className="full-field">Customers can choose one permitted strategy for the whole order. Clear all to disable choice. Postpaid requires active business approval and invoice readiness.</p>
           {(["direct", "prepaid", "postpaid"] as const).map(value => <label key={value} className="checkbox-field">
             <Toggle name="strategy" value={value} defaultChecked={policy.allowlist.includes(value)} />
-            {value === "direct" ? "Direct" : value === "postpaid" ? "Postpaid" : "Prepaid (routing unavailable)"}
+            {value === "direct" ? "Direct" : value === "postpaid" ? "Postpaid" : "Prepaid"}
           </label>)}
           <label><span>Card hold expiry default</span><SelectControl label="Card hold expiry default" name="default_expiry_action" defaultValue={policy.default_expiry_action ?? "release"}>
             <option value="release">Release</option><option value="capture">Capture</option>

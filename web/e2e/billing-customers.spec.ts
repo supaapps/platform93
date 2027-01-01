@@ -49,7 +49,9 @@ test("billing customers separate contact edits, application choice and account p
   await expect(page.getByRole("switch", { name: "Postpaid" })).toBeChecked();
   await page.getByRole("switch", { name: "Direct" }).check();
   await page.getByRole("button", { name: "Save application choices" }).click();
-  await expect.poll(() => writes[0]).toEqual([base + "/billing/payment-choices", { version: 1, allowlist: ["direct", "postpaid"] }]);
+  await expect.poll(() => writes[0]).toEqual([base + "/billing/payment-choices", {
+    version: 1, allowlist: ["direct", "postpaid"], default_expiry_action: "release", allow_capture_on_expiry: false,
+  }]);
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await expect(page.getByText(/Tax ID: /)).toContainText("****");
   await page.getByLabel("Contact name").fill("Accounts");
