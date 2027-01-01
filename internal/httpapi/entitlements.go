@@ -135,6 +135,10 @@ VALUES ($1,$2,$3,$4,$5,$6,'manual',$7,$8,$9,$10,$11,$12)`, id, applicationID, re
 }
 
 func (s *Server) listEntitlements(w http.ResponseWriter, r *http.Request) {
+	s.listGrants(w, r, true)
+}
+
+func (s *Server) listGrants(w http.ResponseWriter, r *http.Request, includeSuspended bool) {
 	subjectType := r.URL.Query().Get("subject_type")
 	subjectID := r.URL.Query().Get("subject_id")
 	rows, err := s.app.DB.Query(r.Context(), `SELECT g.id,g.subject_type,g.subject_id,g.product_id,g.price_id,g.source_type,g.source_id,g.feature_values,g.configuration,g.starts_at,
@@ -143,7 +147,8 @@ CASE WHEN a.id IS NULL THEN g.revocation_reason ELSE a.reason END,g.external_ref
 FROM entitlement_grants g LEFT JOIN LATERAL (SELECT id,action,expires_at,reason,created_at FROM entitlement_grant_actions
 WHERE grant_id=g.id ORDER BY created_at DESC,id DESC LIMIT 1) a ON true
 WHERE g.application_id=$1 AND ($2='' OR g.subject_type=$2) AND ($3='' OR g.subject_id=$3::uuid)
-ORDER BY g.created_at DESC,g.id LIMIT 101`, chi.URLParam(r, "application_id"), subjectType, subjectID)
+AND ($4 OR (g.source_type<>'system' OR NOT EXISTS (SELECT FROM suspended_postpaid_grants s WHERE s.application_id=g.application_id AND s.id=g.id)))
+ORDER BY g.created_at DESC,g.id LIMIT 101`, chi.URLParam(r, "application_id"), subjectType, subjectID, includeSuspended)
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "database_error", "Entitlements could not be loaded.")
 		return
@@ -340,6 +345,7 @@ WHERE g.application_id=$1 AND ((g.subject_type='user' AND g.subject_id=$2) OR
 ($3::text<>'' AND g.subject_type='workspace' AND g.subject_id=$3::uuid)) AND g.starts_at<=now()
 AND (COALESCE(a.expires_at,g.expires_at) IS NULL OR COALESCE(a.expires_at,g.expires_at)>now())
 AND CASE WHEN a.id IS NULL THEN g.revoked_at IS NULL ELSE a.action<>'revoked' END
+AND (g.source_type<>'system' OR NOT EXISTS (SELECT FROM suspended_postpaid_grants s WHERE s.application_id=g.application_id AND s.id=g.id))
 ORDER BY g.created_at DESC,g.id`, chi.URLParam(r, "application_id"), actor(r).ID, workspaceID)
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "database_error", "Entitlements could not be loaded.")

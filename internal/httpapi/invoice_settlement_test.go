@@ -122,11 +122,14 @@ func (f *settlementFixture) upgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = provider.ApplyVersion(t.Context(), 42, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = provider.ApplyVersion(t.Context(), 42, true); err != nil {
-		t.Fatal(err)
+	// Overdue views depend on the projection, not on the independent fulfillment schema.
+	for _, step := range []struct {
+		version int64
+		up      bool
+	}{{45, false}, {42, false}, {42, true}, {45, true}} {
+		if _, err = provider.ApplyVersion(t.Context(), step.version, step.up); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if f.httpApp.DB.Pool != f.app.DB.Pool {
 		if err = database.GrantRuntime(t.Context(), f.app.DB.Config().ConnString(), f.httpApp.DB.Config().ConnConfig.User); err != nil {

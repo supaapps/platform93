@@ -69,6 +69,7 @@ func eventCatalogFixtures(t *testing.T) map[string]eventCatalogFixture {
 		"payment.captured":               "payment-lifecycle",
 		"payment.capture_failed":         "payment-lifecycle",
 		"payment.action_required":        "payment-lifecycle",
+		"billing.invoice.overdue":        "billing-invoice-overdue",
 		"resource.created":               "resource", "resource.updated": "resource",
 		"connection.approved": "connection", "connection.revoked": "connection",
 	} {

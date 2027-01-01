@@ -135,18 +135,8 @@ func checkExposure(ctx context.Context, tx pgx.Tx, p ledger.Partition, amount in
 		// SUM(bigint) is numeric. Never add amounts in int64 or let a negative
 		// bucket cancel exposure in another bucket.
 		var fits bool
-		// Expired holds cannot be captured, even before the expiry worker
-		// posts the reversal. Keep unmanaged reservations in exposure.
-		err = tx.QueryRow(ctx, `WITH expired AS (
- SELECT coalesce(sum(e.amount),0) AS amount FROM billing_holds h
- JOIN billing_ledger_entries e ON e.application_id=h.application_id AND e.id=h.entry_id
- WHERE h.active_profile_id=$8 AND h.status='held' AND h.expires_at<=statement_timestamp()
- AND e.application_id=$1 AND e.merchant_id=$2 AND e.unit=$5 AND e.to_account='postpaid_reserved')
- SELECT $7::bigint - coalesce(sum(greatest(0,balance::numeric -
-   CASE WHEN account='postpaid_reserved' THEN expired.amount ELSE 0 END)),0) >= $6::bigint
- FROM billing_ledger_balances CROSS JOIN expired WHERE application_id=$1 AND merchant_id=$2 AND subject_type=$3
- AND subject_id=$4 AND unit=$5 AND account IN ('postpaid_reserved','postpaid_receivable','postpaid_invoiced')`,
-			p.ApplicationID, p.MerchantID, p.SubjectType, p.SubjectID, p.Unit, amount, *t.CreditLimitMinor, id).Scan(&fits)
+		err = tx.QueryRow(ctx, exposureSQL+` SELECT credit_limit_minor-total >= $3::bigint FROM exposure`,
+			p.ApplicationID, id, amount).Scan(&fits)
 		if err != nil {
 			return Policy{}, err
 		}

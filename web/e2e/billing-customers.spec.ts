@@ -35,11 +35,18 @@ test("billing customers separate contact edits, application choice and account p
       }
       if (path.endsWith("/postpaid")) {
         expect(r.request().method()).toBe("PUT");
-        approval = { ...r.request().postDataJSON(), version: 1 };
+        approval = { ...r.request().postDataJSON(), version: 1, exposure: {
+          reserved_minor: "300", uninvoiced_minor: "500", invoiced_minor: "2000", total_minor: "2800",
+          overdue_minor: "800", grace_ends_at: "2026-03-09T00:00:00Z", restricted: true,
+        } };
       }
       return r.fulfill({ status: 204 });
     }
     if (path.endsWith("/invoices")) return r.fulfill({ json: { items: [{
+      id: "older", number: "INV-20", status: "overdue", source: "accounting", external_id: "record-20",
+      issued_on: "2026-02-01", due_on: "2026-03-01", currency: "EUR", gross_minor: "800", open_minor: "800", paid_minor: "0",
+      credited_minor: "0", waived_minor: "0",
+    }, {
       id: "original", number: "INV-21", status: "partially_paid", source: "accounting", external_id: "record-21",
       issued_on: "2026-03-01", due_on: "2026-04-01", currency: "EUR", gross_minor: "2200", open_minor: "1200", paid_minor: "700",
       credited_minor: "200", waived_minor: "100",
@@ -118,6 +125,14 @@ test("billing customers separate contact edits, application choice and account p
   }]);
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await page.getByText("Postpaid billing · Approved").click();
+  const exposure = page.getByLabel("Postpaid exposure");
+  await expect(exposure).toBeVisible();
+  for (const value of ["2800 total", "300 reserved", "500 uninvoiced", "2000 invoiced", "Remaining credit: Unlimited",
+    "Overdue (gross): 800", "Grace ends 2026-03-09T00:00:00Z", "Postpaid access restricted"]) {
+    await expect(exposure).toContainText(value);
+  }
+  await expect(history.getByRole("article").filter({ hasText: "INV-20 · overdue" })).toContainText("800 open");
+  await expect(history.getByRole("article").filter({ hasText: "INV-21 · partially paid" })).toContainText("1200 open");
   await page.getByRole("switch", { name: "Revoke approval" }).check();
   await page.getByLabel("Decision reason").fill("Review ended");
   await page.getByRole("button", { name: "Confirm revocation" }).click();

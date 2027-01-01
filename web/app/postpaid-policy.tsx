@@ -11,6 +11,7 @@ export function PostpaidPolicyEditor({ policy, busy, onSave }: {
   onSave: (body: generated.PostpaidPolicyUpdate) => void;
 }) {
   const terms = policy.approved ? policy.terms : undefined;
+  const exposure = policy.exposure;
   const [revoke, setRevoke] = useState(false);
   const [unlimited, setUnlimited] = useState(terms?.limit_mode === "unlimited");
   const [suspend, setSuspend] = useState(terms?.suspension_enabled ?? false);
@@ -36,6 +37,14 @@ export function PostpaidPolicyEditor({ policy, busy, onSave }: {
 
   return <details>
     <summary>Postpaid billing · {policy.approved ? "Approved" : "Off"}</summary>
+    {exposure && <section aria-label="Postpaid exposure">
+      <p>Exposure ({policy.terms?.currency}, minor units): {exposure.total_minor} total,
+        {" "}{exposure.reserved_minor} reserved, {exposure.uninvoiced_minor} uninvoiced,
+        {" "}{exposure.invoiced_minor} invoiced. Remaining credit: {exposure.remaining_minor ?? "Unlimited"}.</p>
+      <p>Overdue (gross): {exposure.overdue_minor}.
+        {exposure.grace_ends_at && <> Grace ends {exposure.grace_ends_at}.</>}
+        {exposure.restricted && " Postpaid access restricted."}</p>
+    </section>}
     <form className="detail-form" name="postpaid" onSubmit={submit}>
       <p className="full-field">Approval does not change payment options. Lowering a limit or revoking approval leaves outstanding balances in place.</p>
       {policy.approved && <label className="checkbox-field">

@@ -61,7 +61,7 @@ func (s *Server) serviceSubjectEntitlements(w http.ResponseWriter, r *http.Reque
 	query.Set("subject_type", chi.URLParam(r, "subject_type"))
 	query.Set("subject_id", chi.URLParam(r, "subject_id"))
 	r.URL.RawQuery = query.Encode()
-	s.listEntitlements(w, r)
+	s.listGrants(w, r, false)
 }
 
 func (s *Server) serviceSubjectBilling(w http.ResponseWriter, r *http.Request) {
