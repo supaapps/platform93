@@ -168,6 +168,10 @@ WHERE id=$1 AND application_id=$2 AND user_id=$3 AND revoked_at IS NULL AND expi
 		provider.OAuth.WriteAuthorizeError(r.Context(), w, request, fosite.ErrLoginRequired)
 		return
 	}
+	if !assured(r.Context(), s.app.DB, chi.URLParam(r, "application_id"), current.ID, "", current.SessionID) {
+		stepUp(w, r)
+		return
+	}
 	session := oauthserver.NewSession(current.ID, email, provider.KID, s.app.Now().UTC())
 	customClaims, claimsErr := s.customClaimsForUser(r.Context(), chi.URLParam(r, "application_id"), current.ID)
 	if claimsErr != nil {
@@ -200,6 +204,9 @@ WHERE id=$1 AND application_id=$2 AND user_id=$3 AND revoked_at IS NULL AND expi
 		session.IDClaims.Extra["locale"] = locale
 		session.IDClaims.Extra["is_org_verified"] = orgVerified
 	}
+	session.AccessClaims.Extra["auth_time"] = authenticatedAt.Unix()
+	session.AccessClaims.Extra["acr"] = achieved(amr)
+	session.IDClaims.AuthenticationContextClassReference = achieved(amr)
 	session.IDClaims.AuthTime = authenticatedAt
 	session.IDClaims.AuthenticationMethodsReferences = amr
 	request.SetSession(session)
@@ -642,7 +649,7 @@ WHERE s.id=$1 AND s.user_id=$2 AND s.application_id=$3 AND s.revoked_at IS NULL 
 AND u.application_id=s.application_id AND u.status='active' AND s.delegation_id IS NULL
 AND c.revoked_at IS NULL AND cl.client_id=$4 AND cl.disabled_at IS NULL)`,
 		sessionID, session.Subject, chi.URLParam(r, "application_id"), request.GetClient().GetID()).Scan(&live)
-	return live, err
+	return live && assured(r.Context(), s.tokenQueryer(r.Context()), chi.URLParam(r, "application_id"), session.Subject, "", sessionID), err
 }
 
 func replaceApplicationScopes(request fosite.Requester, effective []string) {

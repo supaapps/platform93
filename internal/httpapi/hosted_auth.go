@@ -27,6 +27,9 @@ import (
 
 type hostedContextKey struct{}
 type hostedPrivateState struct {
+	InvitationEnrolled    bool     `json:"invitation_enrolled,omitempty"`
+	FactorToken           string   `json:"factor_token,omitempty"`
+	PendingMethod         string   `json:"pending_method,omitempty"`
 	ResourceVersion       int64    `json:"resource_version,omitempty"`
 	Verifier              string   `json:"verifier"`
 	CSRF                  string   `json:"csrf"`
@@ -359,7 +362,7 @@ func (s *Server) hostedActor(r *http.Request, i *hostedInteraction, browser stri
  FROM user_sessions ss JOIN users u ON u.id=ss.user_id
  LEFT JOIN hosted_auth_sessions hs ON hs.session_id=ss.id AND hs.application_id=$1 AND hs.browser_digest=$2 AND hs.expires_at>now()
  WHERE (($3::uuid IS NOT NULL AND ss.id=$3) OR ($3::uuid IS NULL AND hs.id IS NOT NULL)) AND ss.application_id=$1 AND ss.revoked_at IS NULL AND ss.expires_at>now() AND ss.delegation_id IS NULL AND u.application_id=$1 AND u.status='active'`, i.ApplicationID, s.app.Vault.Digest(browser), i.SessionID).Scan(&current.ID, &current.SessionID, &email, &name, &authAt, &created, &verified)
-	if e != nil || i.Private.MFAChallenge != "" || i.Private.ForceLogin && created.Before(i.CreatedAt) {
+	if e != nil || !assured(r.Context(), s.app.DB, i.ApplicationID, current.ID, "", current.SessionID) || i.Private.FactorToken != "" || i.Private.MFAChallenge != "" || i.Private.ForceLogin && created.Before(i.CreatedAt) {
 		return current, nil, false
 	}
 	if v := i.Params.Get("max_age"); v != "" {
@@ -440,12 +443,15 @@ func (s *Server) writeHostedView(w http.ResponseWriter, r *http.Request, i *host
 	if live {
 		stage = "consent"
 	}
-	if !live && i.Private.InvitationID != "" && i.Private.MFAChallenge == "" && i.Private.EmailChallenge == "" {
+	if !live && i.Private.InvitationID != "" && i.Private.MFAChallenge == "" && i.Private.EmailChallenge == "" && !i.Private.InvitationEnrolled {
 		stage = "invitation"
 		providers = []string{}
 		if i.Private.InvitationMethod != "email" {
 			providers = append(providers, i.Private.InvitationMethod)
 		}
+	}
+	if i.Private.FactorToken != "" {
+		stage = "enroll"
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	view := map[string]any{"interaction_id": i.ID, "csrf_token": i.Private.CSRF, "application_id": i.ApplicationID, "client_name": i.ClientName, "branding": b, "stage": stage, "consent_required": live && (!s.hostedConsentKnown(r, i, current.ID) || strings.Contains(i.Params.Get("prompt"), "consent")), "requested_scopes": strings.Fields(i.Params.Get("scope")), "providers": providers, "password_enabled": config.PasswordEnabled, "passwordless_enabled": config.PasswordlessEnabled, "registration_enabled": config.RegistrationMode == "public", "expires_at": i.ExpiresAt, "ui_locales": i.Params.Get("ui_locales"), "notice": notice}
@@ -460,6 +466,7 @@ func (s *Server) writeHostedView(w http.ResponseWriter, r *http.Request, i *host
 		}
 		view["resource_consent"] = consent
 	}
+	view["passkey_login"] = s.passkeysEnabled(hostedApplicationRequest(r, i.ApplicationID))
 	view["mfa_methods"] = append([]string{}, i.Private.MFAMethods...)
 	view["verification_pending"] = i.Private.VerificationChallenge != ""
 	kernel.WriteJSON(w, 200, view)
@@ -562,7 +569,7 @@ func (s *Server) hostedAction(w http.ResponseWriter, r *http.Request) {
 	case "email_verify":
 		body = map[string]any{"challenge_id": i.Private.EmailChallenge, "code": input.Code}
 		handler = s.emailVerify
-		if i.Private.InvitationID != "" {
+		if i.Private.InvitationID != "" && !i.Private.InvitationEnrolled {
 			digest := sha256.Sum256([]byte(i.Private.Verifier))
 			body = hostedInvitationProof(i)
 			body["code_challenge"] = base64.RawURLEncoding.EncodeToString(digest[:])
@@ -573,6 +580,36 @@ func (s *Server) hostedAction(w http.ResponseWriter, r *http.Request) {
 	case "mfa":
 		body = map[string]any{"challenge_id": i.Private.MFAChallenge, "code": input.Code, "recovery_code": input.RecoveryCode}
 		handler = s.verifyMFA
+	case "passkey_options":
+		body = map[string]any{"origin": s.app.PublicURL}
+		handler = s.beginPasskey
+	case "passkey_verify":
+		body = map[string]any{"ceremony_id": i.Private.WebAuthnCeremony, "credential": input.Credential}
+		handler = s.finishPasskey
+	case "enroll_totp", "activate_totp", "register_options", "register_verify":
+		method := "webauthn"
+		switch input.Action {
+		case "enroll_totp":
+			method = "totp"
+			body = map[string]any{"label": "Authenticator"}
+			handler = s.startTOTPEnrollment
+		case "activate_totp":
+			method = "totp"
+			body = map[string]any{"code": input.Code}
+			handler = s.activateTOTPEnrollment
+		case "register_options":
+			body = map[string]any{"origin": s.app.PublicURL, "label": "Passkey"}
+			handler = s.beginWebAuthnRegistration
+		case "register_verify":
+			body = map[string]any{"ceremony_id": i.Private.WebAuthnCeremony, "credential": input.Credential}
+			handler = s.finishWebAuthnRegistration
+		}
+		enroll := s.enrollmentHandler(method, handler)
+		handler = func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+i.Private.FactorToken)
+			chi.RouteContext(r.Context()).URLParams.Add("method_id", i.Private.PendingMethod)
+			enroll(w, r)
+		}
 	case "webauthn_options":
 		body = map[string]any{"challenge_id": i.Private.MFAChallenge, "origin": s.app.PublicURL}
 		handler = s.beginWebAuthnAuthentication
@@ -603,7 +640,7 @@ func (s *Server) hostedAction(w http.ResponseWriter, r *http.Request) {
 		if input.Provider == "apple" {
 			handler = s.startAppleAuth
 		}
-		if i.Private.InvitationID != "" {
+		if i.Private.InvitationID != "" && !i.Private.InvitationEnrolled {
 			if input.Provider != i.Private.InvitationMethod {
 				kernel.WriteProblem(w, r, 422, "invitation_provider_required", "Use the invitation's selected sign-in provider.")
 				return
@@ -673,8 +710,17 @@ func (s *Server) hostedAction(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(response.body.Bytes())
 		return
 	}
-	if input.Action == "webauthn_options" {
-		i.Private.WebAuthnCeremony, _ = result["ceremony_id"].(string)
+	switch input.Action {
+	case "webauthn_options", "passkey_options", "register_options", "enroll_totp", "activate_totp", "register_verify":
+		if input.Action == "enroll_totp" {
+			i.Private.PendingMethod, _ = result["method_id"].(string)
+		} else if input.Action == "activate_totp" || input.Action == "register_verify" {
+			i.Private.InvitationEnrolled = i.Private.InvitationID != ""
+			i.Private.FactorToken, i.Private.PendingMethod, i.Private.MFAChallenge, i.Private.EmailChallenge, i.Private.Enrollment = "", "", "", "", ""
+			i.Private.ForceLogin = true
+		} else {
+			i.Private.WebAuthnCeremony, _ = result["ceremony_id"].(string)
+		}
 		if e := s.saveHostedState(r, i); e != nil {
 			kernel.WriteProblem(w, r, 500, "hosted_state_failed", "The passkey request could not be saved.")
 			return
@@ -722,7 +768,9 @@ func (s *Server) hostedAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) acceptHostedAuthentication(r *http.Request, i *hostedInteraction, browser string, result map[string]any) error {
-	if required, _ := result["mfa_required"].(bool); required {
+	tokenOnly, _ := result["enrollment_token"].(string)
+	if required, _ := result["mfa_required"].(bool); required || tokenOnly != "" {
+		i.Private.FactorToken = tokenOnly
 		i.Private.MFAChallenge, _ = result["challenge_id"].(string)
 		i.Private.MFAMethods = nil
 		if methods, ok := result["methods"].([]any); ok {
@@ -756,6 +804,7 @@ func (s *Server) acceptHostedAuthentication(r *http.Request, i *hostedInteractio
 	}
 	if e == nil {
 		i.SessionID = &claims.SessionID
+		i.Private.FactorToken = ""
 		i.Private.MFAChallenge = ""
 		i.Private.EmailChallenge = ""
 		i.Private.Enrollment = ""
@@ -908,7 +957,7 @@ func (s *Server) hostedReturnExchange(w http.ResponseWriter, r *http.Request) {
 		}
 		body = map[string]any{"challenge_id": input.ChallengeID, "link_token": input.LinkToken}
 		handler = s.emailVerify
-		if i.Private.InvitationID != "" {
+		if i.Private.InvitationID != "" && !i.Private.InvitationEnrolled {
 			digest := sha256.Sum256([]byte(i.Private.Verifier))
 			body = hostedInvitationProof(i)
 			body["code_challenge"] = base64.RawURLEncoding.EncodeToString(digest[:])

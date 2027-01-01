@@ -27,7 +27,7 @@ FROM user_authentication_methods WHERE application_id=$1 AND user_id=$2 AND stat
 		return
 	}
 	if len(methods) == 0 {
-		s.issueSession(w, r, userID, amr)
+		s.finishProof(w, r, userID, amr)
 		return
 	}
 	challengeID := kernel.NewID()
@@ -70,7 +70,7 @@ func (s *Server) verifyMFA(w http.ResponseWriter, r *http.Request) {
 	var attempts int
 	var epoch int64
 	err = tx.QueryRow(r.Context(), `SELECT user_id,primary_amr,attempts,authentication_epoch FROM mfa_login_challenges
-WHERE id=$1 AND application_id=$2 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`,
+WHERE id=$1 AND application_id=$2 AND consumed_at IS NULL AND expires_at>now() AND NOT enrollment_only FOR UPDATE`,
 		request.ChallengeID, chi.URLParam(r, "application_id")).Scan(&userID, &primaryAMR, &attempts, &epoch)
 	if err != nil || attempts >= 8 {
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_mfa_challenge", "The MFA challenge is invalid or expired.")
@@ -121,7 +121,7 @@ WHERE application_id=$1 AND user_id=$2 AND code_digest=$3 AND used_at IS NULL`, 
 		kernel.WriteProblem(w, r, http.StatusInternalServerError, "mfa_completion_failed", "The MFA challenge could not be completed.")
 		return
 	}
-	s.issueSession(w, withAuthenticationEpoch(r, epoch), userID, append(primaryAMR, method))
+	s.finishProof(w, withAuthenticationEpoch(r, epoch), userID, append(primaryAMR, method))
 }
 
 func (s *Server) listMFAMethods(w http.ResponseWriter, r *http.Request) {
@@ -165,8 +165,8 @@ func (s *Server) startTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = s.app.DB.Exec(r.Context(), `INSERT INTO user_authentication_methods
-(id,application_id,user_id,method_type,label,secret_ciphertext) VALUES ($1,$2,$3,'totp',$4,$5)`,
-		methodID, chi.URLParam(r, "application_id"), actor(r).ID, request.Label, ciphertext)
+(id,application_id,user_id,method_type,label,secret_ciphertext,enrollment_id) VALUES ($1,$2,$3,'totp',$4,$5,$6)`,
+		methodID, chi.URLParam(r, "application_id"), actor(r).ID, request.Label, ciphertext, enrollmentID(r))
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusInternalServerError, "totp_enrollment_failed", "The TOTP enrollment could not be started.")
 		return
@@ -188,8 +188,8 @@ func (s *Server) activateTOTPEnrollment(w http.ResponseWriter, r *http.Request) 
 	methodID := chi.URLParam(r, "method_id")
 	var ciphertext string
 	err := s.app.DB.QueryRow(r.Context(), `SELECT secret_ciphertext FROM user_authentication_methods
-WHERE id=$1 AND application_id=$2 AND user_id=$3 AND method_type='totp' AND status='pending'`, methodID,
-		chi.URLParam(r, "application_id"), actor(r).ID).Scan(&ciphertext)
+WHERE id=$1 AND application_id=$2 AND user_id=$3 AND method_type='totp' AND status='pending' AND enrollment_id IS NOT DISTINCT FROM $4`, methodID,
+		chi.URLParam(r, "application_id"), actor(r).ID, enrollmentID(r)).Scan(&ciphertext)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "mfa_method_not_found", "The pending TOTP method was not found.")
 		return
@@ -206,6 +206,11 @@ WHERE id=$1 AND application_id=$2 AND user_id=$3 AND method_type='totp' AND stat
 		return
 	}
 	defer rollback(tx, r.Context())
+	if !lockFactors(r, tx) {
+		stepUp(w, r)
+		return
+	}
+
 	result, err := tx.Exec(r.Context(), `UPDATE user_authentication_methods SET status='active',activated_at=now()
 WHERE id=$1 AND status='pending'`, methodID)
 	if err == nil && result.RowsAffected() != 1 {
@@ -243,6 +248,14 @@ func (s *Server) disableMFAMethod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
+	if !lockFactors(r, tx) {
+		stepUp(w, r)
+		return
+	}
+	if !CheckMFARemoval(r.Context(), tx, chi.URLParam(r, "application_id"), actor(r).ID, chi.URLParam(r, "method_id")) {
+		kernel.WriteProblem(w, r, 409, "factor_required", "Removal would violate authentication requirements or the method is unavailable.")
+		return
+	}
 	result, err := tx.Exec(r.Context(), `UPDATE user_authentication_methods SET status='disabled',disabled_at=now()
 WHERE id=$1 AND application_id=$2 AND user_id=$3 AND status<>'disabled'`, chi.URLParam(r, "method_id"),
 		chi.URLParam(r, "application_id"), actor(r).ID)
@@ -272,6 +285,10 @@ func (s *Server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer rollback(tx, r.Context())
+	if !lockFactors(r, tx) {
+		stepUp(w, r)
+		return
+	}
 	var active bool
 	err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM user_authentication_methods
 WHERE application_id=$1 AND user_id=$2 AND status='active')`, chi.URLParam(r, "application_id"), actor(r).ID).Scan(&active)

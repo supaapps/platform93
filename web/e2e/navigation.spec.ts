@@ -288,6 +288,7 @@ async function mockAdmin(page: Page) {
     if (path === "/v1/control/organizations") body = { items: [org], installation_role: "owner", next_cursor: null };
     if (path === `/v1/control/organizations/${org.id}/applications`) body = { items: [app], next_cursor: null };
     if (path === `/v1/control/applications/${app.id}`) body = app;
+    if (path.endsWith("/assurance")) body = { require_mfa: false, passkey_login: false, methods: ["totp", "webauthn"], minimum_passkeys: 0 };
     if (path.endsWith("/products")) body = { items: [product], next_cursor: null };
     if (path.endsWith(`/products/${product.id}`)) body = product;
     if (path.endsWith("/clients")) body = { items: [{ id: "database-id", client_id: "public-client", name: "Browser", client_type: "public" }], next_cursor: null };

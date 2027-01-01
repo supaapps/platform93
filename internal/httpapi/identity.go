@@ -242,7 +242,7 @@ func (s *Server) passwordSignUp(w http.ResponseWriter, r *http.Request) {
 		writeCreationProblem(w, r, err, "account_unavailable", "An account cannot be created with these details.", "account_creation_failed", "users_application_id_normalized_email_key")
 		return
 	}
-	s.issueSession(w, withAuthenticationEpoch(r, 0), created.ID, []string{"pwd"})
+	s.completePrimaryAuthentication(w, withAuthenticationEpoch(r, 0), created.ID, []string{"pwd"})
 }
 
 func (s *Server) passwordSignIn(w http.ResponseWriter, r *http.Request) {
@@ -547,21 +547,27 @@ FROM users WHERE id=$1 AND application_id=$2`, userID, applicationID).Scan(&emai
 		kernel.WriteProblem(w, r, 500, "authorization_data_invalid", "The account authorization data is invalid and no access token was issued.")
 		return
 	}
+	state, ok := assurance(r.Context(), tx, applicationID.String(), userID, "", "")
+	if !ok || !state.allows(amr) || len(state.active) > 0 && achieved(amr) == "urn:platform93:primary" && !containsString(amr, "recovery_code") {
+		stepUp(w, r)
+		return
+	}
 	refresh, _ := secure.RandomToken("p93_refresh_", 32)
 	sessionID := kernel.NewID()
 	expires := s.app.Now().Add(30 * 24 * time.Hour)
-	mfaAuthenticated := containsString(amr, "totp") || containsString(amr, "webauthn") || containsString(amr, "recovery_code")
-	result, err := tx.Exec(r.Context(), `WITH account AS (
+	mfaAuthenticated := containsString(amr, "passkey_uv") || containsString(amr, "totp") || containsString(amr, "webauthn") || containsString(amr, "recovery_code")
+	var authenticatedAt time.Time
+	err = tx.QueryRow(r.Context(), `WITH account AS (
 SELECT id FROM users WHERE application_id=$2 AND id=$3 AND status='active' AND authentication_epoch=$9 FOR SHARE
 ) INSERT INTO user_sessions
 (id,application_id,user_id,refresh_digest,user_agent,authenticated_at,mfa_authenticated_at,amr,expires_at)
-SELECT $1,$2,id,$4,$5,now(),CASE WHEN $6 THEN now() END,$7,$8 FROM account`,
-		sessionID, applicationID, userID, s.app.Vault.Digest(refresh), truncate(r.UserAgent(), 512), mfaAuthenticated, amr, expires, expectedEpoch)
-	if err != nil {
+SELECT $1,$2,id,$4,$5,now(),CASE WHEN $6 THEN now() END,$7,$8 FROM account RETURNING authenticated_at`,
+		sessionID, applicationID, userID, s.app.Vault.Digest(refresh), truncate(r.UserAgent(), 512), mfaAuthenticated, amr, expires, expectedEpoch).Scan(&authenticatedAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		kernel.WriteProblem(w, r, 500, "session_creation_failed", "The session could not be created.")
 		return
 	}
-	if result.RowsAffected() != 1 {
+	if err != nil {
 		kernel.WriteProblem(w, r, 401, "authentication_restarted", "Account credentials changed. Start authentication again.")
 		return
 	}
@@ -585,7 +591,7 @@ SELECT $1,$2,id,$4,$5,now(),CASE WHEN $6 THEN now() END,$7,$8 FROM account`,
 	accessToken, err := identity.Sign(privateKey, kid, identity.Claims{Issuer: s.app.Issuer(), Subject: userID, Audience: []string{s.app.ApplicationAudience(applicationID)},
 		ExpiresAt: expiry.Unix(), IssuedAt: now.Unix(), NotBefore: now.Add(-5 * time.Second).Unix(), JWTID: jti,
 		SessionID: sessionID.String(), ApplicationID: applicationID.String(), TokenKind: "access", ActorType: "user", Scope: strings.Join(access.Scopes, " "), Roles: access.Roles, Email: email,
-		Locale: locale, EmailVerified: verified, IsOrgVerified: orgVerified, CustomClaims: customClaims, AMR: amr})
+		Locale: locale, EmailVerified: verified, IsOrgVerified: orgVerified, CustomClaims: customClaims, AMR: amr, AuthTime: float64(authenticatedAt.Unix()), ACR: achieved(amr)})
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "token_creation_failed", "The access token could not be created.")
 		return
@@ -652,6 +658,10 @@ AND s.expires_at>now() AND u.status='active' FOR UPDATE OF s`, applicationID, di
 			return
 		}
 		if replayErr == nil && sameAttempt && ciphertext != nil {
+			if !assured(r.Context(), tx, applicationID.String(), replayedUserID, "", replayedSessionID) {
+				stepUp(w, r)
+				return
+			}
 			payload, err := s.app.Vault.Decrypt(*ciphertext, "access-refresh:"+applicationID.String()+":"+replayedSessionID)
 			if err != nil {
 				kernel.WriteProblem(w, r, 503, "refresh_failed", "The session could not be refreshed.")
@@ -673,6 +683,10 @@ AND s.expires_at>now() AND u.status='active' FOR UPDATE OF s`, applicationID, di
 			return
 		}
 		kernel.WriteProblem(w, r, 401, "invalid_refresh_token", "The refresh token is invalid or has been reused.")
+		return
+	}
+	if !assured(r.Context(), tx, applicationID.String(), userID, "", sessionID) {
+		stepUp(w, r)
 		return
 	}
 	newRefresh, err := secure.RandomToken("p93_refresh_", 32)
@@ -722,7 +736,8 @@ FROM users WHERE id=$1 AND application_id=$2 AND status='active'`, userID, appli
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.QueryRow(r.Context(), `SELECT amr FROM user_sessions WHERE id=$1 AND user_id=$2`, sessionID, userID).Scan(&amr); err != nil {
+	var authenticatedAt time.Time
+	if err = tx.QueryRow(r.Context(), `SELECT amr,authenticated_at FROM user_sessions WHERE id=$1 AND user_id=$2`, sessionID, userID).Scan(&amr, &authenticatedAt); err != nil {
 		return nil, err
 	}
 	kid, privateKey, err := s.app.ActiveSigningKeyWith(r.Context(), tx)
@@ -734,10 +749,6 @@ FROM users WHERE id=$1 AND application_id=$2 AND status='active'`, userID, appli
 	if err != nil {
 		return nil, err
 	}
-	tokenAMR := amr
-	if refresh != "" {
-		tokenAMR = append(append([]string{}, amr...), "refresh_token")
-	}
 	effective, err := s.userEffectiveAccess(r, applicationID, userID)
 	if err != nil {
 		return nil, err
@@ -747,7 +758,7 @@ FROM users WHERE id=$1 AND application_id=$2 AND status='active'`, userID, appli
 		return nil, err
 	}
 	expiry, jti := time.Unix(now.Add(ttl).Unix(), 0), uuid.NewString()
-	access, err := identity.Sign(privateKey, kid, identity.Claims{Issuer: s.app.Issuer(), Subject: userID, Audience: []string{s.app.ApplicationAudience(applicationID)}, ExpiresAt: expiry.Unix(), IssuedAt: now.Unix(), NotBefore: now.Add(-5 * time.Second).Unix(), JWTID: jti, SessionID: sessionID, ApplicationID: applicationID.String(), TokenKind: "access", ActorType: "user", Scope: strings.Join(effective.Scopes, " "), Roles: effective.Roles, Email: email, Locale: locale, EmailVerified: verified, IsOrgVerified: orgVerified, CustomClaims: customClaims, AMR: tokenAMR})
+	access, err := identity.Sign(privateKey, kid, identity.Claims{Issuer: s.app.Issuer(), Subject: userID, Audience: []string{s.app.ApplicationAudience(applicationID)}, ExpiresAt: expiry.Unix(), IssuedAt: now.Unix(), NotBefore: now.Add(-5 * time.Second).Unix(), JWTID: jti, SessionID: sessionID, ApplicationID: applicationID.String(), TokenKind: "access", ActorType: "user", Scope: strings.Join(effective.Scopes, " "), Roles: effective.Roles, Email: email, Locale: locale, EmailVerified: verified, IsOrgVerified: orgVerified, CustomClaims: customClaims, AMR: amr, AuthTime: float64(authenticatedAt.Unix()), ACR: achieved(amr)})
 	if err != nil {
 		return nil, err
 	}
@@ -1056,7 +1067,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"client_id_metadata_document_supported":          true,
 		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_basic", "client_secret_post"},
 		"scopes_supported":                               []string{"openid", "profile", "email", "offline_access"}, "subject_types_supported": []string{"public"},
-		"claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "actor_type", "application_id", "scope", "roles", "email", "email_verified", "given_name", "family_name", "locale", "is_org_verified", "custom_claims"},
+		"claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "amr", "acr", "nonce", "actor_type", "application_id", "scope", "roles", "email", "email_verified", "given_name", "family_name", "locale", "is_org_verified", "custom_claims"},
 	})
 }
 

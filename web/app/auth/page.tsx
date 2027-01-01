@@ -13,7 +13,8 @@ type Branding = {
 };
 type View = {
   interaction_id: string; csrf_token: string; client_name: string; branding: Branding;
-  stage: "login" | "email_code" | "mfa" | "external_email" | "consent" | "invitation" | "recovery";
+  passkey_login?: boolean;
+  stage: "enroll" | "login" | "email_code" | "mfa" | "external_email" | "consent" | "invitation" | "recovery";
   user?: { name: string; email: string; email_verified: boolean }; consent_required: boolean; mfa_methods: string[];
   requested_scopes: string[]; providers: string[]; password_enabled: boolean;
   passwordless_enabled: boolean; registration_enabled: boolean; ui_locales: string;
@@ -41,6 +42,8 @@ export default function HostedAuthentication() {
   const [method, setMethod] = useState<Method>("email");
   const recoverySent = view?.stage === "recovery";
   const verificationSent = view?.verification_pending === true;
+  const [secret, setSecret] = useState("");
+  const [codes, setCodes] = useState<string[]>([]);
   const initial = useRef(false);
   const base = useRef("");
 
@@ -119,18 +122,44 @@ export default function HostedAuthentication() {
     }
   }
 
+  async function enroll(operation: "enroll_totp" | "activate_totp" | "register_options", code?: string) {
+    if (!view || busy) return;
+    setBusy(true); setError("");
+    try {
+      if (operation === "enroll_totp") {
+        const setup = await request<{ secret: string }>("/actions", { action: operation }, view.csrf_token);
+        setSecret(setup.secret);
+        return;
+      }
+      let body: object = { action: operation, code };
+      if (operation === "register_options") {
+        const result = await request<{ options: { publicKey: PublicKeyCredentialCreationOptionsJSON } }>("/actions", { action: operation }, view.csrf_token);
+        const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(result.options.publicKey);
+        const credential = await navigator.credentials.create({ publicKey }) as PublicKeyCredential | null;
+        if (!credential) throw new Error("Passkey registration cancelled.");
+        body = { action: "register_verify", credential: credential.toJSON() };
+      }
+      const result = await request<{ recovery_codes?: string[] }>("/actions", body, view.csrf_token);
+      setSecret("");
+      setCodes(result.recovery_codes ?? []);
+      setView(await request<View>(""));
+      setNotice("Method registered. Sign in again to verify it.");
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Enrollment failed."); }
+    finally { setBusy(false); }
+  }
+
   async function passkey() {
     if (!view || busy) return;
     setBusy(true); setError("");
     const decode = (value: string) => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)).buffer;
     const encode = (value: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     try {
-      const result = await request<PasskeyOptions>("/actions", { action: "webauthn_options" }, view.csrf_token);
+      const result = await request<PasskeyOptions>("/actions", { action: view.stage === "login" ? "passkey_options" : "webauthn_options" }, view.csrf_token);
       const json = result.options.publicKey;
       const credential = await navigator.credentials.get({ publicKey: { ...json, challenge: decode(json.challenge), allowCredentials: json.allowCredentials?.map((item) => ({ ...item, id: decode(item.id) })) } }) as PublicKeyCredential | null;
       if (!credential) throw new Error("Passkey sign-in was cancelled. Try again or use another method.");
       const response = credential.response as AuthenticatorAssertionResponse;
-      const state = await request<View>("/actions", { action: "webauthn_verify", credential: { id: credential.id, rawId: encode(credential.rawId), type: credential.type, authenticatorAttachment: credential.authenticatorAttachment, clientExtensionResults: credential.getClientExtensionResults(), response: { clientDataJSON: encode(response.clientDataJSON), authenticatorData: encode(response.authenticatorData), signature: encode(response.signature), userHandle: response.userHandle ? encode(response.userHandle) : null } } }, view.csrf_token);
+      const state = await request<View>("/actions", { action: view.stage === "login" ? "passkey_verify" : "webauthn_verify", credential: { id: credential.id, rawId: encode(credential.rawId), type: credential.type, authenticatorAttachment: credential.authenticatorAttachment, clientExtensionResults: credential.getClientExtensionResults(), response: { clientDataJSON: encode(response.clientDataJSON), authenticatorData: encode(response.authenticatorData), signature: encode(response.signature), userHandle: response.userHandle ? encode(response.userHandle) : null } } }, view.csrf_token);
       setView(state);
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Passkey sign-in failed."); }
     finally { setBusy(false); }
@@ -141,7 +170,7 @@ export default function HostedAuthentication() {
   const style = { "--hosted-accent": b.accent_color, "--hosted-background": b.background_color } as CSSProperties;
   const loginStage = view.stage === "login";
   const hasCredentialMethod = view.passwordless_enabled || view.password_enabled || method === "invite";
-  const title = view.stage === "consent" ? "Continue to your application" : view.stage === "mfa" ? "Verify it is you" : view.stage === "email_code" ? "Check your email" : view.stage === "external_email" ? "Verify your email" : copy.heading || "Sign in";
+  const title = view.stage === "enroll" ? "Set up a sign-in method" : view.stage === "consent" ? "Continue to your application" : view.stage === "mfa" ? "Verify it is you" : view.stage === "email_code" ? "Check your email" : view.stage === "external_email" ? "Verify your email" : copy.heading || "Sign in";
 
   return <main className={`hosted-auth hosted-${b.layout}`} style={style} lang={copy.locale}>
     <aside className="hosted-brand"><div className="hosted-brand-name">{b.logo_url && <img src={b.logo_url} alt="" referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} />}{b.display_name}</div><p>{copy.help}</p><span>Secure identity. Your application.</span></aside>
@@ -150,7 +179,16 @@ export default function HostedAuthentication() {
       {error && <div className="hosted-feedback hosted-error" role="alert">{error}</div>}
       {notice && <div className="hosted-feedback" role="status">{notice}</div>}
       {(view.stage === "invitation" && view.providers.length === 0 || method === "invite") && <p className="hosted-feedback">If your account was not verified when invited, accepting by email resets its existing password, linked sign-in methods, MFA and sessions. Your account and application data stay. You can set up new sign-in methods afterwards. Previously verified accounts are unchanged.</p>}
-      {view.stage === "consent" ? <div className="hosted-consent">
+      {codes.length > 0 && <div role="status">Store these one-time recovery codes securely.<pre>{codes.join("\n")}</pre><button onClick={() => setCodes([])}>Hide codes</button></div>}
+      {loginStage && view.passkey_login && <button className="hosted-primary" disabled={busy} onClick={() => void passkey()}>Sign in with a passkey</button>}
+      {view.stage === "enroll" ? <div>
+        {view.mfa_methods.includes("webauthn") && <button disabled={busy} onClick={() => void enroll("register_options")}>Register a passkey</button>}
+        {view.mfa_methods.includes("totp") && (secret ? <form onSubmit={event => {
+          event.preventDefault();
+          void enroll("activate_totp", String(new FormData(event.currentTarget).get("code")));
+        }}><p>Enter this setup key in your authenticator: <code>{secret}</code></p><label>Authenticator code<input name="code" autoComplete="one-time-code" required maxLength={6} /></label><button disabled={busy}>Verify code</button></form> : <button disabled={busy} onClick={() => void enroll("enroll_totp")}>Set up authenticator</button>)}
+        <button disabled={busy} onClick={() => { setSecret(""); void action({ action: "restart" }); }}>Start again</button>
+      </div> : view.stage === "consent" ? <div className="hosted-consent">
         <p>Signed in as <strong>{view.user?.name || view.user?.email}</strong><small>{view.user?.email}</small></p>
         {view.user && !view.user.email_verified && <details open={verificationSent}><summary>Verify your email address</summary>{verificationSent ? <form onSubmit={(event) => { event.preventDefault(); const code = new FormData(event.currentTarget).get("code"); void action({ action: "verify_email", code }).then((result) => { if (result) setNotice("Email verified."); }); }}><label>Verification code<input required name="code" maxLength={8} autoComplete="one-time-code" /></label><button disabled={busy}>Verify email</button></form> : <button disabled={busy} onClick={() => void action({ action: "verify_email_start" }).then((result) => { if (result) setNotice("A verification code has been sent."); })}>Send verification code</button>}</details>}
         {view.consent_required && <><p>This application requests:</p><ul>{view.requested_scopes.map((scope) => <li key={scope}>{({ openid: "Your account identifier", email: "Your email and verification status", profile: "Your name and profile", offline_access: "Access while you are away" } as Record<string, string>)[scope] || scope}</li>)}</ul></>}

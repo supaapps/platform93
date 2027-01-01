@@ -3,7 +3,9 @@
 Platform93 applications can use either headless SDK authentication or an optional
 hosted browser flow for ordinary OIDC relying parties. The hosted UI is included
 at `/auth/` in the same static export and Go image as the administrator UI, but
-authenticates application users, never Platform users.
+authenticates application users, never Platform users. See
+[application assurance](application-assurance.md) for MFA rollout, enrollment
+and discoverable passkey sign-in.
 
 ## Client setup
 
