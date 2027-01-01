@@ -2393,6 +2393,7 @@ function ApplicationSettings({ application, setMessage, onChanged }: { applicati
 
 type InternalApplicationConfig = {
   account_change_delays?: Record<string, number>;
+  account_change_tiers?: Record<string, Record<string, number>>;
   access_token_ttl_seconds: number;
   registration_mode: "public" | "invite_only";
   password_enabled: boolean;
@@ -2421,6 +2422,8 @@ function ApplicationConfigurationSettings({ application, setMessage, onChanged }
   const [publicError, setPublicError] = useState("");
   const [internal, setInternal] = useState<InternalApplicationConfig>(() => ({ ...defaultInternalApplicationConfig, ...(application.internal_config ?? {}) } as InternalApplicationConfig));
   const [busy, setBusy] = useState<"public" | "internal" | "">("");
+  const [changeTier, setChangeTier] = useState("application");
+  const delays = changeTier === "application" ? internal.account_change_delays : internal.account_change_tiers?.[changeTier];
   useEffect(() => {
     setPublicJSON(JSON.stringify(application.public_config ?? {}, null, 2));
     setPublicError("");
@@ -2487,13 +2490,23 @@ function ApplicationConfigurationSettings({ application, setMessage, onChanged }
         <label>Access token lifetime (seconds)<input type="number" min={60} max={300} step={1} required value={internal.access_token_ttl_seconds} onChange={(event) => setInternal((value) => ({ ...value, access_token_ttl_seconds: event.target.valueAsNumber }))} /><small>Applies to new user and machine access tokens; does not shorten sign-in sessions.</small></label>
         <details>
           <summary>Account change delays</summary>
-          <p>Enter seconds, or 0 for immediate changes. Delays require verified email delivery. Password resets use the longer of password and recovery delays.</p>
+          <p>Enter seconds. Zero adds no delay. The longer of the application and user tier delays applies. Password resets also respect the password change delay. A verified email provider is required.</p>
+          <label className="select-setting">Policy
+            <SelectControl label="Policy" value={changeTier} onValueChange={setChangeTier}>
+              <option value="application">Application minimum</option>
+              <option value="mfa">User tier: MFA</option>
+              <option value="passkey">User tier: Passkey</option>
+              <option value="two_passkeys">User tier: Two passkeys</option>
+            </SelectControl>
+          </label>
           {Object.entries({ email: "Email change", password: "Password change", recovery: "Account recovery", mfa_removal: "MFA removal", unlink: "Identity unlink" }).map(([key, label]) =>
             <label key={key}>{label} (seconds)
-              <input type="number" min={0} max={31536000} required value={internal.account_change_delays?.[key] ?? 0}
+              <input type="number" min={0} max={31536000} required value={delays?.[key] ?? 0}
                 onChange={(event) => {
                   const seconds = event.currentTarget.valueAsNumber;
-                  setInternal((value) => ({ ...value, account_change_delays: { ...value.account_change_delays, [key]: seconds } }));
+                  setInternal((value) => changeTier === "application"
+                    ? { ...value, account_change_delays: { ...value.account_change_delays, [key]: seconds } }
+                    : { ...value, account_change_tiers: { ...value.account_change_tiers, [changeTier]: { ...value.account_change_tiers?.[changeTier], [key]: seconds } } });
                 }} />
             </label>)}
         </details>

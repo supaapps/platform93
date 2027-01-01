@@ -2436,6 +2436,12 @@ export type AccountChanges = {
     items: Array<AccountChange>;
 };
 
+export type AccountChangeTiers = {
+    mfa?: AccountChangeDelays;
+    passkey?: AccountChangeDelays;
+    two_passkeys?: AccountChangeDelays;
+};
+
 export type AccountChangeDelays = {
     email?: number;
     password?: number;
@@ -2445,6 +2451,7 @@ export type AccountChangeDelays = {
 };
 
 export type ApplicationInternalConfig = {
+    account_change_tiers?: AccountChangeTiers;
     account_change_delays?: AccountChangeDelays;
     access_token_ttl_seconds?: number;
     /**

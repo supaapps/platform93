@@ -14,6 +14,9 @@ import (
 )
 
 func TestAccountChangeDelays(t *testing.T) {
+	if _, ok := parseChangeTiers([]byte(`{"admin":{"password":1}}`)); ok {
+		t.Fatal("unrecognized tier")
+	}
 	for _, raw := range []string{`null`, `{"password":null}`, `{"email":-1}`, `{"recovery":1.1}`, `{"other":2}`} {
 		if _, ok := parseChangeDelays([]byte(raw)); ok {
 			t.Fatal(raw)
@@ -25,8 +28,24 @@ func TestAccountChangeDelays(t *testing.T) {
 	}
 }
 
+func TestAccountChangeTierFloor(t *testing.T) {
+	f := newOAuthSecurityFixture(t)
+	f.exec(`UPDATE users SET assurance_tier='mfa' WHERE id=$1`, f.user)
+	f.exec(`UPDATE applications SET internal_config=internal_config||'{"account_change_delays":{"email":300,"password":60},"account_change_tiers":{"mfa":{"email":1,"password":200}}}' WHERE id=$1`, f.application)
+	tx, err := f.app.DB.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollback(tx, t.Context())
+	for action, want := range map[string]int{"email": 300, "password": 200, "recovery": 200, "unlink": 0} {
+		if got, err := changeDelay(t.Context(), tx, f.application, f.user, action); err != nil || got != want {
+			t.Fatal(action, got, err)
+		}
+	}
+}
+
 func TestAccountChangePostgres(t *testing.T) {
-	for _, outcome := range []string{"apply", "cancel", "session", "stale", "undelivered", "suspended", "race", "zero"} {
+	for _, outcome := range []string{"apply", "cancel", "session", "stale", "undelivered", "suspended", "race", "zero", "minimum"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := newOAuthSecurityFixture(t)
 			ctx := context.Background()
@@ -50,6 +69,10 @@ func TestAccountChangePostgres(t *testing.T) {
 					t.Fatalf("status %q: %v", status, err)
 				}
 			}
+			if denied := submit(); denied.Code != 403 {
+				t.Fatalf("missing MFA proof: %d", denied.Code)
+			}
+			f.exec(`UPDATE user_sessions SET amr=ARRAY['password','totp'] WHERE id=$1`, f.session)
 			w := submit()
 			if outcome == "zero" {
 				if w.Code != 204 {
@@ -90,6 +113,8 @@ func TestAccountChangePostgres(t *testing.T) {
 			}
 			confirm := func() int { return call("POST", cancel, url.Values{"code": {code}}, "").Code }
 			switch outcome {
+			case "minimum":
+				f.exec(`UPDATE users SET assurance_tier='mfa' WHERE id=$1`, f.user)
 			case "cancel":
 				if confirm() != 200 || confirm() != 404 {
 					t.Fatal("single-use cancellation")

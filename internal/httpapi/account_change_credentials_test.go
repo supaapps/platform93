@@ -81,6 +81,24 @@ func TestAccountChangeCredentials(t *testing.T) {
 				}
 			}
 			check(false)
+			retry := func(payload map[string]string) *httptest.ResponseRecorder {
+				b, _ := json.Marshal(payload)
+				repeated := httptest.NewRequest(verb, req.URL.String(), bytes.NewReader(b))
+				repeated.Header = req.Header.Clone()
+				out := httptest.NewRecorder()
+				f.router.ServeHTTP(out, repeated)
+				return out
+			}
+			var again changeStatus
+			if got := retry(body); got.Code != 202 || json.Unmarshal(got.Body.Bytes(), &again) != nil || again.ID != c.ID || !again.ApplyAfter.Equal(c.ApplyAfter) {
+				t.Fatal(got.Code, got.Body.String())
+			}
+			if action == "recovery" {
+				body["password"] = "different-password-2027"
+				if got := retry(body); got.Code != 401 {
+					t.Fatal(got.Code)
+				}
+			}
 			f.exec(`UPDATE notifications SET status='delivered',delivered_at=now()-interval '2 minutes' WHERE id=(SELECT alert_id FROM account_changes WHERE id=$1)`, c.ID)
 			f.exec(`UPDATE account_changes SET created_at=now()-interval '3 minutes',apply_after=now()-interval '1 minute' WHERE id=$1`, c.ID)
 			if err := s.sweepChanges(database.Installation(ctx)); err != nil {

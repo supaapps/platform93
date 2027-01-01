@@ -16939,6 +16939,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AccountChange'
+    AccountChangeTiers:
+      type: object
+      additionalProperties: false
+      properties:
+        mfa:
+          $ref: '#/components/schemas/AccountChangeDelays'
+        passkey:
+          $ref: '#/components/schemas/AccountChangeDelays'
+        two_passkeys:
+          $ref: '#/components/schemas/AccountChangeDelays'
     AccountChangeDelays:
       type: object
       additionalProperties: false
@@ -16967,6 +16977,8 @@ components:
       type: object
       additionalProperties: false
       properties:
+        account_change_tiers:
+          $ref: '#/components/schemas/AccountChangeTiers'
         account_change_delays:
           $ref: '#/components/schemas/AccountChangeDelays'
         access_token_ttl_seconds:

@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/supaapps/platform93/internal/identity"
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/secure"
 )
@@ -66,14 +67,41 @@ ORDER BY CASE WHEN application_id=$1 THEN 0 WHEN organization_id IS NOT NULL THE
 	return nil
 }
 
-func changeDelay(ctx context.Context, tx pgx.Tx, app string, action string) (int, error) {
+func parseChangeTiers(raw []byte) (map[string]map[string]int, bool) {
+	var input map[string]json.RawMessage
+	if json.Unmarshal(raw, &input) != nil || input == nil {
+		return nil, false
+	}
+	tiers := make(map[string]map[string]int)
+	for key, rawDelays := range input {
+		switch key {
+		case "mfa", "passkey", "two_passkeys":
+		default:
+			return nil, false
+		}
+		delays, valid := parseChangeDelays(rawDelays)
+		if !valid {
+			return nil, false
+		}
+		if len(delays) > 0 {
+			tiers[key] = delays
+		}
+	}
+	return tiers, true
+}
+
+func changeDelay(ctx context.Context, tx pgx.Tx, app, user, action string) (int, error) {
 	var cfg applicationInternalConfig
-	if err := tx.QueryRow(ctx, `SELECT internal_config FROM applications WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, app).Scan(&cfg); err != nil {
+	var tier string
+	if err := tx.QueryRow(ctx, `SELECT a.internal_config,u.assurance_tier FROM applications a JOIN users u ON u.application_id=a.id WHERE a.id=$1 AND u.id=$2 AND a.deleted_at IS NULL FOR UPDATE OF u FOR SHARE OF a`, app, user).Scan(&cfg, &tier); err != nil {
 		return 0, err
 	}
-	delay := cfg.AccountChangeDelays[action]
-	if action == "recovery" {
-		delay = max(delay, cfg.AccountChangeDelays["password"])
+	delay := 0
+	for _, rules := range []map[string]int{cfg.AccountChangeDelays, cfg.AccountChangeTiers[tier]} {
+		delay = max(delay, rules[action])
+		if action == "recovery" {
+			delay = max(delay, rules["password"])
+		}
 	}
 	return delay, nil
 }
@@ -96,7 +124,7 @@ func (s *Server) recordChange(ctx context.Context, tx pgx.Tx, app, user string, 
 func (s *Server) holdChange(w http.ResponseWriter, r *http.Request, tx pgx.Tx, user string, e changeEvidence) bool {
 	ctx := r.Context()
 	app := chi.URLParam(r, "application_id")
-	delay, err := changeDelay(ctx, tx, app, e.Action)
+	delay, err := changeDelay(ctx, tx, app, user, e.Action)
 	if err != nil {
 		return changeFailure(w, r)
 	}
@@ -178,6 +206,32 @@ func (s *Server) holdChange(w http.ResponseWriter, r *http.Request, tx pgx.Tx, u
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	kernel.WriteJSON(w, http.StatusAccepted, c)
+	return true
+}
+
+func (s *Server) replyPendingChallenge(w http.ResponseWriter, r *http.Request, tx pgx.Tx, user, intent string, req accountChallengeRequest) bool {
+	app := chi.URLParam(r, "application_id")
+	action := map[string]string{"change_email": "email", "password_reset": "recovery"}[intent]
+	if action == "" {
+		return false
+	}
+	c := changeStatus{Action: action, Status: "pending"}
+	var cipher string
+	if err := tx.QueryRow(r.Context(), `SELECT c.id,c.apply_after,c.evidence_ciphertext FROM account_changes c
+ JOIN users u ON u.application_id=c.application_id AND u.id=c.user_id AND u.version=c.user_version AND u.status='active'
+ WHERE c.application_id=$1 AND c.user_id=$2 AND c.action=$3 AND c.status='pending'`, app, user, action).Scan(&c.ID, &c.ApplyAfter, &cipher); err != nil {
+		return false
+	}
+	raw, err := s.app.Vault.Decrypt(cipher, "account-change:"+app+":"+user+":"+c.ID)
+	var e changeEvidence
+	if err != nil || json.Unmarshal(raw, &e) != nil || e.ProofID != req.ChallengeID || e.Action != action {
+		return false
+	}
+	if action == "email" && e.Session != actor(r).SessionID || action == "recovery" && !identity.VerifyPassword(e.Hash, req.resetPassword) {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	kernel.WriteJSON(w, 202, c)
 	return true
 }
 

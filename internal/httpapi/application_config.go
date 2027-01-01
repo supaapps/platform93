@@ -14,17 +14,18 @@ import (
 )
 
 type applicationInternalConfig struct {
-	AccountChangeDelays          map[string]int `json:"account_change_delays,omitempty"`
-	AccessTokenTTLSeconds        int            `json:"access_token_ttl_seconds"`
-	EmailSenderName              string         `json:"email_sender_name,omitempty"`
-	RegistrationMode             string         `json:"registration_mode"`
-	PasswordEnabled              bool           `json:"password_enabled"`
-	PasswordlessEnabled          bool           `json:"passwordless_enabled"`
-	PersonalAPIKeysEnabled       bool           `json:"personal_api_keys_enabled"`
-	DelegationEnabled            bool           `json:"delegation_enabled"`
-	UserInvitationsEnabled       bool           `json:"user_invitations_enabled"`
-	ResourceAuthorizationEnabled bool           `json:"resource_authorization_enabled"`
-	CustomTokenClaimKeys         []string       `json:"custom_token_claim_keys"`
+	AccountChangeTiers           map[string]map[string]int `json:"account_change_tiers,omitempty"`
+	AccountChangeDelays          map[string]int            `json:"account_change_delays,omitempty"`
+	AccessTokenTTLSeconds        int                       `json:"access_token_ttl_seconds"`
+	EmailSenderName              string                    `json:"email_sender_name,omitempty"`
+	RegistrationMode             string                    `json:"registration_mode"`
+	PasswordEnabled              bool                      `json:"password_enabled"`
+	PasswordlessEnabled          bool                      `json:"passwordless_enabled"`
+	PersonalAPIKeysEnabled       bool                      `json:"personal_api_keys_enabled"`
+	DelegationEnabled            bool                      `json:"delegation_enabled"`
+	UserInvitationsEnabled       bool                      `json:"user_invitations_enabled"`
+	ResourceAuthorizationEnabled bool                      `json:"resource_authorization_enabled"`
+	CustomTokenClaimKeys         []string                  `json:"custom_token_claim_keys"`
 }
 
 func defaultApplicationInternalConfig() applicationInternalConfig {
@@ -85,6 +86,7 @@ func (s *Server) updateInternalApplicationConfig(w http.ResponseWriter, r *http.
 	}
 	allowed := map[string]bool{
 		"account_change_delays":    true,
+		"account_change_tiers":     true,
 		"email_sender_name":        true,
 		"access_token_ttl_seconds": true,
 		"registration_mode":        true, "password_enabled": true, "passwordless_enabled": true,
@@ -116,6 +118,13 @@ func (s *Server) updateInternalApplicationConfig(w http.ResponseWriter, r *http.
 	previousPersonalAPIKeysEnabled := current.PersonalAPIKeysEnabled
 	for key, value := range raw {
 		switch key {
+		case "account_change_tiers":
+			tiers, valid := parseChangeTiers(value)
+			if !valid {
+				kernel.WriteProblem(w, r, 422, "invalid_account_change_tiers", "Provide delay seconds for supported user tiers and actions.")
+				return
+			}
+			current.AccountChangeTiers = tiers
 		case "account_change_delays":
 			delays, valid := parseChangeDelays(value)
 			if !valid {
@@ -196,7 +205,7 @@ func (s *Server) updateInternalApplicationConfig(w http.ResponseWriter, r *http.
 		return
 	}
 	defer rollback(tx, r.Context())
-	if _, changed := raw["account_change_delays"]; changed && len(current.AccountChangeDelays) > 0 {
+	if (raw["account_change_delays"] != nil || raw["account_change_tiers"] != nil) && (len(current.AccountChangeDelays) > 0 || len(current.AccountChangeTiers) > 0) {
 		if err := requireChangeChannel(r.Context(), tx, applicationID); err != nil {
 			kernel.WriteProblem(w, r, 422, "change_channel_required", "Configure a verified email provider before enabling account change delays.")
 			return

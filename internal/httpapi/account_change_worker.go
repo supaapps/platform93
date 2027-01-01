@@ -72,7 +72,7 @@ func (s *Server) applyChange(ctx context.Context, app, user, id string) error {
 	if !active || original != version || delivered == nil {
 		return finish()
 	}
-	delay, err := changeDelay(ctx, tx, app, c.Action)
+	delay, err := changeDelay(ctx, tx, app, user, c.Action)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return finish()
 	}

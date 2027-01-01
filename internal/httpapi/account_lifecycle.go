@@ -15,9 +15,10 @@ import (
 )
 
 type accountChallengeRequest struct {
-	ChallengeID string `json:"challenge_id"`
-	Code        string `json:"code,omitempty"`
-	LinkToken   string `json:"link_token,omitempty"`
+	resetPassword string
+	ChallengeID   string `json:"challenge_id"`
+	Code          string `json:"code,omitempty"`
+	LinkToken     string `json:"link_token,omitempty"`
 }
 
 func (s *Server) emailVerificationStart(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +155,7 @@ func (s *Server) passwordResetVerify(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_password", err.Error())
 		return
 	}
-	tx, normalized, ok := s.consumeAccountChallenge(w, r, accountChallengeRequest{ChallengeID: request.ChallengeID, Code: request.Code, LinkToken: request.LinkToken}, "password_reset", "")
+	tx, normalized, ok := s.consumeAccountChallenge(w, r, accountChallengeRequest{ChallengeID: request.ChallengeID, Code: request.Code, LinkToken: request.LinkToken, resetPassword: request.Password}, "password_reset", "")
 	if !ok {
 		return
 	}
@@ -397,9 +398,10 @@ func (s *Server) consumeAccountChallenge(w http.ResponseWriter, r *http.Request,
 	var requestedBy *string
 	var codeDigest, linkDigest []byte
 	var attempts int
-	err = tx.QueryRow(r.Context(), `SELECT normalized_email,requested_by_user_id,code_digest,link_digest,attempts FROM login_challenges
-WHERE id=$1 AND application_id=$2 AND intent=$3 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`,
-		request.ChallengeID, chi.URLParam(r, "application_id"), intent).Scan(&normalized, &requestedBy, &codeDigest, &linkDigest, &attempts)
+	var consumed bool
+	err = tx.QueryRow(r.Context(), `SELECT normalized_email,requested_by_user_id,code_digest,link_digest,attempts,consumed_at IS NOT NULL FROM login_challenges
+WHERE id=$1 AND application_id=$2 AND intent=$3 AND expires_at>now() FOR UPDATE`,
+		request.ChallengeID, chi.URLParam(r, "application_id"), intent).Scan(&normalized, &requestedBy, &codeDigest, &linkDigest, &attempts, &consumed)
 	validActor := userID == "" || requestedBy != nil && *requestedBy == userID
 	validCredential := request.Code != "" && equalBytes(codeDigest, s.app.Vault.Digest(strings.ToUpper(request.Code))) ||
 		request.LinkToken != "" && equalBytes(linkDigest, s.app.Vault.Digest(request.LinkToken))
@@ -411,6 +413,15 @@ WHERE id=$1 AND application_id=$2 AND intent=$3 AND consumed_at IS NULL AND expi
 			_ = tx.Rollback(r.Context())
 		}
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_challenge", "The challenge is invalid or expired.")
+		return nil, "", false
+	}
+	// A consumed proof can only retrieve an identical pending operation.
+	// Never return its transaction to the credential mutation path.
+	if consumed {
+		defer rollback(tx, r.Context())
+		if requestedBy == nil || !s.replyPendingChallenge(w, r, tx, *requestedBy, intent, request) {
+			kernel.WriteProblem(w, r, 401, "invalid_challenge", "The challenge is invalid or expired.")
+		}
 		return nil, "", false
 	}
 	_, err = tx.Exec(r.Context(), `UPDATE login_challenges SET consumed_at=now() WHERE id=$1`, request.ChallengeID)

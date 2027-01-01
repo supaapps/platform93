@@ -654,7 +654,7 @@ VALUES($1,$2,$3,$3,now())`, userID, applicationID, email)
 		if recoverCredentials {
 			// Invitation recovery has no previously established contact that
 			// can safely veto a replacement credential.
-			delay, delayErr := changeDelay(r.Context(), tx, applicationID, "recovery")
+			delay, delayErr := changeDelay(r.Context(), tx, applicationID, userID, "recovery")
 			if delayErr != nil {
 				changeFailure(w, r)
 				return
