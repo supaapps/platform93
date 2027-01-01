@@ -185,6 +185,9 @@ FROM users WHERE id=$2 AND application_id=$1 AND status='active' FOR UPDATE`, ch
 		return
 	}
 	identityID := chi.URLParam(r, "identity_id")
+	if !s.selfStep(w, r, tx, "me.identity.unlink", identityID) {
+		return
+	}
 	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "unlink", Target: identityID}) {
 		return
 	}

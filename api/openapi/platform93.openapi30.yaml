@@ -2146,6 +2146,214 @@ paths:
           description: Internal application policy updated and disabled credentials revoked
         '412':
           $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/step-up:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    get:
+      operationId: getStepRules
+      tags:
+        - Control
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      responses:
+        '200':
+          description: StepRules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepRules'
+        '403':
+          $ref: '#/components/responses/Problem'
+    put:
+      operationId: replaceStepRules
+      tags:
+        - Control
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepRules'
+      responses:
+        '200':
+          description: StepRules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepRules'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/service/step-up/challenges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: startBackendStep
+      tags:
+        - Identity
+      security:
+        - bearerAuth: []
+      description: Requires a machine token and the current application user access token in Step-Up-User.
+      x-required-permissions:
+        - step_up:manage
+      parameters:
+        - name: Step-Up-User
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepOperation'
+      responses:
+        '201':
+          description: StepChallenge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepChallenge'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/service/step-up/consume:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: consumeBackendStep
+      tags:
+        - Identity
+      security:
+        - bearerAuth: []
+      description: Requires a machine token and the current application user access token in Step-Up-User.
+      x-required-permissions:
+        - step_up:manage
+      parameters:
+        - name: Step-Up-User
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepConsumption'
+      responses:
+        '200':
+          description: StepReceipt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepReceipt'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/me/step-up/challenges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: startAccountStep
+      tags:
+        - Identity
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepOperation'
+      responses:
+        '201':
+          description: StepChallenge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepChallenge'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/me/step-up/challenges/{challenge_id}/options:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: challenge_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    post:
+      operationId: beginStepPasskey
+      tags:
+        - Identity
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BeginPasskeyLogin'
+      responses:
+        '200':
+          description: StepOptions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepOptions'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/me/step-up/challenges/{challenge_id}/prove:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: challenge_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    post:
+      operationId: proveActionStep
+      tags:
+        - Identity
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepProof'
+      responses:
+        '200':
+          description: StepAssertion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepAssertion'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/me/step-up/challenges/{challenge_id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: challenge_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    delete:
+      operationId: cancelActionStep
+      tags:
+        - Identity
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Challenge cancelled
+        '403':
+          $ref: '#/components/responses/Problem'
   /v1/control/applications/{application_id}/assurance:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -5274,6 +5482,18 @@ paths:
           description: Profile updated
     delete:
       operationId: deleteMyAccount
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.delete is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       responses:
@@ -6564,6 +6784,18 @@ paths:
       - $ref: '#/components/parameters/ApplicationID'
     post:
       operationId: emailChangeStart
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.email.start is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       requestBody:
@@ -6643,6 +6875,18 @@ paths:
       - $ref: '#/components/parameters/ApplicationID'
     post:
       operationId: emailChangeVerify
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.email.verify is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       requestBody:
@@ -6665,6 +6909,18 @@ paths:
       - $ref: '#/components/parameters/ApplicationID'
     post:
       operationId: passwordChange
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.password.change is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       requestBody:
@@ -6705,6 +6961,18 @@ paths:
       - $ref: '#/components/parameters/ApplicationID'
     post:
       operationId: anonymizeMyAccount
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.anonymize is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       responses:
@@ -6825,6 +7093,18 @@ paths:
           $ref: '#/components/schemas/UUID'
     delete:
       operationId: disableMFAMethod
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.mfa.remove is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       responses:
@@ -6841,6 +7121,18 @@ paths:
       - $ref: '#/components/parameters/ApplicationID'
     post:
       operationId: regenerateRecoveryCodes
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.recovery.regenerate is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       responses:
@@ -6954,6 +7246,18 @@ paths:
           $ref: '#/components/schemas/UUID'
     delete:
       operationId: unlinkMyIdentity
+      parameters:
+        - name: Step-Up-Assertion
+          in: header
+          description: Required when me.identity.unlink is configured
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Operation UUID for step-up
+          schema:
+            type: string
+            format: uuid
       tags:
         - Identity
       responses:
@@ -11085,6 +11389,170 @@ components:
           schema:
             $ref: '#/components/schemas/OwnershipTransferResult'
   schemas:
+    StepRule:
+      type: object
+      additionalProperties: false
+      required:
+        - strength
+        - max_age_seconds
+      properties:
+        strength:
+          type: string
+          enum:
+            - mfa
+            - passkey
+        max_age_seconds:
+          type: integer
+          minimum: 1
+          maximum: 300
+    StepOperation:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - action
+        - target
+        - payload_sha256
+        - requirement
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/UUID'
+        action:
+          type: string
+          pattern: ^[a-z][a-z0-9._:-]{0,95}$
+        target:
+          type: string
+          minLength: 1
+          maxLength: 256
+        payload_sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        requirement:
+          $ref: '#/components/schemas/StepRule'
+        workspace_id:
+          $ref: '#/components/schemas/UUID'
+    StepChallenge:
+      type: object
+      additionalProperties: false
+      required:
+        - challenge_id
+        - nonce
+        - expires_at
+        - methods
+        - requirement
+      properties:
+        challenge_id:
+          $ref: '#/components/schemas/UUID'
+        nonce:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        methods:
+          type: array
+          items:
+            type: string
+            enum:
+              - passkey_uv
+              - totp
+        requirement:
+          $ref: '#/components/schemas/StepRule'
+    StepOptions:
+      type: object
+      additionalProperties: false
+      required:
+        - options
+      properties:
+        options:
+          type: object
+          additionalProperties: true
+    StepProof:
+      type: object
+      additionalProperties: false
+      required:
+        - nonce
+      properties:
+        nonce:
+          type: string
+        code:
+          type: string
+        credential:
+          type: object
+          additionalProperties: true
+    StepAssertion:
+      type: object
+      additionalProperties: false
+      required:
+        - assertion
+        - auth_time
+        - expires_at
+        - amr
+      properties:
+        assertion:
+          type: string
+        auth_time:
+          type: integer
+          format: int64
+        expires_at:
+          type: string
+          format: date-time
+        amr:
+          type: array
+          items:
+            type: string
+            enum:
+              - passkey_uv
+              - totp
+    StepConsumption:
+      type: object
+      additionalProperties: false
+      required:
+        - assertion
+        - operation
+      properties:
+        assertion:
+          type: string
+        operation:
+          $ref: '#/components/schemas/StepOperation'
+    StepReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - application_id
+        - user_id
+        - session_id
+        - operation
+        - auth_time
+        - factor
+      properties:
+        application_id:
+          $ref: '#/components/schemas/UUID'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        session_id:
+          $ref: '#/components/schemas/UUID'
+        operation:
+          $ref: '#/components/schemas/StepOperation'
+        auth_time:
+          type: integer
+          format: int64
+        factor:
+          type: string
+          enum:
+            - passkey_uv
+            - totp
+    StepRules:
+      type: object
+      description: Action name to minimum fresh proof. Empty disables self-service enforcement.
+      additionalProperties: false
+      required:
+        - rules
+      properties:
+        rules:
+          type: object
+          maxProperties: 100
+          additionalProperties:
+            $ref: '#/components/schemas/StepRule'
     AssurancePolicy:
       type: object
       additionalProperties: false

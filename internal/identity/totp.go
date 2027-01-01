@@ -21,17 +21,23 @@ func GenerateTOTPSecret() (string, error) {
 }
 
 func VerifyTOTP(secret, code string, now time.Time) bool {
+	_, ok := MatchTOTP(secret, code, now)
+	return ok
+}
+
+// MatchTOTP returns the accepted time step so callers can prevent reuse.
+func MatchTOTP(secret, code string, now time.Time) (int64, bool) {
 	code = strings.TrimSpace(code)
 	if len(code) != 6 {
-		return false
+		return 0, false
 	}
 	for offset := int64(-1); offset <= 1; offset++ {
 		wanted, err := totpAt(secret, now.Unix()/30+offset)
 		if err == nil && subtle.ConstantTimeCompare([]byte(wanted), []byte(code)) == 1 {
-			return true
+			return now.Unix()/30 + offset, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 func totpAt(secret string, counter int64) (string, error) {

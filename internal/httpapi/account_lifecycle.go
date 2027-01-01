@@ -71,13 +71,6 @@ func (s *Server) emailChangeStart(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_email", "A valid new email address is required.")
 		return
 	}
-	var exists bool
-	_ = s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE application_id=$1 AND normalized_email=$2)`,
-		chi.URLParam(r, "application_id"), normalized).Scan(&exists)
-	if exists {
-		kernel.WriteProblem(w, r, http.StatusConflict, "email_unavailable", "The email address is unavailable.")
-		return
-	}
 	s.queueAccountChallenge(w, r, request.Email, "change_email", actor(r).ID)
 }
 
@@ -91,6 +84,9 @@ func (s *Server) emailChangeVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
+	if !s.selfStep(w, r, tx, "me.email.verify", actor(r).ID) {
+		return
+	}
 	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "email", Target: normalized, ProofID: request.ChallengeID}) {
 		return
 	}
@@ -222,6 +218,9 @@ func (s *Server) passwordChange(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 401, "authentication_restarted", "Account credentials changed. Sign in again.")
 		return
 	}
+	if !s.selfStep(w, r, tx, "me.password.change", actor(r).ID) {
+		return
+	}
 	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "password", Hash: newHash, ProofID: fmt.Sprintf("%x", s.app.Vault.Digest("password-change:"+request.NewPassword))}) {
 		return
 	}
@@ -290,6 +289,13 @@ func (s *Server) anonymizeAccount(w http.ResponseWriter, r *http.Request, status
 		return
 	}
 	defer rollback(tx, r.Context())
+	action := "me.anonymize"
+	if status == "deleted" {
+		action = "me.delete"
+	}
+	if !s.selfStep(w, r, tx, action, actor(r).ID) {
+		return
+	}
 	anonymousEmail := fmt.Sprintf("anonymized+%s@invalid.platform93", actor(r).ID)
 	var lockedID string
 	if err = tx.QueryRow(r.Context(), `SELECT id FROM users WHERE id=$1 AND application_id=$2 FOR UPDATE`, actor(r).ID, chi.URLParam(r, "application_id")).Scan(&lockedID); err != nil {
@@ -365,6 +371,21 @@ func (s *Server) queueAccountChallengeWithID(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	defer rollback(tx, r.Context())
+	if intent == "change_email" {
+		if !s.selfStep(w, r, tx, "me.email.start", actor(r).ID) {
+			return false
+		}
+		var exists bool
+		if err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE application_id=$1 AND normalized_email=$2)`,
+			applicationID, kernel.NormalizeEmail(email)).Scan(&exists); err != nil {
+			kernel.WriteProblem(w, r, http.StatusInternalServerError, "database_error", "The challenge could not be queued.")
+			return false
+		}
+		if exists {
+			kernel.WriteProblem(w, r, http.StatusConflict, "email_unavailable", "The email address is unavailable.")
+			return false
+		}
+	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO login_challenges
 (id,application_id,normalized_email,requested_by_user_id,intent,code_digest,link_digest,expires_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, challengeID, chi.URLParam(r, "application_id"), kernel.NormalizeEmail(email),
