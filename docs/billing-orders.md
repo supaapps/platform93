@@ -115,8 +115,11 @@ before contacting Stripe. Recurring and local prices cannot opt in.
 
 Application payment choices set `default_expiry_action` (initially `release`)
 and `allow_capture_on_expiry` (initially false). Write the pair together;
-omitting both preserves them. An optional price action replaces the default.
-Disabling capture on expiry denies new checkouts that explicitly require it.
+omitting both preserves them. Automatic prices skip this lookup. Manual
+prices are validated at creation and again at checkout. Without an explicit
+price action, even an existing price uses the current application default
+for each new order. An explicit action replaces the default but must still
+be permitted: disabling capture on expiry denies new checkouts that require it.
 Existing orders keep the effective action and partial-capture flag in their
 immutable policy snapshot. Recording an expiry action does **not** schedule
 capture or release. No capture, cancellation or expiry executor is included.
@@ -137,9 +140,18 @@ identifies the frozen seller and customer. Read `authorized_minor`,
 `capture_before` from the payment list. Stripe supplies the deadline in
 [`payment_method_details.card.capture_before`](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method)
 on the latest Charge. An unexpanded Charge requires read access on the same
-connection. Missing deadlines leave the receipt retryable rather than
-assuming a fixed validity period. A manual grant requires both a completed
+connection. The first lookup runs outside the receipt transaction; processing
+then rechecks the receipt and payment under lock. Later unexpanded events
+reuse the stored deadline. Missing deadlines leave the receipt retryable
+rather than assuming a fixed validity period. A manual grant requires both a completed
 session and a successful, permitted capture for the same intent.
+
+A cancellation received before any authorization binds the intent to the
+checkout but records no inferred hold or deadline. A different live intent
+for the same order conflicts with the existing authorization (HTTP 422).
+The receipt remains available for reconciliation. This response does not
+cancel a provider hold or prevent redelivery; review both intents at the
+provider before resolving any extra hold.
 
 Downgrade refuses to discard manual prices, authorization records or enabled
 capture-on-expiry policy. To exercise published-client compatibility, install

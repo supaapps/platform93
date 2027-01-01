@@ -283,7 +283,9 @@ AND p.provider_invoice_id=i.provider_invoice_id AND p.invoice_id IS NULL`, conne
 }
 
 func (s *Server) normalizeStripePayment(ctx context.Context, applicationID, connectionID string, object map[string]any) error {
-	return s.withStripeTransaction(ctx, func(tx pgx.Tx) error { return s.normalizeStripePaymentTx(ctx, tx, applicationID, connectionID, object) })
+	return s.withChargeLookup(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return s.normalizeStripePaymentTx(ctx, tx, applicationID, connectionID, object)
+	})
 }
 
 func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applicationID, connectionID string, object map[string]any) error {
@@ -379,6 +381,7 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 		a := authorization
 		_, err = tx.Exec(ctx, `UPDATE payments SET authorization_snapshot_id=$3,authorized_minor=$4,capturable_minor=$5,captured_minor=$6,
  capture_before=$7,external_reference=$8 WHERE application_id=$1 AND id=$2`, applicationID, paymentID, a.snapshot, a.authorized, a.capturable, a.captured, a.deadline, a.reference)
+		err = authorizationWriteError(err)
 	}
 	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
 		err = s.settlePayment(ctx, tx, applicationID, connectionID, *checkoutID, paymentID, providerPaymentID, object)

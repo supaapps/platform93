@@ -97,11 +97,13 @@ func TestManualCapturePricePolicy(t *testing.T) {
 		t.Fatal(legacy, err)
 	}
 	policy := map[string]any{"version": 0, "allowlist": []string{}, "default_expiry_action": "capture", "allow_capture_on_expiry": false}
+	b.customerAdmin("PUT", "payment-choices", map[string]any{"version": 0, "allowlist": []string{}, "default_expiry_action": "release"}, 422)
+	b.customerAdmin("PUT", "payment-choices", map[string]any{"version": 0, "allowlist": []string{}, "allow_capture_on_expiry": true}, 422)
 	b.customerAdmin("PUT", "payment-choices", policy, 422)
 	policy["allow_capture_on_expiry"] = true
 	b.customerAdmin("PUT", "payment-choices", policy, 204)
 	b.customerAdmin("PUT", "payment-choices", map[string]any{"version": 1, "allowlist": []string{}}, 204)
-	if b.customerAdmin("GET", "payment-choices", nil, 200)["default_expiry_action"] != "capture" {
+	if saved := b.customerAdmin("GET", "payment-choices", nil, 200); saved["default_expiry_action"] != "capture" || saved["allow_capture_on_expiry"] != true {
 		t.Fatal("legacy update reset expiry policy")
 	}
 	price = input()
@@ -167,7 +169,47 @@ func TestManualCaptureSignedEvents(t *testing.T) {
 	t.Run("release", func(t *testing.T) { exerciseManualCapture(t, true) })
 }
 
-func exerciseManualCapture(t *testing.T, release bool) {
+func TestManualCaptureDefaultAtCheckout(t *testing.T) {
+	m := newManualCheckout(t)
+	m.b.customerAdmin("PUT", "payment-choices", map[string]any{
+		"version": 0, "allowlist": []string{}, "default_expiry_action": "capture", "allow_capture_on_expiry": true,
+	}, 204)
+	var price string
+	if err := m.b.app.DB.QueryRow(t.Context(), "SELECT price_id FROM checkout_sessions WHERE id=$1", m.session).Scan(&price); err != nil {
+		t.Fatal(err)
+	}
+	http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "POST" || r.URL.Path != "/v1/checkout/sessions" {
+			t.Fatal("unexpected provider operation", r.URL.Path)
+		}
+		return billingProviderJSON(map[string]string{"id": "cs_new", "status": "open", "url": "https://checkout.stripe.com/new"}, 200), nil
+	})
+	body := m.b.checkoutBody(false)
+	body["price_id"] = price
+	if w := m.b.jsonCall("/billing/checkout-sessions", body, m.b.accessToken(false), "new-policy"); w.Code != 201 {
+		t.Fatal(w.Code, w.Body)
+	}
+	var ok bool
+	err := m.b.app.DB.QueryRow(t.Context(), `SELECT count(*)=2 AND bool_and(c.policy_snapshot=o.policy_snapshot
+ AND o.policy_snapshot->>'expiry_action'=CASE WHEN c.id=$1 THEN 'release' ELSE 'capture' END)
+ FROM checkout_sessions c JOIN billing_orders o ON o.id=c.order_id WHERE c.price_id=$2`, m.session, price).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}
+
+const manualDeadline = 1900000000
+
+type manualCheckout struct {
+	b               *billingReviewFixture
+	f               *stripeWebhookFixture
+	seller, session string
+	intent          map[string]any
+	calls           int
+}
+
+func newManualCheckout(t *testing.T) *manualCheckout {
+	t.Helper()
 	b := newBillingReviewFixture(t)
 	seller := orderInput(b).MerchantID
 	price := b.capturePrice(map[string]any{"key": "authorize", "mode": "one_time", "currency": "EUR", "amount_minor": 1000, "capture_method": "manual", "allow_partial_capture": true}, 201)
@@ -178,12 +220,11 @@ func exerciseManualCapture(t *testing.T, release bool) {
 		t.Fatal(err)
 	}
 	b.exec("UPDATE provider_connections SET webhook_secret_ciphertext=$1 WHERE id=$2", cipher, b.provider)
-	const deadline = 1900000000
-	calls := 0
+	m := &manualCheckout{b: b, f: f, seller: seller}
 	http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
-		calls++
+		m.calls++
 		if r.Method == "GET" && r.URL.Path == "/v1/charges/ch_hold" {
-			return billingProviderJSON(map[string]any{"id": "ch_hold", "payment_intent": "pi_hold", "payment_method_details": map[string]any{"type": "card", "card": map[string]any{"capture_before": deadline}}}, 200), nil
+			return billingProviderJSON(map[string]any{"id": "ch_hold", "payment_intent": "pi_hold", "payment_method_details": map[string]any{"type": "card", "card": map[string]any{"capture_before": manualDeadline}}}, 200), nil
 		}
 		if r.Method != "POST" || r.URL.Path != "/v1/checkout/sessions" || r.ParseForm() != nil || r.Form.Get("payment_intent_data[capture_method]") != "manual" || r.Form.Get("payment_method_types[0]") != "card" || r.Form.Get("mode") != "payment" {
 			t.Error("unexpected provider operation")
@@ -200,13 +241,22 @@ func exerciseManualCapture(t *testing.T, release bool) {
 		t.Fatal(w.Code, w.Body)
 	}
 	meta := map[string]any{"platform93_application_id": b.application, "platform93_checkout_id": session.ID}
+	m.session = session.ID
+	m.intent = map[string]any{"id": "pi_hold", "status": "requires_capture", "capture_method": "manual", "amount": 1000, "amount_received": 0, "amount_capturable": 850, "currency": "eur", "customer": "cus_user", "metadata": meta, "latest_charge": "ch_hold", "payment_method_types": []string{"card"}}
+	return m
+}
+
+func exerciseManualCapture(t *testing.T, release bool) {
+	m := newManualCheckout(t)
+	b, f, seller, intent := m.b, m.f, m.seller, m.intent
+	meta := intent["metadata"]
+	const deadline = manualDeadline
 	send := func(id, kind string, obj map[string]any) {
 		t.Helper()
 		if w := f.deliver(id, kind, obj); w.Code != 200 {
 			t.Fatal(id, w.Code, w.Body)
 		}
 	}
-	intent := map[string]any{"id": "pi_hold", "status": "requires_capture", "capture_method": "manual", "amount": 1000, "amount_received": 0, "amount_capturable": 850, "currency": "eur", "customer": "cus_user", "metadata": meta, "latest_charge": "ch_hold", "payment_method_types": []string{"card"}}
 	wantCalls := 2
 	if release {
 		send("evt_early", "checkout.session.completed", map[string]any{"id": "cs_hold", "payment_status": "unpaid", "payment_intent": "pi_hold", "metadata": meta})
@@ -223,15 +273,15 @@ func exerciseManualCapture(t *testing.T, release bool) {
 	send("evt_hold", "payment_intent.amount_capturable_updated", intent)
 	send("evt_session", "checkout.session.completed", map[string]any{"id": "cs_hold", "payment_status": "paid", "payment_intent": "pi_hold", "metadata": meta})
 	var ok bool
-	err = b.app.DB.QueryRow(t.Context(), `SELECT p.authorized_minor=1000 AND p.capturable_minor=850 AND p.captured_minor=0 AND p.amount_received_minor=0
+	err := b.app.DB.QueryRow(t.Context(), `SELECT p.authorized_minor=1000 AND p.capturable_minor=850 AND p.captured_minor=0 AND p.amount_received_minor=0
  AND p.capture_before=to_timestamp($1) AND p.currency='EUR' AND p.external_reference='purchase' AND p.status='requires_capture'
  AND s.seller->>'merchant_id'=$2 AND o.settled_attempt_id IS NULL AND o.fulfillment_source_id IS NULL
  AND c.policy_snapshot=o.policy_snapshot AND c.policy_snapshot @> '{"capture_method":"manual","allow_partial_capture":true,"expiry_action":"release","payment_methods":["card"]}'
  AND NOT EXISTS(SELECT FROM entitlement_grants) AND NOT EXISTS(SELECT FROM billing_ledger_entries)
  FROM payments p JOIN checkout_sessions c ON c.id=p.checkout_session_id JOIN billing_orders o ON o.id=c.order_id
  JOIN billing_snapshots s ON s.id=p.authorization_snapshot_id AND o.snapshot_id=s.id WHERE p.provider_payment_id='pi_hold'`, deadline, seller).Scan(&ok)
-	if err != nil || !ok || calls != wantCalls {
-		t.Fatalf("hold %v calls %d: %v", ok, calls, err)
+	if err != nil || !ok || m.calls != wantCalls {
+		t.Fatalf("hold %v calls %d: %v", ok, m.calls, err)
 	}
 	payments := b.customerAdmin("GET", "payments", nil, 200)["items"].([]any)
 	hold := payments[0].(map[string]any)
@@ -258,7 +308,7 @@ func exerciseManualCapture(t *testing.T, release bool) {
 	send("evt_success", "payment_intent.succeeded", intent)
 	intent["status"], intent["amount_received"], intent["amount_capturable"] = "requires_capture", 0, 850
 	send("evt_stale", "payment_intent.amount_capturable_updated", intent)
-	if err = b.app.DB.QueryRow(t.Context(), `SELECT captured_minor=600 AND capturable_minor=0 AND status='succeeded' AND (SELECT count(*) FROM entitlement_grants)=1 FROM payments`).Scan(&ok); err != nil || !ok || calls != 2 {
-		t.Fatal(ok, calls, err)
+	if err = b.app.DB.QueryRow(t.Context(), `SELECT captured_minor=600 AND capturable_minor=0 AND status='succeeded' AND (SELECT count(*) FROM entitlement_grants)=1 FROM payments`).Scan(&ok); err != nil || !ok || m.calls != 2 {
+		t.Fatal(ok, m.calls, err)
 	}
 }

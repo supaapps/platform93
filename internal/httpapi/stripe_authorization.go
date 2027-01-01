@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/supaapps/platform93/internal/billingorder"
 )
 
@@ -21,31 +22,56 @@ type cardAuthorization struct {
 
 var stripeChargeID = regexp.MustCompile(`^ch_[a-zA-Z0-9_]+$`)
 
-// Stripe normally sends latest_charge as an ID. Only follow that ID on the
-// approved connection; never infer a deadline from the event or checkout time.
-func (s *Server) cardDeadline(ctx context.Context, tx pgx.Tx, connection string, intent map[string]any) (*time.Time, error) {
+type chargeLookup struct{ connection, intent, charge string }
+
+func (*chargeLookup) Error() string { return "Stripe charge details required" }
+
+// Roll back the discovery pass before any provider I/O. Run the entire
+// receipt check again under lock: another delivery may have won meanwhile.
+func (s *Server) withChargeLookup(ctx context.Context, run func(context.Context, pgx.Tx) error) error {
+	attempt := func(ctx context.Context) error {
+		return s.withStripeTransaction(ctx, func(tx pgx.Tx) error { return run(ctx, tx) })
+	}
+	err := attempt(ctx)
+	var lookup *chargeLookup
+	if !errors.As(err, &lookup) {
+		return err
+	}
+	var cipher, version string
+	if err := s.app.DB.QueryRow(ctx, `SELECT secret_ciphertext,api_version FROM provider_connections WHERE id=$1 AND provider='stripe' AND status='active'`, lookup.connection).Scan(&cipher, &version); err != nil {
+		return err
+	}
+	secret, err := s.app.Vault.Decrypt(cipher, "billing-provider:"+lookup.connection+":secret")
+	if err != nil {
+		return err
+	}
+	fetch, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	raw, err := stripeRequest(fetch, http.MethodGet, "https://api.stripe.com/v1/charges/"+lookup.charge, string(secret), version, "", nil)
+	if err != nil {
+		return err
+	}
+	var charge map[string]any
+	if json.Unmarshal(raw, &charge) != nil || stripeObjectID(charge) != lookup.charge || stripeObjectID(charge["payment_intent"]) != lookup.intent {
+		return errStripeAssociation
+	}
+	return attempt(context.WithValue(ctx, *lookup, charge))
+}
+
+func cardDeadline(ctx context.Context, connection string, intent map[string]any, stored *time.Time) (*time.Time, error) {
 	charge, expanded := intent["latest_charge"].(map[string]any)
 	if !expanded {
+		if stored != nil {
+			return stored, nil
+		}
 		id := stripeObjectID(intent["latest_charge"])
 		if !stripeChargeID.MatchString(id) {
 			return nil, errStripeMappingPending
 		}
-		var cipher, version string
-		if err := tx.QueryRow(ctx, `SELECT secret_ciphertext,api_version FROM provider_connections WHERE id=$1 AND provider='stripe' AND status='active'`, connection).Scan(&cipher, &version); err != nil {
-			return nil, err
-		}
-		secret, err := s.app.Vault.Decrypt(cipher, "billing-provider:"+connection+":secret")
-		if err != nil {
-			return nil, err
-		}
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		raw, err := stripeRequest(ctx, http.MethodGet, "https://api.stripe.com/v1/charges/"+id, string(secret), version, "", nil)
-		if err != nil {
-			return nil, err
-		}
-		if json.Unmarshal(raw, &charge) != nil || stripeObjectID(charge) != id || stripeObjectID(charge["payment_intent"]) != stringValue(intent["id"]) {
-			return nil, errStripeAssociation
+		key := chargeLookup{connection, stringValue(intent["id"]), id}
+		charge, _ = ctx.Value(key).(map[string]any)
+		if charge == nil {
+			return nil, &key
 		}
 	}
 	if linked := stripeObjectID(charge["payment_intent"]); linked != "" && linked != stringValue(intent["id"]) {
@@ -91,7 +117,7 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
  JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id
  JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
  WHERE c.application_id=$1 AND c.provider_connection_id=$2 AND c.id=$3 AND p.capture_method='manual'
- AND o.policy_snapshot->>'capture_method'='manual' AND o.strategy='direct' FOR UPDATE OF c`, app, connection, *checkout).Scan(&a.snapshot, &currency, &a.reference, &partial)
+ AND o.policy_snapshot->>'capture_method'='manual' AND o.strategy='direct' FOR UPDATE OF c,o`, app, connection, *checkout).Scan(&a.snapshot, &currency, &a.reference, &partial)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -122,12 +148,26 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 		a.captured < 0 || a.capturable < 0 || a.capturable > a.authorized-a.captured {
 		return nil, false, errStripeAssociation
 	}
+	// Expired or failed attempts can still deliver late provider events.
+	// Check under the order lock before requesting charge details.
+	if status == "requires_capture" || status == "succeeded" {
+		var conflict bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM payments WHERE application_id=$1
+ AND authorization_snapshot_id=$2 AND status IN ('requires_capture','succeeded')
+ AND (provider_connection_id,provider_payment_id)<>($3,$4))`, app, a.snapshot, connection, intent["id"]).Scan(&conflict)
+		if err != nil {
+			return nil, false, err
+		}
+		if conflict {
+			return nil, false, errStripeAssociation
+		}
+	}
 	switch status {
 	case "requires_capture":
 		if a.capturable == 0 || a.captured != 0 {
 			return nil, false, errStripeAssociation
 		}
-		a.deadline, err = s.cardDeadline(ctx, tx, connection, intent)
+		a.deadline, err = cardDeadline(ctx, connection, intent, a.deadline)
 		if err != nil {
 			return nil, false, err
 		}
@@ -137,7 +177,9 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 		}
 	case "canceled":
 		if previous == nil {
-			return nil, false, nil
+			// A cancellation alone is not evidence that funds were held.
+			// Keep correlation so later metadata-free events stay terminal.
+			return nil, false, bindManualIntent(ctx, tx, app, connection, *checkout, stringValue(intent["id"]))
 		}
 		a.capturable = 0
 	default:
@@ -150,6 +192,14 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 		return nil, false, err
 	}
 	return &a, false, nil
+}
+
+func authorizationWriteError(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "one_live_authorization" {
+		return errStripeAssociation
+	}
+	return err
 }
 
 // Either receipt can arrive first. Both a completed session and an actual
