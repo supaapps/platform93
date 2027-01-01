@@ -4073,6 +4073,38 @@ paths:
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/orders/{order_id}/postpaid:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: order_id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+    post:
+      operationId: servicePostpaidOrder
+      tags: [Billing]
+      summary: Purchase, reserve, capture or release a postpaid order
+      description: Requires machine billing/write. Reuse attempt_id for retries and to close a reservation. The original actor must close it. Reservations last 15 minutes. A denial never triggers another strategy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PostpaidOperation'}
+      responses:
+        '200':
+          description: PostpaidReceipt
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostpaidReceipt'}
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
   /v1/control/applications/{application_id}/billing/orders:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -13892,6 +13924,32 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/LedgerEntry'}}
         totals: {type: array, items: {$ref: '#/components/schemas/LedgerTotals'}}
         next_cursor: {type: [string, 'null']}
+    PostpaidOperation:
+      type: object
+      additionalProperties: false
+      required: [action, attempt_id]
+      properties:
+        action: {type: string, enum: [purchase, reserve, capture, release]}
+        attempt_id: {$ref: '#/components/schemas/UUID'}
+        previous_id:
+          description: Explicit denied predecessor for a new purchase or reservation only.
+          type: string
+          format: uuid
+        amount_minor:
+          description: Capture only. Defaults to the full reservation. Only a single custom service can be partially captured. Unused credit is released.
+          type: integer
+          format: int64
+          minimum: 1
+    PostpaidReceipt:
+      type: object
+      additionalProperties: false
+      required: [attempt_id, status, amount_minor]
+      properties:
+        attempt_id: {$ref: '#/components/schemas/UUID'}
+        status: {type: string, enum: [reserved, charged, released]}
+        amount_minor: {type: integer, format: int64, minimum: 0}
+        expires_at: {type: string, format: date-time}
+        charge_id: {$ref: '#/components/schemas/UUID'}
     BillingOrderCreate:
       description: Records approved terms for one seller and subject. Creation does not reserve funds, collect payment or grant access.
       type: object
@@ -14437,7 +14495,7 @@ components:
     PaymentStrategy:
       type: string
       enum: [direct, prepaid, postpaid]
-      description: Postpaid account configuration requires independent active business approval. Customer choice does not yet support postpaid.
+      description: Postpaid account configuration requires independent active business approval. Postpaid choice requires invoice readiness.
     EffectivePaymentOptions:
       type: object
       additionalProperties: false

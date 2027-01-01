@@ -22,7 +22,7 @@ import (
 var orderCurrency = regexp.MustCompile("^[A-Z]{3}$")
 
 func (s *Server) orderRouter() billingorder.Router {
-	return billingorder.Router{Book: ledger.Service{App: s.app}}
+	return billingorder.Router{Book: ledger.Service{App: s.app}, Check: postpaid.InvoiceReady}
 }
 
 func paymentDenied(w http.ResponseWriter, r *http.Request, err error) bool {
@@ -81,6 +81,49 @@ func orderTerms(app string, in generated.BillingOrderCreate) (billingsnapshot.Ob
 	return o, nil
 }
 
+func (s *Server) postpaidOrder(w http.ResponseWriter, r *http.Request) {
+	if !requireApplicationPermission(w, r, "billing/write") {
+		return
+	}
+	var in generated.PostpaidOperation
+	if !kernel.DecodeJSON(w, r, &in) {
+		return
+	}
+	app, err := applicationID(r)
+	order, parseErr := uuid.Parse(chi.URLParam(r, "order_id"))
+	if err != nil || parseErr != nil || (in.PreviousId != nil && *in.PreviousId == uuid.Nil) {
+		kernel.WriteProblem(w, r, 422, "invalid_postpaid_operation", "Provide valid identifiers.")
+		return
+	}
+	a := billingorder.Approval{ApplicationID: app, OrderID: order, ID: in.AttemptId, Strategy: ledger.Postpaid, ActorType: actor(r).Type, ActorID: actor(r).ID}
+	if in.PreviousId != nil {
+		a.PreviousID = *in.PreviousId
+	}
+	var receipt billingorder.Receipt
+	err = pgx.BeginFunc(r.Context(), s.app.DB, func(tx pgx.Tx) error {
+		var e error
+		receipt, e = s.orderRouter().PostpaidTx(r.Context(), tx, billingorder.PostpaidCommand{Approval: a, Action: string(in.Action), AmountMinor: in.AmountMinor})
+		return e
+	})
+	if err == nil && receipt.Status == "credit_limit_exceeded" {
+		err = postpaid.ErrLimit
+	}
+	switch {
+	case paymentDenied(w, r, err):
+		return
+	case errors.Is(err, billingorder.ErrOperation):
+		kernel.WriteProblem(w, r, 422, "invalid_postpaid_operation", "Check action, attempt, amount and service terms.")
+	case errors.Is(err, pgx.ErrNoRows):
+		kernel.WriteProblem(w, r, 404, "order_not_found", "Order or reservation not found.")
+	case errors.Is(err, billingorder.ErrConflict), errors.Is(err, ledger.ErrExpired), errors.Is(err, ledger.ErrConflict), errors.Is(err, ledger.ErrClosed):
+		kernel.WriteProblem(w, r, 409, "order_conflict", "This attempt cannot be used for that operation.")
+	case err != nil:
+		kernel.WriteProblem(w, r, 503, "order_unavailable", "The operation could not be completed.")
+	default:
+		kernel.WriteJSON(w, 200, receipt)
+	}
+}
+
 func (s *Server) createBillingOrder(w http.ResponseWriter, r *http.Request) {
 	if actor(r).Type != "control_user" && !requireApplicationPermission(w, r, "billing/write") {
 		return
@@ -137,7 +180,7 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  'id',o.id,'created_at',o.created_at,'snapshot_id',o.snapshot_id,'merchant_id',s.seller->>'merchant_id',
  'subject_type',s.subject_type,'subject_id',s.subject_id,'strategy',coalesce(route.strategy,o.strategy),'purpose',o.purpose,
  'currency',s.currency,'total_minor',s.total_minor,'lines',s.lines,'external_reference',s.external_reference,
- 'status',CASE WHEN o.settled_attempt_id IS NOT NULL AND o.fulfillment_source_id IS NOT NULL THEN 'completed' ELSE 'open' END,
+ 'status',CASE WHEN (o.settled_attempt_id IS NOT NULL OR route.status='charged') AND o.fulfillment_source_id IS NOT NULL THEN 'completed' ELSE 'open' END,
  'settlement_status',CASE WHEN o.settled_attempt_id IS NOT NULL OR route.status='charged' THEN 'settled' ELSE 'pending' END,
  'fulfillment_status',CASE WHEN o.fulfillment_source_id IS NULL THEN 'pending' ELSE 'fulfilled' END,
  'settled_attempt_id',coalesce(o.settled_attempt_id,CASE WHEN route.status='charged' THEN route.id END),'fulfillment_source_id',o.fulfillment_source_id,

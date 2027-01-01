@@ -13,6 +13,11 @@ test("machine orders preserve approved amounts, keys and pagination", async () =
     if (url.pathname === "/oidc/token") return Response.json({ access_token: "machine-token", expires_in: 300 });
     assert.equal(init.headers.Authorization, "Bearer machine-token");
     const path = "/v1/applications/app/billing/orders";
+    if (url.pathname === path + "/order/postpaid") {
+      assert.equal(init.method, "POST");
+      assert.deepEqual(JSON.parse(init.body), { action: "capture", attempt_id: "attempt", amount_minor: 125 });
+      return Response.json({ attempt_id: "attempt", amount_minor: 125, status: "charged" });
+    }
     if (init.method === "POST") {
       assert.equal(url.pathname, path);
       assert.deepEqual(JSON.parse(init.body), input);
@@ -29,6 +34,7 @@ test("machine orders preserve approved amounts, keys and pagination", async () =
   };
   const client = new Platform93MachineClient({ baseUrl: "https://platform93.example", applicationId: "app", clientId: "client", clientSecret: "secret", fetch });
   const order = await client.createBillingOrder(input, "order-test");
+  assert.equal((await client.postpaidOrder(order.id, { action: "capture", attempt_id: "attempt", amount_minor: 125 })).status, "charged");
   assert.equal((await client.getBillingOrder(order.id)).total_minor, 250);
   assert.deepEqual((await client.listBillingOrders({ cursor: order.id, limit: 2 })).items, []);
 });

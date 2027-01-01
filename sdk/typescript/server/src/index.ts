@@ -211,6 +211,9 @@ export class Platform93MachineClient {
   createBillingOrder(input: generated.BillingOrderCreate, idempotencyKey: string) {
     return this.request<generated.BillingOrder>("POST", "/billing/orders", input, idempotencyKey);
   }
+  postpaidOrder(id: string, input: generated.PostpaidOperation) {
+    return this.request<generated.PostpaidReceipt>("POST", `/billing/orders/${encodeURIComponent(id)}/postpaid`, input);
+  }
   getBillingOrder(id: string) {
     return this.request<generated.BillingOrder>("GET", `/billing/orders/${encodeURIComponent(id)}`);
   }

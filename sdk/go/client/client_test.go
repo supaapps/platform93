@@ -9,6 +9,30 @@ import (
 	"testing"
 )
 
+func TestPostpaidOrder(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oidc/token" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "token", "expires_in": 300})
+			return
+		}
+		var input PostpaidOperation
+		if r.Method != "POST" || r.URL.Path != "/v1/applications/app/billing/orders/order/postpaid" ||
+			r.Header.Get("Authorization") != "Bearer token" || json.NewDecoder(r.Body).Decode(&input) != nil ||
+			input.Action != "capture" || input.AttemptID != "attempt" || input.AmountMinor == nil || *input.AmountMinor != 750 {
+			http.Error(w, "invalid operation", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "charged", "amount_minor": 750, "attempt_id": "attempt", "charge_id": "charge"})
+	}))
+	defer server.Close()
+	client := &Client{BaseURL: server.URL, ApplicationID: "app", ClientID: "machine", ClientSecret: "secret"}
+	amount := int64(750)
+	receipt, err := client.PostpaidOrder(t.Context(), "order", PostpaidOperation{Action: "capture", AttemptID: "attempt", AmountMinor: &amount})
+	if err != nil || receipt.AmountMinor != 750 || receipt.ChargeID != "charge" {
+		t.Fatal(receipt, err)
+	}
+}
+
 func TestClientCachesAndInvalidatesMachineToken(t *testing.T) {
 	t.Parallel()
 	var tokenRequests atomic.Int64

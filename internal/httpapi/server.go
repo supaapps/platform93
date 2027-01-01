@@ -465,6 +465,7 @@ func New(app *platform.App, adminAssets string) http.Handler {
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/billing/merchants", s.createBillingMerchant)
 		r.With(s.requireApplicationActor, requireBalanceAdjustment, s.idempotent).Post("/applications/{application_id}/billing/balance-adjustments", s.adjustBalance)
 		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/orders", s.createBillingOrder)
+		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/orders/{order_id}/postpaid", s.postpaidOrder)
 		r.With(s.requireApplicationActor).Get("/applications/{application_id}/billing/orders", s.readBillingOrders)
 		r.With(s.requireApplicationActor).Get("/applications/{application_id}/billing/orders/{order_id}", s.readBillingOrders)
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/merchant", s.bindBillingMerchant)

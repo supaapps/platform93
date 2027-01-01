@@ -94,6 +94,27 @@ func (c *Client) CreateBillingOrder(ctx context.Context, input BillingOrderCreat
 	return order, err
 }
 
+type PostpaidOperation struct {
+	Action      string `json:"action"`
+	AttemptID   string `json:"attempt_id"`
+	PreviousID  string `json:"previous_id,omitempty"`
+	AmountMinor *int64 `json:"amount_minor,omitempty"`
+}
+
+type PostpaidReceipt struct {
+	AttemptID   string     `json:"attempt_id"`
+	Status      string     `json:"status"`
+	AmountMinor int64      `json:"amount_minor"`
+	ChargeID    string     `json:"charge_id,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+}
+
+func (c *Client) PostpaidOrder(ctx context.Context, id string, input PostpaidOperation) (PostpaidReceipt, error) {
+	var out PostpaidReceipt
+	err := c.request(ctx, http.MethodPost, "/billing/orders/"+url.PathEscape(id)+"/postpaid", input, "", &out)
+	return out, err
+}
+
 func (c *Client) GetBillingOrder(ctx context.Context, id string) (BillingOrder, error) {
 	var order BillingOrder
 	err := c.request(ctx, http.MethodGet, "/billing/orders/"+url.PathEscape(id), nil, "", &order)

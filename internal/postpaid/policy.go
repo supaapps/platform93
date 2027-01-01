@@ -81,6 +81,19 @@ type BillingCheck func(context.Context, pgx.Tx, ledger.Partition, Terms) error
 // must reserve in this same READ COMMITTED transaction before releasing it.
 // The returned version and terms can be snapshotted with the order.
 func CheckSpendTx(ctx context.Context, tx pgx.Tx, p ledger.Partition, amount int64, check BillingCheck) (Policy, error) {
+	if amount <= 0 {
+		return Policy{}, ErrEligibility
+	}
+	return checkExposure(ctx, tx, p, amount, check)
+}
+
+// CheckCapturedTx validates the projection after atomically replacing a hold
+// with its charge. Roll back the transaction on any failure.
+func CheckCapturedTx(ctx context.Context, tx pgx.Tx, p ledger.Partition, check BillingCheck) (Policy, error) {
+	return checkExposure(ctx, tx, p, 0, check)
+}
+
+func checkExposure(ctx context.Context, tx pgx.Tx, p ledger.Partition, amount int64, check BillingCheck) (Policy, error) {
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `SELECT id FROM billing_profiles p
  WHERE application_id=$1 AND merchant_id=$2 AND subject_type=$3 AND subject_id=$4
@@ -105,17 +118,25 @@ func CheckSpendTx(ctx context.Context, tx pgx.Tx, p ledger.Partition, amount int
 	if t.Currency != p.Unit {
 		return Policy{}, ErrCurrency
 	}
-	if amount <= 0 || check == nil {
+	if check == nil {
 		return Policy{}, ErrEligibility
 	}
 	if t.LimitMode == "limited" {
 		// SUM(bigint) is numeric. Never add amounts in int64 or let a negative
 		// bucket cancel exposure in another bucket.
 		var fits bool
-		err = tx.QueryRow(ctx, `SELECT COALESCE(sum(greatest(balance,0)),0)+$6::bigint <= $7::bigint
- FROM billing_ledger_balances WHERE application_id=$1 AND merchant_id=$2 AND subject_type=$3
- AND subject_id=$4 AND unit=$5 AND account IN ('postpaid_reserved','postpaid_receivable')`,
-			p.ApplicationID, p.MerchantID, p.SubjectType, p.SubjectID, p.Unit, amount, *t.CreditLimitMinor).Scan(&fits)
+		// Expired holds cannot be captured, even before the expiry worker
+		// posts the reversal. Keep unmanaged reservations in exposure.
+		err = tx.QueryRow(ctx, `WITH expired AS (
+ SELECT coalesce(sum(e.amount),0) AS amount FROM billing_holds h
+ JOIN billing_ledger_entries e ON e.application_id=h.application_id AND e.id=h.entry_id
+ WHERE h.active_profile_id=$8 AND h.status='held' AND h.expires_at<=statement_timestamp()
+ AND e.application_id=$1 AND e.merchant_id=$2 AND e.unit=$5 AND e.to_account='postpaid_reserved')
+ SELECT $7::bigint - coalesce(sum(greatest(0,balance::numeric -
+   CASE WHEN account='postpaid_reserved' THEN expired.amount ELSE 0 END)),0) >= $6::bigint
+ FROM billing_ledger_balances CROSS JOIN expired WHERE application_id=$1 AND merchant_id=$2 AND subject_type=$3
+ AND subject_id=$4 AND unit=$5 AND account IN ('postpaid_reserved','postpaid_receivable','postpaid_invoiced')`,
+			p.ApplicationID, p.MerchantID, p.SubjectType, p.SubjectID, p.Unit, amount, *t.CreditLimitMinor, id).Scan(&fits)
 		if err != nil {
 			return Policy{}, err
 		}

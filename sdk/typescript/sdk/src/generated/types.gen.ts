@@ -1166,6 +1166,27 @@ export type LedgerPage = {
     next_cursor: string | null;
 };
 
+export type PostpaidOperation = {
+    action: 'purchase' | 'reserve' | 'capture' | 'release';
+    attempt_id: Uuid;
+    /**
+     * Explicit denied predecessor for a new purchase or reservation only.
+     */
+    previous_id?: string;
+    /**
+     * Capture only. Defaults to the full reservation. Only a single custom service can be partially captured. Unused credit is released.
+     */
+    amount_minor?: number;
+};
+
+export type PostpaidReceipt = {
+    attempt_id: Uuid;
+    status: 'reserved' | 'charged' | 'released';
+    amount_minor: number;
+    expires_at?: string;
+    charge_id?: Uuid;
+};
+
 /**
  * Records approved terms for one seller and subject. Creation does not reserve funds, collect payment or grant access.
  */
@@ -1439,7 +1460,7 @@ export type PostpaidPolicyUpdate = {
 };
 
 /**
- * Postpaid account configuration requires independent active business approval. Customer choice does not yet support postpaid.
+ * Postpaid account configuration requires independent active business approval. Postpaid choice requires invoice readiness.
  */
 export type PaymentStrategy = 'direct' | 'prepaid' | 'postpaid';
 
@@ -9131,6 +9152,54 @@ export type ServiceGetBillingOrderResponses = {
 };
 
 export type ServiceGetBillingOrderResponse = ServiceGetBillingOrderResponses[keyof ServiceGetBillingOrderResponses];
+
+export type ServicePostpaidOrderData = {
+    body: PostpaidOperation;
+    path: {
+        application_id: Uuid;
+        order_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/orders/{order_id}/postpaid';
+};
+
+export type ServicePostpaidOrderErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServicePostpaidOrderError = ServicePostpaidOrderErrors[keyof ServicePostpaidOrderErrors];
+
+export type ServicePostpaidOrderResponses = {
+    /**
+     * PostpaidReceipt
+     */
+    200: PostpaidReceipt;
+};
+
+export type ServicePostpaidOrderResponse = ServicePostpaidOrderResponses[keyof ServicePostpaidOrderResponses];
 
 export type ControlListBillingOrdersData = {
     body?: never;

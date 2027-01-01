@@ -108,7 +108,9 @@ before calling the service. Supply the same trusted `billingorder.Router` to
 order creation and collection. Its `Book` posts real charges. Its optional
 `Check` is the transactional postpaid eligibility boundary, not a request flag.
 
-1. Call `Router.CollectTx` with the order ID, actor, approved strategy and a
+1. Use [postpaid settlement](postpaid-policy.md#settlement-and-billing-runs)
+   through `Router.PostpaidTx` for immediate purchase or managed reservation.
+   For immediate collection, `Router.CollectTx` accepts the order ID, actor, approved strategy and a
    stable unique attempt ID. Never supply an amount. The service reads the
    immutable order. Roll back on errors. Commit successful charges and durable
    denials; surface the returned denial code without dispatching a provider.
