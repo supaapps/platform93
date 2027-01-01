@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ResourceLabels, ResourceSummary } from "./resource-summary";
 import type { generated, Platform93Client } from "@supaapps/platform93-sdk";
 import { SelectControl } from "./ui/select";
 
@@ -11,12 +12,15 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : "
 
 function Summary({ p }: { p: Payment }) {
   return <div>
-    <strong>{p.customer_name || p.subject_id || "Unknown customer"} · {p.authorization_status || p.status}</strong>
-    <small>{[p.product_name, p.external_reference, p.id].filter(Boolean).join(" · ")}</small>
     {p.authorization_snapshot_id ? <>
+      <strong>{p.customer_name || p.subject_id || "Unknown customer"} · {p.authorization_status || p.status}</strong>
+      <small>{[p.product_name, p.external_reference, p.id].filter(Boolean).join(" · ")}</small>
       <p>{p.currency} (minor units) · Authorized {p.authorized_minor} · Capturable {p.capturable_minor} · Captured {p.captured_minor} · Released {p.released_minor}</p>
       <small>Provider deadline: {p.capture_before || "Not reported"} · Expiry action: {p.expiry_action || "review"}</small>
-    </> : <p>{p.amount_minor} minor units of {p.currency}</p>}
+    </> : <>
+      <ResourceSummary item={p} resource="billing/payments" />
+      <small>{[p.customer_name !== p.subject_id && p.customer_name, p.external_reference].filter(Boolean).join(" · ")}</small>
+    </>}
     {p.stripe_url && /^https:\/\/dashboard\.stripe\.com\/(test\/)?payments\/pi_[a-zA-Z0-9_]+$/.test(p.stripe_url) &&
       <a href={p.stripe_url} target="_blank" rel="noopener noreferrer">View in Stripe</a>}
   </div>;
@@ -46,6 +50,7 @@ export function PaymentHistory({ api, base, subject, revision, onInspect }: Prop
   }, [api, path, revision, reload]);
   const active = result?.path === path ? result : undefined;
   const page = active?.page;
+  const lookup = useCallback((url: string) => api.request<{ items: Record<string, unknown>[] }>("GET", url), [api]);
   return <>
     <form className="detail-form" onSubmit={event => {
       event.preventDefault();
@@ -66,10 +71,12 @@ export function PaymentHistory({ api, base, subject, revision, onInspect }: Prop
       {!active && <p>Loading payments...</p>}
       {active?.error && <p role="alert">{active.error}</p>}
       {page?.items.length === 0 && <div className="table-empty">No payments found.</div>}
-      {page?.items.map(payment => <article key={payment.id}>
+      {page && <ResourceLabels items={page.items} basePath={base.replace(/\/billing$/, "")} lookup={lookup}>
+      {page.items.map(payment => <article key={payment.id}>
         <Summary p={payment} />
         <button onClick={() => onInspect(payment.id)}>Payment details</button>
       </article>)}
+      </ResourceLabels>}
       {before && <button onClick={() => setBefore("")}>First page</button>}
       {page?.next_cursor && <button onClick={() => setBefore(page.next_cursor || "")}>Next payments</button>}
     </section>
