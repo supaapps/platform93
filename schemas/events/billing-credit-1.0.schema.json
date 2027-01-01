@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platform93.dev/schemas/events/billing-credit/1.0",
+  "title": "Platform93 prepaid credit notification",
+  "description": "Spendable atoms at notification time. The entry identifies the triggering debit, reservation or expiring lot.",
+  "type": "object",
+  "required": [
+    "entry_id",
+    "unit",
+    "available",
+    "merchant_id",
+    "subject_type",
+    "subject_id"
+  ],
+  "properties": {
+    "entry_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "unit": {
+      "type": "string"
+    },
+    "available": {
+      "type": "string"
+    },
+    "merchant_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "subject_type": {
+      "enum": [
+        "user",
+        "workspace"
+      ]
+    },
+    "subject_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "entry_id": "01900000-0000-7000-8000-000000000004",
+      "unit": "UNIT_SEAT",
+      "available": "0",
+      "merchant_id": "01900000-0000-7000-8000-000000000005",
+      "subject_type": "user",
+      "subject_id": "01900000-0000-7000-8000-000000000006"
+    }
+  ]
+}

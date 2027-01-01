@@ -3,7 +3,8 @@
 Orders record approved terms. Creating an order does **not** create a
 checkout, reserve funds, charge a provider, issue an invoice or grant access.
 Each new order records one strategy. Initiating collection against a
-backend-created order is an internal integration, not a public HTTP operation.
+backend-created order is an internal integration except for the machine-only
+[prepaid credit operations](credit-operations.md).
 
 ## Backend API
 

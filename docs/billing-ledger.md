@@ -7,7 +7,8 @@ requires a [seller-bound profile](billing-profiles.md) only when posting.
 
 For optional seller-bound money and service balances, use the
 [prepaid lot service](prepaid-lots.md). It distinguishes spendable value from
-the journal projection, which includes expired credits.
+the journal projection, which includes expired credits. For spendable balances
+and customer-safe history use [credit operations](credit-operations.md).
 
 ## Posting
 

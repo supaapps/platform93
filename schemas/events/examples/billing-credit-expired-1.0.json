@@ -1,0 +1,19 @@
+{
+  "specversion": "1.0",
+  "id": "01900000-0000-7000-8000-000000000012",
+  "source": "https://platform93.example",
+  "type": "billing.credit.expired",
+  "contract_source": "platform93",
+  "subject": "ledger/01900000-0000-7000-8000-000000000004",
+  "time": "2026-10-18T10:00:00Z",
+  "application_id": "01900000-0000-7000-8000-000000000002",
+  "schema_version": "1.0",
+  "data": {
+    "entry_id": "01900000-0000-7000-8000-000000000004",
+    "unit": "UNIT_SEAT",
+    "available": "0",
+    "merchant_id": "01900000-0000-7000-8000-000000000005",
+    "subject_type": "user",
+    "subject_id": "01900000-0000-7000-8000-000000000006"
+  }
+}

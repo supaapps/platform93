@@ -19,8 +19,12 @@ type holdExpiryWorker struct {
 }
 
 func (w *holdExpiryWorker) Work(ctx context.Context, _ *river.Job[holdExpiryArgs]) error {
-	_, err := (ledger.Service{App: w.runner.app}).ExpireDue(database.Installation(ctx), 100)
-	return err
+	book := ledger.Service{App: w.runner.app}
+	ctx = database.Installation(ctx)
+	if _, err := book.ExpireDue(ctx, 100); err != nil {
+		return err
+	}
+	return book.NotifyExpiredCredits(ctx, 100)
 }
 
 func holdExpirySchedule() *river.PeriodicJob {

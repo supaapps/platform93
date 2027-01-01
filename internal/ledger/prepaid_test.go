@@ -134,8 +134,10 @@ func TestPrepaidExpiry(t *testing.T) {
 	id := f.move(t, c)
 	hold := f.hold(100)
 	hold.Partition, _ = a.LedgerPartition()
-	f.reject(t, hold, ErrHoldDeadline)
-	f.available(t, a, 500)
+	r := f.apply(t, hold)
+	hold.IdempotencyKey = "another-reservation"
+	toRelease := f.apply(t, hold)
+	f.available(t, a, 300)
 	_, err := f.owner.Exec(t.Context(), `SELECT pg_sleep(GREATEST(0,extract(epoch FROM $1::timestamptz-clock_timestamp())))`, c.ExpiresAt)
 	must(t, err)
 	f.available(t, a, 0)
@@ -145,8 +147,20 @@ func TestPrepaidExpiry(t *testing.T) {
 	if _, err := f.ApplyPrepaid(f.ctx, movement(a, Spend, "1", "too-late")); !errors.Is(err, ErrCapacity) {
 		t.Fatal(err)
 	}
-	f.reject(t, hold, ErrCapacity)
-	f.verify(t, 1)
+	capture := settle(hold, r, 60)
+	result := f.apply(t, capture)
+	f.allocations(t, a, result.ChargeID, Allocation{id, 60})
+	f.apply(t, settle(hold, toRelease, 0))
+	f.available(t, a, 0)
+	for range 2 {
+		must(t, f.NotifyExpiredCredits(f.ctx, 10))
+	}
+	var count int
+	must(t, f.owner.QueryRow(t.Context(), "SELECT count(*) FROM billing_credit_notices").Scan(&count))
+	if count != 2 {
+		t.Fatal(count)
+	}
+	f.verify(t, 6)
 }
 
 func TestPrepaidServiceHold(t *testing.T) {

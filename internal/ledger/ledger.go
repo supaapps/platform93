@@ -133,6 +133,9 @@ func (s Service) post(ctx context.Context, db interface {
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			id, c.ApplicationID, c.MerchantID, c.SubjectType, c.SubjectID, c.Unit, c.Kind, c.From, c.To, c.Amount,
 			optionalID(c.OriginalID), optionalID(c.OrderID), optionalID(c.AttemptID), c.ActorType, c.ActorID, c.Reason, c.ExternalReference, c.IdempotencyKey, event, optionalExpiry(c.prepaidExpiry))
+		if err == nil && (c.Kind == Reservation || c.Kind == Charge) && c.From == "customer" && (strings.HasPrefix(c.Unit, "UNIT_") || strings.HasPrefix(c.Unit, "MONEY_")) {
+			return s.creditNotices(ctx, tx, c.Partition, id, false)
+		}
 		return err
 	})
 	if err != nil {

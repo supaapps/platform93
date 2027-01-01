@@ -20,6 +20,7 @@ type Approval struct {
 	ApplicationID, OrderID, ID, PreviousID uuid.UUID
 	Strategy                               ledger.Strategy
 	ActorType, ActorID                     string
+	credit                                 *creditTrack
 }
 
 type Attempt struct {
@@ -106,6 +107,13 @@ func (r Router) startTx(ctx context.Context, tx pgx.Tx, a Approval, o lockedOrde
 			requested = ""
 		}
 	}
+	if err = a.checkReservation(ctx, tx); err != nil {
+		return result, false, err
+	}
+	if a.credit != nil && a.credit.Action == "release" {
+		_, err = a.credit.post(ctx, tx, r.Book, p.prepaid(), "", a.ID)
+		return result, false, err
+	}
 	d, err := loadDecision(ctx, tx, &p, requested)
 	if err != nil {
 		return result, false, err
@@ -113,13 +121,22 @@ func (r Router) startTx(ctx context.Context, tx pgx.Tx, a Approval, o lockedOrde
 	if d.Strategy != a.Strategy || p.Amount <= 0 {
 		return result, false, ErrChoice
 	}
-	d, err = r.checkCapacity(ctx, tx, p, d)
 	var hold uuid.NullUUID
 	var charge uuid.UUID
-	if err == nil && reserve {
-		hold, err = r.reservePostpaid(ctx, tx, p, a)
-	} else if err == nil && d.Strategy != Direct {
-		charge, err = r.charge(ctx, tx, p, a)
+	if a.credit != nil {
+		// Held funds are no longer available for a new debit. Capture uses
+		// the original allocation; never reselect lots or top up a shortfall.
+		charge, err = a.credit.post(ctx, tx, r.Book, p.prepaid(), p.decimalAmount(), a.ID)
+		if err != nil || a.credit.Action == "reserve" {
+			return result, false, err
+		}
+	} else {
+		d, err = r.checkCapacity(ctx, tx, p, d)
+		if err == nil && reserve {
+			hold, err = r.reservePostpaid(ctx, tx, p, a)
+		} else if err == nil && d.Strategy != Direct {
+			charge, err = r.charge(ctx, tx, p, a)
+		}
 	}
 	switch {
 	case errors.Is(err, ledger.ErrCapacity):
@@ -143,17 +160,20 @@ func (r Router) startTx(ctx context.Context, tx pgx.Tx, a Approval, o lockedOrde
 	return result, false, err
 }
 
+func (p purchase) decimalAmount() string {
+	amount := fmt.Sprintf("%0*d", p.Precision+1, p.Amount)
+	if p.Precision > 0 {
+		i := len(amount) - p.Precision
+		amount = amount[:i] + "." + amount[i:]
+	}
+	return amount
+}
+
 func (r Router) charge(ctx context.Context, tx pgx.Tx, p purchase, a Approval) (uuid.UUID, error) {
 	key := "order:" + a.OrderID.String() + ":" + a.ID.String()
 	switch a.Strategy {
 	case ledger.Prepaid:
-		// The lot API takes a decimal string, never a float.
-		amount := fmt.Sprintf("%0*d", p.Precision+1, p.Amount)
-		if p.Precision > 0 {
-			i := len(amount) - p.Precision
-			amount = amount[:i] + "." + amount[i:]
-		}
-		return r.Book.ApplyPrepaidTx(ctx, tx, ledger.PrepaidCommand{Account: p.prepaid(), Action: ledger.Spend, Amount: amount,
+		return r.Book.ApplyPrepaidTx(ctx, tx, ledger.PrepaidCommand{Account: p.prepaid(), Action: ledger.Spend, Amount: p.decimalAmount(),
 			ActorType: a.ActorType, ActorID: a.ActorID, IdempotencyKey: key, OrderID: a.OrderID, AttemptID: a.ID,
 			Reason: "Prepaid order charge", ExternalReference: a.OrderID.String()})
 	case ledger.Postpaid:
