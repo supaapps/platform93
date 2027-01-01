@@ -2,6 +2,37 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Platform93MachineClient } from "../dist/index.js";
 
+test("machine orders preserve approved amounts, keys and pagination", async () => {
+  const input = {
+    merchant_id: "seller", subject_type: "user", subject_id: "user",
+    currency: "EUR", total_minor: 250,
+    lines: [{ description: "Support", quantity: 2, unit: "hour", unit_amount_minor: 125, currency_exponent: 2, tax_behavior: "inclusive" }],
+  };
+  const fetch = async (inputURL, init = {}) => {
+    const url = new URL(inputURL);
+    if (url.pathname === "/oidc/token") return Response.json({ access_token: "machine-token", expires_in: 300 });
+    assert.equal(init.headers.Authorization, "Bearer machine-token");
+    const path = "/v1/applications/app/billing/orders";
+    if (init.method === "POST") {
+      assert.equal(url.pathname, path);
+      assert.deepEqual(JSON.parse(init.body), input);
+      assert.equal(init.headers["Idempotency-Key"], "order-test");
+      return Response.json({ id: "order" }, { status: 201 });
+    }
+    if (url.pathname === path) {
+      assert.equal(url.searchParams.get("cursor"), "order");
+      assert.equal(url.searchParams.get("limit"), "2");
+      return Response.json({ items: [], next_cursor: null });
+    }
+    assert.equal(url.pathname, path + "/order");
+    return Response.json({ id: "order", total_minor: 250 });
+  };
+  const client = new Platform93MachineClient({ baseUrl: "https://platform93.example", applicationId: "app", clientId: "client", clientSecret: "secret", fetch });
+  const order = await client.createBillingOrder(input, "order-test");
+  assert.equal((await client.getBillingOrder(order.id)).total_minor, 250);
+  assert.deepEqual((await client.listBillingOrders({ cursor: order.id, limit: 2 })).items, []);
+});
+
 test("machine client caches tokens and invalidates after secret rotation", async () => {
   let tokenRequests = 0;
   const fetch = async (input, init = {}) => {

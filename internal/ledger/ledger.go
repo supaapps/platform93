@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -54,6 +55,7 @@ type Command struct {
 	Amount                    int64
 	OrderID, AttemptID        uuid.UUID
 	OriginalID                uuid.UUID
+	prepaidExpiry             time.Time
 }
 
 func (c Command) valid() bool {
@@ -67,6 +69,9 @@ func (c Command) valid() bool {
 		}
 	}
 	switch c.Kind {
+	case prepaidCredit:
+		return strings.HasPrefix(c.IdempotencyKey, "prepaid:") && c.OriginalID == uuid.Nil && c.Amount > 0 && c.To == "customer" &&
+			(c.From == "promotional" || ((c.From == "purchased" || c.From == "adjusted") && c.prepaidExpiry.IsZero()))
 	case Reservation, Charge, Payment:
 		return c.OriginalID == uuid.Nil && c.Amount > 0 && c.From != c.To && accountName.MatchString(c.From) && accountName.MatchString(c.To)
 	case OriginalPaymentRefund, PostpaidWaiver, Reversal:
@@ -124,14 +129,14 @@ func (s Service) post(ctx context.Context, db interface {
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO billing_ledger_entries
  (id,application_id,merchant_id,subject_type,subject_id,unit,kind,from_account,to_account,amount,
- original_id,order_id,attempt_id,actor_type,actor_id,reason,external_reference,idempotency_key,event_id)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+ original_id,order_id,attempt_id,actor_type,actor_id,reason,external_reference,idempotency_key,event_id,prepaid_expires_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			id, c.ApplicationID, c.MerchantID, c.SubjectType, c.SubjectID, c.Unit, c.Kind, c.From, c.To, c.Amount,
-			optionalID(c.OriginalID), optionalID(c.OrderID), optionalID(c.AttemptID), c.ActorType, c.ActorID, c.Reason, c.ExternalReference, c.IdempotencyKey, event)
+			optionalID(c.OriginalID), optionalID(c.OrderID), optionalID(c.AttemptID), c.ActorType, c.ActorID, c.Reason, c.ExternalReference, c.IdempotencyKey, event, optionalExpiry(c.prepaidExpiry))
 		return err
 	})
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, prepaidError(err)
 	}
 	return id, nil
 }
@@ -141,13 +146,14 @@ func (s Service) post(ctx context.Context, db interface {
 func (c Command) replay(ctx context.Context, tx pgx.Tx) (uuid.UUID, error) {
 	var id uuid.UUID
 	var original, order, attempt uuid.NullUUID
+	var expiry *time.Time
 	stored := Command{Partition: c.Partition, IdempotencyKey: c.IdempotencyKey}
 	err := tx.QueryRow(ctx, `SELECT id,kind,actor_type,actor_id,reason,external_reference,
- original_id,order_id,attempt_id,from_account,to_account,amount FROM billing_ledger_entries
+ original_id,order_id,attempt_id,from_account,to_account,amount,prepaid_expires_at FROM billing_ledger_entries
  WHERE application_id=$1 AND merchant_id=$2 AND subject_type=$3 AND subject_id=$4 AND unit=$5 AND idempotency_key=$6`,
 		c.ApplicationID, c.MerchantID, c.SubjectType, c.SubjectID, c.Unit, c.IdempotencyKey).Scan(
 		&id, &stored.Kind, &stored.ActorType, &stored.ActorID, &stored.Reason, &stored.ExternalReference,
-		&original, &order, &attempt, &stored.From, &stored.To, &stored.Amount)
+		&original, &order, &attempt, &stored.From, &stored.To, &stored.Amount, &expiry)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, nil
 	}
@@ -159,6 +165,9 @@ func (c Command) replay(ctx context.Context, tx pgx.Tx) (uuid.UUID, error) {
 		stored.From, stored.To, stored.Amount = "", "", 0
 	} else {
 		stored.OrderID, stored.AttemptID = order.UUID, attempt.UUID
+	}
+	if expiry != nil {
+		stored.prepaidExpiry = expiry.UTC()
 	}
 	if stored != c {
 		return uuid.Nil, ErrConflict

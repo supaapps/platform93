@@ -1,0 +1,183 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/supaapps/platform93/internal/billingorder"
+	"github.com/supaapps/platform93/internal/billingsnapshot"
+	"github.com/supaapps/platform93/internal/generated"
+	"github.com/supaapps/platform93/internal/kernel"
+)
+
+var orderCurrency = regexp.MustCompile("^[A-Z]{3}$")
+
+func orderTerms(app string, in generated.BillingOrderCreate) (billingsnapshot.Obligation, error) {
+	o := billingsnapshot.Obligation{ApplicationID: app, SubjectType: string(in.SubjectType), SubjectID: in.SubjectId.String(), SourceType: "order",
+		Currency: in.Currency, TotalMinor: in.TotalMinor, ExternalReference: in.ExternalReference}
+	if in.MerchantId == uuid.Nil || in.SubjectId == uuid.Nil || (o.SubjectType != "user" && o.SubjectType != "workspace") ||
+		!orderCurrency.MatchString(in.Currency) || in.TotalMinor < 0 || (in.ExternalReference != nil && (strings.TrimSpace(*in.ExternalReference) == "" || len(*in.ExternalReference) > 255)) {
+		return o, billingsnapshot.ErrInvalid
+	}
+	for _, item := range in.Lines {
+		line := billingsnapshot.Line{Unit: item.Unit, Quantity: item.Quantity, Reference: item.Reference, ServiceStart: item.ServiceStart, ServiceEnd: item.ServiceEnd}
+		if item.InvoiceLineReference != nil {
+			if strings.TrimSpace(*item.InvoiceLineReference) == "" {
+				return o, billingsnapshot.ErrInvalid
+			}
+			line.InvoiceLineReference = *item.InvoiceLineReference
+		}
+		if item.ProductId != nil || item.PriceId != nil {
+			if item.ProductId == nil || item.PriceId == nil || item.UnitAmountMinor != nil || item.Description != nil || item.CurrencyExponent != nil || item.TaxBehavior != nil {
+				return o, billingsnapshot.ErrInvalid
+			}
+			line.ProductID = item.ProductId.String()
+			line.PriceID = item.PriceId.String()
+		} else {
+			if item.Description == nil || item.UnitAmountMinor == nil || item.CurrencyExponent == nil || item.TaxBehavior == nil {
+				return o, billingsnapshot.ErrInvalid
+			}
+			line.Description = *item.Description
+			line.Currency = in.Currency
+			line.CurrencyExponent = *item.CurrencyExponent
+			line.UnitAmountMinor = *item.UnitAmountMinor
+			line.TaxBehavior = string(*item.TaxBehavior)
+		}
+		o.Lines = append(o.Lines, line)
+	}
+	return o, nil
+}
+
+func (s *Server) createBillingOrder(w http.ResponseWriter, r *http.Request) {
+	if actor(r).Type != "control_user" && !requireApplicationPermission(w, r, "billing/write") {
+		return
+	}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(key) < 8 || len(key) > 255 {
+		kernel.WriteProblem(w, r, 400, "invalid_idempotency_key", "Provide an Idempotency-Key of 8 to 255 characters.")
+		return
+	}
+	r.Header.Set("Idempotency-Key", key)
+	input := generated.BillingOrderCreate{TotalMinor: -1}
+	if !kernel.DecodeJSON(w, r, &input) {
+		return
+	}
+	app := chi.URLParam(r, "application_id")
+	terms, err := orderTerms(app, input)
+	var body json.RawMessage
+	if err == nil {
+		raw, _ := json.Marshal(input)
+		err = pgx.BeginFunc(r.Context(), s.app.DB, func(tx pgx.Tx) error {
+			order, err := billingorder.Create(r.Context(), tx, billingorder.Command{Terms: terms, MerchantID: input.MerchantId.String(), Key: checkoutRequestKey(r),
+				Hash: kernel.RequestHash(r, raw), Policy: json.RawMessage(`{"strategy":"direct","source":"backend"}`)})
+			if err != nil {
+				return err
+			}
+			return tx.QueryRow(r.Context(), orderSelect+" AND o.id=$2", app, order.ID).Scan(&body)
+		})
+	}
+	switch {
+	case errors.Is(err, billingorder.ErrConflict):
+		kernel.WriteProblem(w, r, 409, "order_conflict", "The key is already associated with a different order.")
+	case errors.Is(err, billingsnapshot.ErrInvalid), errors.Is(err, pgx.ErrNoRows):
+		kernel.WriteProblem(w, r, 422, "invalid_order", "Check the bound seller, subject, lines, currency and total.")
+	case err != nil:
+		kernel.WriteProblem(w, r, 503, "order_unavailable", "The order could not be recorded.")
+	default:
+		kernel.WriteJSON(w, 201, body)
+	}
+}
+
+// Project commercial data explicitly. Never expose the private snapshot,
+// idempotency material, or the provider's raw request/response.
+const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
+ 'id',o.id,'created_at',o.created_at,'snapshot_id',o.snapshot_id,'merchant_id',s.seller->>'merchant_id',
+ 'subject_type',s.subject_type,'subject_id',s.subject_id,'strategy',o.strategy,
+ 'currency',s.currency,'total_minor',s.total_minor,'lines',s.lines,'external_reference',s.external_reference,
+ 'status',CASE WHEN o.settled_attempt_id IS NOT NULL AND o.fulfillment_source_id IS NOT NULL THEN 'completed' ELSE 'open' END,
+ 'settlement_status',CASE WHEN o.settled_attempt_id IS NULL THEN 'pending' ELSE 'settled' END,
+ 'fulfillment_status',CASE WHEN o.fulfillment_source_id IS NULL THEN 'pending' ELSE 'fulfilled' END,
+ 'settled_attempt_id',o.settled_attempt_id,'fulfillment_source_id',o.fulfillment_source_id,
+ 'attempts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'status',a.status,
+ 'payment_ids',ARRAY(SELECT p.id FROM payments p WHERE p.application_id=a.application_id
+ AND p.provider_connection_id=a.provider_connection_id AND (p.checkout_session_id=a.id OR
+ (p.checkout_session_id IS NULL AND a.id=o.settled_attempt_id AND p.provider_payment_id=o.provider_intent_id)) ORDER BY p.id))
+ ORDER BY a.id) FROM checkout_sessions a WHERE a.application_id=o.application_id AND a.order_id=o.id),'[]')))
+ FROM billing_orders o JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
+ WHERE o.application_id=$1`
+
+func (s *Server) readBillingOrders(w http.ResponseWriter, r *http.Request) {
+	if actor(r).Type != "control_user" && !requireApplicationPermission(w, r, "billing/read") {
+		return
+	}
+	ctx := r.Context()
+	app := chi.URLParam(r, "application_id")
+	w.Header().Set("Cache-Control", "no-store")
+	unavailable := func() { kernel.WriteProblem(w, r, 503, "order_unavailable", "Orders could not be read.") }
+	if id := chi.URLParam(r, "order_id"); id != "" {
+		var body json.RawMessage
+		_, err := uuid.Parse(id)
+		if err == nil {
+			err = s.app.DB.QueryRow(ctx, orderSelect+" AND o.id=$2", app, id).Scan(&body)
+		} else {
+			err = pgx.ErrNoRows
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			kernel.WriteProblem(w, r, 404, "order_not_found", "Order not found.")
+			return
+		}
+		if err != nil {
+			unavailable()
+			return
+		}
+		kernel.WriteJSON(w, 200, body)
+		return
+	}
+	limit := 50
+	params := r.URL.Query()
+	if params.Has("limit") {
+		limit, _ = strconv.Atoi(params.Get("limit"))
+	}
+	cursor := params.Get("cursor")
+	if _, err := uuid.Parse(cursor); (cursor != "" && err != nil) || limit < 1 || limit > 100 {
+		kernel.WriteProblem(w, r, 422, "invalid_order_page", "Provide a valid cursor and a limit between 1 and 100.")
+		return
+	}
+	rows, err := s.app.DB.Query(ctx, orderSelect+" AND ($2='' OR o.id<nullif($2,'')::uuid) ORDER BY o.id DESC LIMIT $3", app, cursor, limit+1)
+	if err != nil {
+		unavailable()
+		return
+	}
+	defer rows.Close()
+	items := []json.RawMessage{}
+	var next *string
+	for rows.Next() {
+		var body json.RawMessage
+		if err = rows.Scan(&body); err != nil {
+			unavailable()
+			return
+		}
+		if len(items) == limit {
+			var last struct{ ID string }
+			if json.Unmarshal(items[limit-1], &last) != nil {
+				unavailable()
+				return
+			}
+			next = &last.ID
+			break
+		}
+		items = append(items, body)
+	}
+	if rows.Err() != nil {
+		unavailable()
+		return
+	}
+	kernel.WriteJSON(w, 200, map[string]any{"items": items, "next_cursor": next})
+}

@@ -106,9 +106,9 @@ default together, for example:
 This example **blocks legacy checkout** with 409 `order_routing_required`,
 even if direct is permitted. It does not collect money. Reconcile open,
 pending or unresolved recurring attempts before changing defaults. Historical
-attempts are not converted. Postpaid requires separate active approval; until
-verification is available configuration rejects it with 403
-`postpaid_approval_required`. There is no approval field, automatic fallback,
+attempts are not converted. Postpaid requires [separate business approval](postpaid-policy.md);
+without it account configuration rejects postpaid with 403
+`postpaid_approval_required`. There is no inline approval field, automatic fallback,
 mixed payment or complimentary strategy. Use manual grants for free access.
 
 The generated TypeScript control operations are `listBillingCustomers`,
@@ -118,9 +118,72 @@ User/workspace profile and machine billing reads include optional
 `payment_options`: the account default, `checkout_available` for the legacy
 route and `choices` for explicitly allowed, implemented whole-order routes.
 Currently only direct accounts can route, and only direct can appear in the
-list. No choice is sent to legacy checkout. Prepaid settlement, credit limits,
-order snapshots and explicit alternative attempts belong to the order router,
-not this configuration API.
+list. No choice is sent to legacy checkout. The order router must enforce
+credit limits, reserve capacity and snapshot terms separately.
+
+## Workspace ownership and payment consent
+
+Transferring ownership changes the administrator, not the legal customer.
+Keep the same workspace, billing profile, provider customer mappings, invoices,
+subscriptions and obligations. The existing transfer body and response are
+unchanged; the former owner remains a member by default. Membership is not
+owner authority. Independent member permissions still apply. A workspace
+owner's access to manage billing is not proof of consent to use a payment
+method.
+
+Migration 00027 adds an internal payer generation and review hold to the
+existing tenant-scoped workspace. Every owner change advances the generation,
+including recovery by an administrator and a transfer back to a former owner.
+Ordinary edits do not. This does not create profiles, change balances or
+rewrite historical evidence. Workspace billing profiles and provider customer
+records cannot be reassigned to another subject.
+
+### Different legal customer
+
+An ownership change must not be used to replace a legal customer. An
+administrator who identifies a different customer must flag it **before**
+transfer. Do not infer identity from a display name, email or tax ID edit.
+Use the control API at
+`/v1/control/applications/{application_id}/workspaces/{workspace_id}/billing-review`:
+
+1. GET the current workspace `version` and `review_required` flag.
+2. As an organization or installation owner or admin, PUT a decision such as
+   `{"version":3,"decision":"different_customer","reason":"Customer identity disputed"}`.
+   Use a concise non-sensitive reason. The hold and audit record commit together.
+3. Reload after a conflict. Only if review establishes the **same** customer,
+   PUT `same_customer` with the latest version and reason to clear the hold.
+   A genuinely different customer needs a separate workspace and billing account.
+   There is no operation to move debt, credit, mandates or historical documents.
+
+While held, owner transfer, new workspace checkout and portal creation return
+409 `billing_customer_review_required`. Entering review invalidates prior
+personal authority; clearing it does not restore that authority. A hold does
+not revoke previously issued provider sessions, cancel subscriptions or
+reverse committed payments. Reconcile outstanding operations separately.
+
+### Payment integration boundary
+
+No saved-method storage or provider charging worker is implemented here.
+Use the helpers in `internal/platform/workspace_payment.go` as follows:
+
+- At explicit personal authorization, call `LockWorkspaceAccount` and record
+  its generation, the application/workspace/profile IDs, authenticated payer,
+  permission for automatic use and immutable evidence ID in the same transaction.
+  A verified company mandate is bound to the account, not to an owner; it has
+  no personal payer or generation. Never infer a company mandate from customer type.
+- At each new charge reservation, including automated jobs, authorize the
+  initiating actor independently. Load and lock the actual evidence, checking
+  its validity, revocation, provider binding and permitted usage. Never accept
+  an authority projection from the request or substitute today's generation.
+- Call `RecheckWorkspacePayment` with the target account, trusted evidence
+  and initiating user ID (nil only for unattended use). Reject every error.
+  A customer mismatch requires review; stale personal evidence requires new
+  explicit payer consent, not approval by the successor.
+- Reserve the charge exactly once **in that transaction** before committing.
+  The shared workspace lock serializes with transfer and review. A reservation
+  committed first remains attributable to its original payer. If transfer
+  wins, a stale personal reservation fails. Do not hold database locks during
+  provider I/O or turn a retry into a new reservation.
 
 ## Released client regression
 
@@ -131,7 +194,7 @@ and a non-owner `PLATFORM93_TEST_RUNTIME_URL`, run:
 release=$(mktemp -d)
 npm install --prefix "$release" --ignore-scripts @supaapps/platform93-sdk@0.9.1
 PLATFORM93_RELEASED_SDK="$release/node_modules/@supaapps/platform93-sdk" \
-  go test ./internal/httpapi -count=1 -run 'TestBilling(Identity|Merchant|Customer)' -v
+  go test ./internal/httpapi -count=1 -run 'TestBilling(Identity|Merchant|Customer)|TestWorkspacePayment' -v
 ```
 
 The published client reads and updates an upgraded profile, then checks out
@@ -139,3 +202,6 @@ against the HTTP API with a stubbed payment provider. A separate test enables
 single-subscription enforcement and verifies duplicate checkout is denied.
 The same published checkout call on an opted-in prepaid customer must return
 409 without a provider request, payment, checkout reservation or grant.
+
+The released workspace transfer method is also run unchanged after upgrading
+a seeded database, with a separate denial for a workspace under review.

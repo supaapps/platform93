@@ -11,6 +11,7 @@ test("billing customers separate contact edits, application choice and account p
     permitted_strategies: ["direct"], default_strategy: "direct",
   };
   const writes: unknown[] = [];
+  let approval: Record<string, unknown> = { approved: false, version: 0 };
   const base = "/v1/control/applications/" + app;
   const application = { id: app, name: "Example", organization_id: org, slug: "example", version: 1 };
   await page.route("**/v1/setup/status", r => r.fulfill({ json: { available: false } }));
@@ -23,9 +24,15 @@ test("billing customers separate contact edits, application choice and account p
     const path = new URL(r.request().url()).pathname;
     if (r.request().method() !== "GET") {
       writes.push([path, r.request().postDataJSON()]);
+      if (path.endsWith("/postpaid")) {
+        expect(r.request().method()).toBe("PUT");
+        approval = { ...r.request().postDataJSON(), version: 1 };
+      }
       return r.fulfill({ status: 204 });
     }
+    if (path.endsWith("/postpaid")) return r.fulfill({ json: approval });
     if (path.endsWith("/payment-choices")) return r.fulfill({ json: { version: 0, allowlist: [] } });
+    if (writes.length >= 3) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "01900000-0000-7000-8000-000000000314" }] } });
     return r.fulfill({ json: { items: [customer], next_cursor: null } });
   });
   await page.goto(`/?context=application&organization_id=${org}&application_id=${app}&section=billing&resource=billing%2Fcustomers`);
@@ -52,5 +59,32 @@ test("billing customers separate contact edits, application choice and account p
   await page.getByRole("button", { name: "Save payment options" }).click();
   await expect.poll(() => writes[2]).toEqual([path, {
     version: 3, default_strategy: "prepaid", permitted_strategies: ["direct", "prepaid"],
+  }]);
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await page.getByText("Postpaid billing · Off").click();
+  await page.getByLabel("Currency", { exact: true }).fill("EUR");
+  await chooseSelect(page.locator("form[name=postpaid] .ui-select-trigger"), "monthly");
+  await page.getByLabel("Payment terms (days)").fill("30");
+  await expect(page.getByRole("switch", { name: "Approve unlimited credit" })).not.toBeChecked();
+  await page.getByRole("switch", { name: "Approve unlimited credit" }).check();
+  await expect(page.getByRole("switch", { name: "Suspend overdue accounts" })).not.toBeChecked();
+  await page.getByRole("switch", { name: "Suspend overdue accounts" }).check();
+  await page.getByLabel("Decision reason").fill("Reviewed business");
+  await page.getByRole("button", { name: "Save unlimited approval" }).click();
+  await expect(page.getByLabel("Grace period (days)")).toBeFocused();
+  await page.getByLabel("Grace period (days)").fill("7");
+  await page.getByRole("button", { name: "Save unlimited approval" }).click();
+  await expect.poll(() => writes[3]).toEqual([path + "/postpaid", {
+    version: 0, approved: true, reason: "Reviewed business",
+    terms: { currency: "EUR", invoice_cycle: "monthly", limit_mode: "unlimited", payment_terms_days: 30,
+      suspension_enabled: true, grace_period_days: 7 },
+  }]);
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await page.getByText("Postpaid billing · Approved").click();
+  await page.getByRole("switch", { name: "Revoke approval" }).check();
+  await page.getByLabel("Decision reason").fill("Review ended");
+  await page.getByRole("button", { name: "Confirm revocation" }).click();
+  await expect.poll(() => writes[4]).toEqual([path + "/postpaid", {
+    version: 1, approved: false, reason: "Review ended",
   }]);
 });

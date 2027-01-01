@@ -308,11 +308,19 @@ func (s *Server) transferWorkspaceOwnership(w http.ResponseWriter, r *http.Reque
 	defer rollback(tx, r.Context())
 	applicationID, workspaceID := chi.URLParam(r, "application_id"), chi.URLParam(r, "workspace_id")
 	var previousOwnerID string
-	err = tx.QueryRow(r.Context(), `SELECT owner_user_id FROM workspaces
-WHERE id=$1 AND application_id=$2 AND deleted_at IS NULL FOR UPDATE`, workspaceID, applicationID).Scan(&previousOwnerID)
+	var review bool
+	err = tx.QueryRow(r.Context(), `SELECT owner_user_id,billing_review_required FROM workspaces
+WHERE id=$1 AND application_id=$2 AND deleted_at IS NULL FOR UPDATE`, workspaceID, applicationID).Scan(&previousOwnerID, &review)
 	if err == nil && actor(r).Type == "user" && previousOwnerID != actor(r).ID {
 		kernel.WriteProblem(w, r, http.StatusForbidden, "workspace_owner_required", "Only the current owner can transfer this workspace.")
 		return
+	}
+	if review {
+		customerReviewRequired(w, r)
+		return
+	}
+	if parsed, parseErr := uuid.Parse(request.NewOwnerUserID); parseErr == nil {
+		request.NewOwnerUserID = parsed.String()
 	}
 	var newOwnerActive bool
 	if err == nil {
