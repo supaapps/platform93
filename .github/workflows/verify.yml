@@ -47,7 +47,8 @@ jobs:
       - run: go vet ./...
       - run: psql "$PLATFORM93_DATABASE_URL" -c "CREATE ROLE p93_runtime LOGIN PASSWORD 'runtime'"
       # The HTTP integration package provisions isolated databases across the full migration history.
-      - run: go test -timeout 20m -race -coverprofile=coverage.out -count=1 -p 1 ./...
+      # The timeout covers the whole package, including fresh databases per HTTP fixture.
+      - run: go test -timeout 30m -race -coverprofile=coverage.out -count=1 -p 1 ./...
       - name: Prove PostgreSQL and MinIO integration suites executed
         run: |
           go test -timeout 20m -json -count=1 -p 1 ./internal/httpapi ./internal/objectstorage ./internal/jobs | tee /tmp/integration-tests.json
