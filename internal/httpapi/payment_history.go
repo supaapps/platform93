@@ -157,7 +157,7 @@ const paymentHistorySQL = `SELECT jsonb_build_object(
  WHEN p.status='requires_capture' THEN 'authorized' ELSE p.status END AS state,
  coalesce(s.lines#>>'{0,fulfillment_mode}',CASE WHEN s.lines->0 ? 'credit_balance' THEN 'credit_balance'
  WHEN s.lines#>>'{0,price_id}' IS NULL THEN 'payment_only' ELSE 'entitlement' END) AS mode,
- coalesce(c.status IN ('open','completed') AND public.eligible_entitlement_line(s.lines,c.price_id)
+ coalesce(price.id IS NOT NULL AND c.status IN ('open','completed') AND public.eligible_entitlement_line(s.lines,c.price_id)
  AND s.lines#>>'{0,product_id}'=price.product_id::text,false) AS eligible,
  coalesce(c.status IN ('open','completed') AND o.settled_attempt_id IS NULL
  AND EXISTS(SELECT FROM billing_profiles seller WHERE seller.application_id=s.application_id
@@ -167,9 +167,12 @@ const paymentHistorySQL = `SELECT jsonb_build_object(
  coalesce(p.status='requires_capture' AND p.capturable_minor BETWEEN 1 AND p.authorized_minor AND p.capture_before>now() AND d.id IS NULL
  AND p.captured_minor=0 AND p.amount_received_minor=0 AND p.payment_method_type='card' AND p.amount_minor=p.authorized_minor
  AND s.currency=p.currency AND s.total_minor=p.authorized_minor AND (s.subject_type,s.subject_id)=(c.subject_type,c.subject_id)
- AND price.id IS NOT NULL AND c.manual_intent_id=p.provider_payment_id AND c.order_id=o.id
+ AND c.manual_intent_id=p.provider_payment_id AND c.order_id=o.id
  AND o.purpose='purchase' AND o.strategy='direct' AND o.policy_snapshot->>'capture_method'='manual'
- AND s.source_type='checkout' AND NOT (s.lines->0 ? 'credit_balance')
+ AND ((s.source_type='checkout' AND price.id IS NOT NULL) OR
+ (s.source_type='order' AND c.custom_attempt_id IS NOT NULL AND c.custom_customer_id=p.provider_customer_id
+ AND c.status='completed' AND o.policy_snapshot->>'source'='custom_checkout'))
+ AND NOT (s.lines->0 ? 'credit_balance')
  AND p.provider_customer_id=bc.provider_customer_id AND bc.provider_connection_id=p.provider_connection_id
  AND (bc.subject_type,bc.subject_id)=(s.subject_type,s.subject_id)
  AND EXISTS(SELECT FROM provider_connections pc JOIN applications app ON app.id=p.application_id

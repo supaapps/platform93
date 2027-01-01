@@ -3,13 +3,16 @@
 import { useState, type FormEvent } from "react";
 import type { generated, Platform93Client } from "@supaapps/platform93-sdk";
 import { SelectControl } from "./ui/select";
+import { Toggle } from "./ui/toggle";
 
 type Limits = NonNullable<generated.BillingChoicePolicy["custom_checkout_limits"]>;
 
-export function CustomCheckoutForm({ api, path, customer, limits }: {
+export function CustomCheckoutForm({ api, path, customer, limits, allowExpiry }: {
+  allowExpiry: boolean;
   api: Platform93Client; path: string; customer: generated.BillingCustomer; limits: Limits;
 }) {
   const [count, setCount] = useState(1);
+  const [manual, setManual] = useState(false);
   const [limit, setLimit] = useState(limits[0]!);
   const [result, setResult] = useState<generated.CustomCheckout>();
   const [error, setError] = useState("");
@@ -25,7 +28,12 @@ export function CustomCheckoutForm({ api, path, customer, limits }: {
       merchant_id: customer.merchant_id, subject_type: customer.subject_type, subject_id: customer.subject_id,
       address_id: address.id, address_version: address.version, currency: limit.currency,
       external_reference: get("reference"), reason: get("reason"), total_minor: Number(get("total")),
-      payment_method: get("method") === "sepa_debit" ? "sepa_debit" : "card",
+      payment_method: !manual && get("method") === "sepa_debit" ? "sepa_debit" : "card",
+      ...(manual && {
+        capture_method: "manual" as const,
+        allow_partial_capture: data.has("allow_partial_capture"),
+        agree_to_expiry_capture: data.has("agree_to_expiry_capture"),
+      }),
       success_uri: get("success"), cancel_uri: get("cancel"),
       lines: indexes.map(i => ({
         description: get("description" + i), quantity: Number(get("quantity" + i)), currency: limit.currency,
@@ -52,12 +60,25 @@ export function CustomCheckoutForm({ api, path, customer, limits }: {
         <label><span>Retry key</span><input name="key" required minLength={8} maxLength={255} /></label>
         <label><span>Reason</span><input name="reason" required maxLength={500} /></label>
         <label><span>Currency</span><SelectControl label="Currency" value={limit.currency}
-          onValueChange={v => setLimit(limits.find(l => l.currency === v)!)}>
+          onValueChange={v => { setManual(false); setLimit(limits.find(l => l.currency === v)!); }}>
           {limits.map(l => <option key={l.currency} value={l.currency}>{l.currency}</option>)}
         </SelectControl></label>
-        <label><span>Payment method</span><SelectControl key={limit.currency} name="method" label="Payment method" defaultValue="card">
-          <option value="card">Card</option>{limit.currency === "EUR" && <option value="sepa_debit">SEPA Direct Debit</option>}
+        {limit.allow_manual_capture && <label className="checkbox-field">
+          <Toggle checked={manual} onChange={event => setManual(event.target.checked)} />Authorize card now, capture later
+        </label>}
+        <label><span>Payment method</span><SelectControl key={limit.currency + manual} name="method" label="Payment method" defaultValue="card">
+          <option value="card">Card</option>{!manual && limit.currency === "EUR" && <option value="sepa_debit">SEPA Direct Debit</option>}
         </SelectControl></label>
+        {manual && <fieldset className="full-field detail-form">
+          <legend>Card authorization</legend>
+          <p className="full-field">Unused holds are released before expiry by default. A partial capture releases the remainder and requires tax review.</p>
+          {limit.allow_partial_capture && <label className="checkbox-field">
+            <Toggle name="allow_partial_capture" />Allow one final partial capture
+          </label>}
+          {allowExpiry && <label className="checkbox-field">
+            <Toggle name="agree_to_expiry_capture" />I confirm the payer agreed to full capture before expiry
+          </label>}
+        </fieldset>}
         <label><span>Success URL</span><input name="success" type="url" required /></label>
         <label><span>Cancel URL</span><input name="cancel" type="url" required /></label>
         <p className="full-field">Use minor units. Enter the tax for the whole line, not per unit.</p>

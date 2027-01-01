@@ -278,6 +278,9 @@ class CustomCheckoutLine(TypedDict):
 
 
 class CustomCheckoutCreate(TypedDict):
+    capture_method: NotRequired[Literal["automatic", "manual"]]
+    allow_partial_capture: NotRequired[bool]
+    agree_to_expiry_capture: NotRequired[bool]
     merchant_id: str
     subject_type: Literal["user", "workspace"]
     subject_id: str
@@ -395,6 +398,8 @@ class BillingOrderCreate(_OrderTerms):
 
 
 class BillingOrder(_OrderTerms):
+    tax_recording: NotRequired[Literal["pending", "recorded", "review_required"]]
+    captured_minor: NotRequired[int]
     purpose: NotRequired[Literal["purchase", "recharge"]]
     id: str
     snapshot_id: str

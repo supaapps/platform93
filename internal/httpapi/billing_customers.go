@@ -84,7 +84,8 @@ func (s *Server) billingChoicePolicy(w http.ResponseWriter, r *http.Request) {
 		result := map[string]any{"version": version, "allowlist": list, "default_expiry_action": expiry, "allow_capture_on_expiry": allowCapture}
 		var limits json.RawMessage
 		if err := s.app.DB.QueryRow(r.Context(), `SELECT jsonb_agg(jsonb_build_object(
- 'currency', currency,'minimum_minor',minimum_minor,'maximum_minor',maximum_minor) ORDER BY currency)
+ 'currency', currency,'minimum_minor',minimum_minor,'maximum_minor',maximum_minor,
+ 'allow_manual_capture',allow_manual_capture,'allow_partial_capture',allow_partial_capture) ORDER BY currency)
  FROM custom_checkout_policies WHERE application_id=$1 AND control_user_id=$2`, app, actor(r).ID).Scan(&limits); err != nil {
 			billingUnavailable(w, r)
 			return

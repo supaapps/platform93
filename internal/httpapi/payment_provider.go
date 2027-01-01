@@ -141,7 +141,15 @@ func (op paymentOperation) validateIntent(raw []byte) (map[string]any, error) {
 		}
 	}
 	metadata, ok := obj["metadata"].(map[string]any)
-	if !ok && obj["metadata"] != nil || metadata["platform93_custom_attempt"] != nil {
+	if !ok && obj["metadata"] != nil {
+		return nil, errStripeAssociation
+	}
+	if op.priceID == "" {
+		if metadata["platform93_custom_attempt"] != op.checkout || metadata["platform93_application_id"] != op.app ||
+			metadata["platform93_checkout_id"] != nil || metadata["platform93_saved_attempt"] != nil || obj["invoice"] != nil {
+			return nil, errStripeAssociation
+		}
+	} else if metadata["platform93_custom_attempt"] != nil {
 		return nil, errStripeAssociation
 	}
 	for k, v := range map[string]string{

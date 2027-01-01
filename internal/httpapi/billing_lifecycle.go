@@ -181,7 +181,7 @@ func (s *Server) getCheckoutSession(w http.ResponseWriter, r *http.Request) {
 	var createdAt, updatedAt time.Time
 	err := s.app.DB.QueryRow(r.Context(), `SELECT id,subject_type,subject_id,price_id,provider_connection_id,provider_session_id,
 status,payment_methods,policy_snapshot,success_uri,cancel_uri,checkout_uri,external_reference,created_at,updated_at FROM checkout_sessions
-WHERE id=$1 AND application_id=$2 AND saved_method_id IS NULL AND ((subject_type='user' AND subject_id=$3) OR
+WHERE id=$1 AND application_id=$2 AND saved_method_id IS NULL AND price_id IS NOT NULL AND ((subject_type='user' AND subject_id=$3) OR
 (subject_type='workspace' AND workspace_accessible_to_user(application_id,subject_id,$3)))`,
 		chi.URLParam(r, "session_id"), chi.URLParam(r, "application_id"), actor(r).ID).
 		Scan(&id, &subjectType, &subjectID, &priceID, &providerID, &providerSessionID, &status, &paymentMethods, &policy,

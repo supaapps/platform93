@@ -49,6 +49,7 @@ AND (provider_session_id=$3 OR id::text=$4) ORDER BY (provider_session_id=$3) DE
 	err = tx.QueryRow(ctx, `WITH changed AS (
 UPDATE checkout_sessions c SET status=$1,provider_session_id=COALESCE(NULLIF($2,''),provider_session_id),updated_at=now()
 WHERE c.id=$3 AND c.application_id=$4 AND c.provider_connection_id=$5 AND c.saved_method_id IS NULL
+AND c.price_id IS NOT NULL
 AND (c.order_id IS NULL OR c.provider_session_id IS NULL OR c.provider_session_id=NULLIF($2,'') OR $2='')
 AND (c.status<>'completed' OR $1='completed')
 RETURNING c.application_id,c.order_id,c.subject_type,c.subject_id,c.price_id,c.external_reference)
@@ -327,6 +328,13 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	if err != nil || skip {
 		return err
 	}
+	customCard, err := resolveCustomCard(ctx, tx, applicationID, connectionID, checkoutID, object)
+	if err != nil {
+		return err
+	}
+	if customCard != nil {
+		checkoutID = customCard
+	}
 	authorization, stale, err := s.readAuthorization(ctx, tx, applicationID, connectionID, checkoutID, object)
 	if err == nil && stale && (object["status"] == "requires_payment_method" || object["status"] == "requires_action") {
 		return s.cardAttention(ctx, tx, applicationID, connectionID, object)
@@ -406,7 +414,9 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
  WHERE application_id=$1 AND id=$2`, applicationID, paymentID, a.snapshot, a.authorized, a.capturable, a.captured, a.deadline, a.reference, ctx.Value(stripeObservationTime{}))
 		err = authorizationWriteError(err)
 	}
-	if err == nil && metadataString(object, "platform93_custom_attempt") != "" {
+	if err == nil && customCard != nil {
+		err = recordCustomCard(ctx, tx, applicationID, *checkoutID, object)
+	} else if err == nil && metadataString(object, "platform93_custom_attempt") != "" {
 		if checkoutID != nil || invoiceID != nil {
 			return errStripeAssociation
 		}
@@ -423,7 +433,7 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 		if err == nil && saved {
 			err = s.fulfillCatalog(ctx, tx, applicationID, connectionID, *checkoutID, providerPaymentID)
 		}
-		if err == nil && authorization != nil {
+		if err == nil && authorization != nil && customCard == nil {
 			err = s.fulfillCapturedCard(ctx, tx, applicationID, connectionID, *checkoutID, providerPaymentID)
 		}
 	}

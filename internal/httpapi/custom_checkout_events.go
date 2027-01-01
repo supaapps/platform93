@@ -21,22 +21,23 @@ func stripeCustomFailed(s *Server, ctx context.Context, tx pgx.Tx, app, connecti
 // return nor a completed but unpaid session proves collection.
 func (s *Server) observeCustom(ctx context.Context, tx pgx.Tx, app, connection string, obj map[string]any, session, failed bool) error {
 	attempt, err := uuid.Parse(metadataString(obj, "platform93_custom_attempt"))
-	if err != nil || metadataString(obj, "platform93_application_id") != app || metadataString(obj, "platform93_checkout_id") != "" {
+	if err != nil || metadataString(obj, "platform93_application_id") != app || metadataString(obj, "platform93_checkout_id") != "" ||
+		metadataString(obj, "platform93_saved_attempt") != "" {
 		return errStripeAssociation
 	}
 	var order uuid.UUID
 	var providerSession, calculation, currency, sealed, intent string
 	var total int64
-	var paid, recorded bool
+	var paid, recorded, manual bool
 	var c customStripe
 	err = tx.QueryRow(ctx, `SELECT x.order_id,x.session_id,x.calculation_id,coalesce(x.intent_id,''),x.paid,x.tax_transaction_id IS NOT NULL,
- s.total_minor,s.currency,pc.secret_ciphertext,pc.api_version
+ s.total_minor,s.currency,pc.secret_ciphertext,pc.api_version,o.policy_snapshot @> '{"capture_method":"manual"}'
  FROM custom_checkouts x
  JOIN billing_orders o ON o.application_id=x.application_id AND o.id=x.order_id
  JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
  JOIN provider_connections pc ON pc.id=x.provider_connection_id
  WHERE x.application_id=$1 AND x.attempt_id=$2 AND x.provider_connection_id=$3 AND x.session_id IS NOT NULL
- FOR UPDATE OF x`, app, attempt, connection).Scan(&order, &providerSession, &calculation, &intent, &paid, &recorded, &total, &currency, &sealed, &c.version)
+ FOR UPDATE OF x`, app, attempt, connection).Scan(&order, &providerSession, &calculation, &intent, &paid, &recorded, &total, &currency, &sealed, &c.version, &manual)
 	if err != nil {
 		return err
 	}
@@ -48,6 +49,9 @@ func (s *Server) observeCustom(ctx context.Context, tx pgx.Tx, app, connection s
 		if id != providerSession || stringValue(obj["mode"]) != "payment" || obj["amount_total"] != float64(total) {
 			return errStripeAssociation
 		}
+		if manual {
+			return customCardSession(ctx, tx, app, order, attempt, obj, failed)
+		}
 		if failed {
 			if paid || recorded {
 				return nil
@@ -57,7 +61,7 @@ func (s *Server) observeCustom(ctx context.Context, tx pgx.Tx, app, connection s
 		id = stripeObjectID(obj["payment_intent"])
 		paid = paid || stringValue(obj["payment_status"]) == "paid"
 	} else {
-		if obj["amount"] != float64(total) || (obj["status"] == "succeeded" && obj["amount_received"] != float64(total)) {
+		if manual || obj["amount"] != float64(total) || (obj["status"] == "succeeded" && obj["amount_received"] != float64(total)) {
 			return errStripeAssociation
 		}
 	}

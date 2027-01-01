@@ -27,8 +27,16 @@ var (
 	errCustomTax      = errors.New("approved tax or location changed")
 )
 
+func customManual(in generated.CustomCheckoutCreate) bool {
+	return in.CaptureMethod != nil && *in.CaptureMethod == "manual"
+}
+
 func customTerms(app string, in generated.CustomCheckoutCreate) (billingsnapshot.Obligation, error) {
 	o := billingsnapshot.Obligation{ApplicationID: app, SourceType: "order", SubjectType: string(in.SubjectType), SubjectID: in.SubjectId.String(), Currency: string(in.Currency), TotalMinor: in.TotalMinor, ExternalReference: &in.ExternalReference}
+	if customManual(in) && in.PaymentMethod != "card" || !customManual(in) &&
+		(in.CaptureMethod != nil && *in.CaptureMethod != "automatic" || in.AllowPartialCapture != nil && *in.AllowPartialCapture || in.AgreeToExpiryCapture != nil && *in.AgreeToExpiryCapture) {
+		return o, billingsnapshot.ErrInvalid
+	}
 	if in.SubjectId == uuid.Nil || in.MerchantId == uuid.Nil || in.AddressId == uuid.Nil || in.AddressVersion < 1 ||
 		(in.SubjectType != "user" && in.SubjectType != "workspace") || (in.PaymentMethod != "card" && !(in.PaymentMethod == "sepa_debit" && in.Currency == "EUR")) ||
 		strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 || strings.TrimSpace(in.ExternalReference) != in.ExternalReference || in.ExternalReference == "" || len(in.ExternalReference) > 255 ||
@@ -52,23 +60,55 @@ func customTerms(app string, in generated.CustomCheckoutCreate) (billingsnapshot
 
 // Require both an exact token grant and a live, explicit grant. Wildcards and
 // ordinary billing administration never authorize arbitrary charges.
-func customPolicy(ctx context.Context, tx pgx.Tx, a kernel.Actor, terms billingsnapshot.Obligation) (string, error) {
+func customPolicy(ctx context.Context, tx pgx.Tx, a kernel.Actor, terms billingsnapshot.Obligation, in generated.CustomCheckoutCreate) (string, json.RawMessage, error) {
 	var provider string
-	err := tx.QueryRow(ctx, `SELECT p.provider_connection_id FROM custom_checkout_policies p
+	var minimum int64
+	partial := in.AllowPartialCapture != nil && *in.AllowPartialCapture
+	if customManual(in) && a.DelegatedBy != "" {
+		return "", nil, errCustomDenied
+	}
+	err := tx.QueryRow(ctx, `SELECT p.provider_connection_id,p.minimum_minor FROM custom_checkout_policies p
  JOIN provider_connections c ON c.application_id=p.application_id AND c.id=p.provider_connection_id
  WHERE p.application_id=$1 AND p.currency=$2 AND $3 BETWEEN p.minimum_minor AND p.maximum_minor
  AND c.provider='stripe' AND c.status='active'
+ AND (NOT $7 OR (p.allow_manual_capture AND c.webhook_secret_ciphertext IS NOT NULL))
+ AND (NOT $8 OR p.allow_partial_capture)
  AND (($4='control_user' AND p.control_user_id=$5) OR ($4='client' AND EXISTS(
  SELECT FROM clients cl JOIN role_assignments ra ON ra.application_id=cl.application_id AND ra.client_id=cl.id
  JOIN roles ro ON ro.application_id=ra.application_id AND ro.id=ra.role_id
  WHERE cl.application_id=$1 AND cl.id=$5 AND cl.disabled_at IS NULL AND ro.scope='application'
  AND 'billing:payments:charge_custom_amount'=ANY(ro.permissions)
  AND 'client_credentials'=ANY(cl.allowed_grants) AND $6=ANY(cl.allowed_scopes) FOR SHARE OF cl,ra,ro)))
- FOR SHARE OF p,c`, terms.ApplicationID, terms.Currency, terms.TotalMinor, a.Type, a.ID, "/applications/"+terms.ApplicationID+"/"+customCharge).Scan(&provider)
+ FOR SHARE OF p,c`, terms.ApplicationID, terms.Currency, terms.TotalMinor, a.Type, a.ID, "/applications/"+terms.ApplicationID+"/"+customCharge,
+		customManual(in), partial).Scan(&provider, &minimum)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errCustomDenied
+		return "", nil, errCustomDenied
 	}
-	return provider, err
+	if err != nil || !customManual(in) {
+		return provider, json.RawMessage(`{"source":"custom_checkout"}`), err
+	}
+	// A catalog default must never supply agreement for an approved quote.
+	action := "release"
+	if in.AgreeToExpiryCapture != nil && *in.AgreeToExpiryCapture {
+		action = "capture"
+	}
+	decision, err := billingorder.ResolveCaptureTx(ctx, tx, terms.ApplicationID, billingorder.CaptureTerms{
+		Mode: "one_time", AmountMinor: terms.TotalMinor, PaymentMethods: []string{string(in.PaymentMethod)},
+		Policy: billingorder.CapturePolicy{CaptureMethod: "manual", AllowPartialCapture: partial, ExpiryAction: action},
+	})
+	if errors.Is(err, billingorder.ErrCapturePolicy) {
+		return "", nil, errCustomDenied
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	raw, err := json.Marshal(struct {
+		billingorder.CaptureDecision
+		Source  string `json:"source"`
+		Minimum int64  `json:"minimum_capture_minor"`
+		Agreed  bool   `json:"expiry_capture_agreed"`
+	}{decision, "custom_checkout", minimum, decision.ExpiryAction == "capture"})
+	return provider, raw, err
 }
 
 func (s *Server) createCustomCheckout(w http.ResponseWriter, r *http.Request) {
@@ -96,11 +136,11 @@ func (s *Server) createCustomCheckout(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(in)
 	var order billingorder.Result
 	err = pgx.BeginFunc(ctx, s.app.DB, func(tx pgx.Tx) error {
-		provider, e := customPolicy(ctx, tx, a, terms)
+		provider, policy, e := customPolicy(ctx, tx, a, terms, in)
 		if e != nil {
 			return e
 		}
-		order, e = billingorder.Create(ctx, tx, billingorder.Command{Terms: terms, MerchantID: in.MerchantId.String(), Key: "custom:" + checkoutRequestKey(r), Hash: kernel.RequestHash(r, raw), Router: s.orderRouter(), Policy: json.RawMessage(`{"source":"custom_checkout"}`)})
+		order, e = billingorder.Create(ctx, tx, billingorder.Command{Terms: terms, MerchantID: in.MerchantId.String(), Key: "custom:" + checkoutRequestKey(r), Hash: kernel.RequestHash(r, raw), Router: s.orderRouter(), Policy: policy})
 		if e != nil || order.Replay {
 			return e
 		}

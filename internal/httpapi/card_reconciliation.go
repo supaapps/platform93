@@ -26,14 +26,20 @@ func RunCardReconciliation(ctx context.Context, app *platform.App) error {
 		var tenant, checkout string
 		err := app.DB.QueryRow(ctx, `WITH due AS (
  SELECT c.id,c.application_id FROM checkout_sessions c
- JOIN prices price ON price.application_id=c.application_id AND price.id=c.price_id AND price.capture_method='manual'
+ LEFT JOIN prices price ON price.application_id=c.application_id AND price.id=c.price_id AND price.capture_method='manual'
  LEFT JOIN payments p ON p.application_id=c.application_id AND p.checkout_session_id=c.id AND p.authorization_snapshot_id IS NOT NULL
  WHERE c.policy_snapshot->>'capture_method'='manual' AND c.card_check_after<=clock_timestamp()
+ AND (price.id IS NOT NULL OR c.custom_attempt_id IS NOT NULL)
  AND NOT EXISTS(SELECT FROM payments ended WHERE ended.application_id=c.application_id AND ended.checkout_session_id=c.id
  AND ended.provider_connection_id=c.provider_connection_id AND ended.provider_payment_id=c.manual_intent_id
  AND ended.status='canceled' AND ended.authorization_snapshot_id IS NULL)
  AND (p.id IS NOT NULL OR c.status IN ('open','completed')) AND (c.provider_session_id IS NOT NULL OR c.manual_intent_id IS NOT NULL)
- AND (p.id IS NULL OR p.status='requires_capture' OR (p.status IN ('succeeded','canceled') AND NOT EXISTS(
+ AND (p.id IS NULL OR p.status='requires_capture' OR
+ (p.status='succeeded' AND p.captured_minor=p.authorized_minor AND c.custom_attempt_id IS NOT NULL AND EXISTS(
+ SELECT FROM custom_checkouts x JOIN payment_lifecycle l ON l.application_id=x.application_id AND l.payment_id=p.id
+ WHERE x.application_id=c.application_id AND x.attempt_id=c.id AND x.paid AND x.tax_transaction_id IS NULL
+ AND l.event_type='payment.captured' AND l.created_at>clock_timestamp()-interval '20 hours'))
+ OR (p.status IN ('succeeded','canceled') AND NOT EXISTS(
  SELECT FROM payment_lifecycle l WHERE l.application_id=p.application_id AND l.payment_id=p.id
  AND l.event_type IN ('payment.captured','payment.authorization_released','payment.authorization_expired'))))
  ORDER BY c.card_check_after,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
@@ -70,17 +76,19 @@ func (s *Server) reconcileCheckout(ctx context.Context, app, checkout string) er
  pc.id,pc.secret_ciphertext,pc.api_version,coalesce(b.provider_customer_id,''),s.currency,s.total_minor,
  coalesce(pay.id::text,''),coalesce(pay.status,''),pay.capture_before,coalesce(pay.capturable_minor,0),
  coalesce(o.policy_snapshot->>'expiry_action','release'),c.expiry_capture_actor IS NOT NULL AND o.policy_snapshot @> '{"expiry_capture_agreed":true}',coalesce(d.actor_type,''),
- s.subject_type,s.subject_id,price.product_id,c.price_id
+ s.subject_type,s.subject_id,coalesce(price.product_id::text,''),coalesce(c.price_id::text,'')
  FROM checkout_sessions c JOIN applications a ON a.id=c.application_id AND a.deleted_at IS NULL
- JOIN prices price ON price.application_id=c.application_id AND price.id=c.price_id AND price.capture_method='manual'
+ LEFT JOIN prices price ON price.application_id=c.application_id AND price.id=c.price_id AND price.capture_method='manual'
  JOIN provider_connections pc ON pc.id=c.provider_connection_id AND pc.provider='stripe' AND pc.status='active'
  AND (pc.application_id=c.application_id OR (pc.application_id IS NULL AND pc.inheritable AND (pc.organization_id IS NULL OR pc.organization_id=a.organization_id)))
  JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id AND o.strategy='direct'
  AND o.purpose='purchase' AND o.policy_snapshot=c.policy_snapshot AND o.policy_snapshot->>'capture_method'='manual'
  JOIN billing_snapshots s ON s.application_id=c.application_id AND s.id=o.snapshot_id
- AND s.source_type='checkout' AND NOT (s.lines->0 ? 'credit_balance')
+ AND ((s.source_type='checkout' AND price.id IS NOT NULL) OR (s.source_type='order' AND c.custom_attempt_id IS NOT NULL))
+ AND NOT (s.lines->0 ? 'credit_balance')
  AND (s.subject_type,s.subject_id)=(c.subject_type,c.subject_id)
  LEFT JOIN billing_customers b ON b.application_id=c.application_id AND b.provider_connection_id=pc.id
+ AND (c.custom_customer_id IS NULL OR c.custom_customer_id=b.provider_customer_id)
  AND (b.subject_type,b.subject_id)=(s.subject_type,s.subject_id)
  LEFT JOIN payments pay ON pay.application_id=c.application_id AND pay.checkout_session_id=c.id
  AND pay.provider_connection_id=pc.id AND pay.provider_payment_id=c.manual_intent_id AND pay.authorization_snapshot_id=s.id
@@ -154,6 +162,9 @@ func (s *Server) pollCard(ctx context.Context, p cardPoll) (string, bool, error)
 	}
 	if p.intent == "" {
 		return s.pollOpenSession(ctx, p, string(secret))
+	}
+	if p.priceID == "" && p.status == "succeeded" {
+		return "tax_recorded", false, s.recordCustomCardTax(ctx, p, string(secret))
 	}
 	if !paymentIntentID.MatchString(p.intent) || p.customer == "" {
 		return "invalid_association", true, nil
@@ -290,6 +301,12 @@ func (s *Server) pollOpenSession(ctx context.Context, p cardPoll, secret string)
 	if customer := stripeObjectID(obj["customer"]); customer != "" && p.customer != "" && customer != p.customer {
 		return "", true, errStripeAssociation
 	}
+	if p.priceID == "" && (p.customer == "" || stripeObjectID(obj["customer"]) != p.customer ||
+		metadataString(obj, "platform93_custom_attempt") != p.checkout || metadataString(obj, "platform93_application_id") != p.app ||
+		metadataString(obj, "platform93_checkout_id") != "" || obj["mode"] != "payment" || obj["amount_total"] != float64(p.initial) ||
+		normalizedCurrency(obj["currency"]) != p.currency) {
+		return "", true, errStripeAssociation
+	}
 	if obj["status"] == "complete" {
 		id := stripeObjectID(obj["payment_intent"])
 		if !paymentIntentID.MatchString(id) || p.intent != "" && p.intent != id {
@@ -321,6 +338,10 @@ func (s *Server) pollOpenSession(ctx context.Context, p cardPoll, secret string)
 	if obj["status"] != "complete" && obj["status"] != "expired" {
 		return "ambiguous_session", true, nil
 	}
-	obj["metadata"] = map[string]any{"platform93_checkout_id": p.checkout}
+	if p.priceID != "" {
+		obj["metadata"] = map[string]any{"platform93_checkout_id": p.checkout}
+	} else if metadataString(obj, "platform93_custom_attempt") != p.checkout || metadataString(obj, "platform93_application_id") != p.app {
+		return "", true, errStripeAssociation
+	}
 	return "checkout_observed", false, s.normalizeStripeCheckout(ctx, p.app, p.connection, obj, obj["status"] == "complete")
 }

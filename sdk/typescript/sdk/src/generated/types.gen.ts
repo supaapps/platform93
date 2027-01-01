@@ -1552,6 +1552,18 @@ export type CustomCheckoutCreate = {
     success_uri: string;
     cancel_uri: string;
     payment_method: 'card' | 'sepa_debit';
+    /**
+     * Immediate by default. Manual requires an enabled custom card policy and never grants access.
+     */
+    capture_method?: 'automatic' | 'manual';
+    /**
+     * Permit one final partial collection on an eligible manual order. Defaults to false.
+     */
+    allow_partial_capture?: boolean;
+    /**
+     * Attest the payer explicitly agreed to full collection before expiry. Requires manual capture and application permission. Otherwise release.
+     */
+    agree_to_expiry_capture?: boolean;
     lines: Array<CustomCheckoutLine>;
 };
 
@@ -1652,6 +1664,14 @@ export type BillingOrder = {
     subject_id: Uuid;
     currency: string;
     total_minor: number;
+    /**
+     * Actual collection for a manual custom order. Lines remain the original approval, not a prorated allocation.
+     */
+    captured_minor?: number;
+    /**
+     * Manual custom capture only. Partial collection requires separate tax review.
+     */
+    tax_recording?: 'pending' | 'recorded' | 'review_required';
     external_reference?: string;
     id: Uuid;
     snapshot_id: Uuid;
@@ -2010,6 +2030,8 @@ export type BillingChoicePolicy = {
         currency: 'EUR' | 'USD' | 'GBP' | 'CHF';
         minimum_minor: number;
         maximum_minor: number;
+        allow_manual_capture?: boolean;
+        allow_partial_capture?: boolean;
     }>;
     version: number;
     /**

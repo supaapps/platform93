@@ -15243,6 +15243,16 @@ components:
         success_uri: {type: string, format: uri}
         cancel_uri: {type: string, format: uri}
         payment_method: {type: string, enum: [card, sepa_debit]}
+        capture_method:
+          type: string
+          enum: [automatic, manual]
+          description: Immediate by default. Manual requires an enabled custom card policy and never grants access.
+        allow_partial_capture:
+          type: boolean
+          description: Permit one final partial collection on an eligible manual order. Defaults to false.
+        agree_to_expiry_capture:
+          type: boolean
+          description: Attest the payer explicitly agreed to full collection before expiry. Requires manual capture and application permission. Otherwise release.
         lines: {type: array, minItems: 1, maxItems: 99, items: {$ref: '#/components/schemas/CustomCheckoutLine'}}
     CustomCheckoutLine:
       type: object
@@ -15354,6 +15364,15 @@ components:
         subject_id: {$ref: '#/components/schemas/UUID'}
         currency: {type: string, pattern: '^[A-Z]{3}$'}
         total_minor: {type: integer, format: int64, minimum: 0}
+        captured_minor:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Actual collection for a manual custom order. Lines remain the original approval, not a prorated allocation.
+        tax_recording:
+          type: string
+          enum: [pending, recorded, review_required]
+          description: Manual custom capture only. Partial collection requires separate tax review.
         external_reference: {type: string, minLength: 1, maxLength: 255}
         id: {$ref: '#/components/schemas/UUID'}
         snapshot_id: {$ref: '#/components/schemas/UUID'}
@@ -15994,6 +16013,8 @@ components:
               currency: {type: string, enum: [EUR, USD, GBP, CHF]}
               minimum_minor: {type: integer, format: int64}
               maximum_minor: {type: integer, format: int64}
+              allow_manual_capture: {type: boolean}
+              allow_partial_capture: {type: boolean}
         version: {type: integer, format: int64, minimum: 0}
         allowlist:
           description: Empty disables customer choice. Does not change any account default.

@@ -66,7 +66,7 @@ export function BillingCustomers({ applicationID, api, onPayment }: { applicatio
       <CatalogCharges key={"catalog:" + base + customerPath(customer)} customer={customer} api={api} path={base + "/catalog-charges"} />
       {policy?.custom_checkout_limits?.length && customer.default_strategy === "direct" && customer.address?.id && customer.merchant_id
         ? <CustomCheckoutForm key={"checkout:" + base + customerPath(customer)} customer={customer} limits={policy.custom_checkout_limits}
-          api={api} path={base + "/custom-checkouts"} /> : null}
+          allowExpiry={policy.allow_capture_on_expiry === true} api={api} path={base + "/custom-checkouts"} /> : null}
       <PaymentHistory key={customerPath(customer)} base={base} api={api} subject={customer} onInspect={onPayment} />
     </> : <>
       {policy && <details>

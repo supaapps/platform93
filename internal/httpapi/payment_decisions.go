@@ -11,18 +11,22 @@ import (
 
 var paymentIntentID = regexp.MustCompile("^pi_[a-zA-Z0-9_]+$")
 
-type holdChecks struct{ ready, partial, eligible bool }
+type holdChecks struct {
+	ready, partial, eligible bool
+	minimum                  int64
+}
 
 func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *holdChecks) error {
 	err := tx.QueryRow(ctx, `SELECT p.provider_connection_id,p.provider_payment_id,p.provider_customer_id,
  p.authorization_snapshot_id,c.id,p.currency,p.authorized_minor,p.capturable_minor,pc.secret_ciphertext,pc.api_version,
- c.subject_type,c.subject_id,price.product_id,c.price_id,
+ c.subject_type,c.subject_id,coalesce(price.product_id::text,''),coalesce(c.price_id::text,''),
  coalesce(p.status='requires_capture' AND p.captured_minor=0 AND p.amount_received_minor=0
  AND ($3='release' OR o.settled_attempt_id IS NULL)
  AND p.capture_before>clock_timestamp() AND p.capturable_minor BETWEEN 1 AND p.authorized_minor,false),
  coalesce((o.policy_snapshot->>'allow_partial_capture')::boolean,false),
- coalesce(c.status IN ('open','completed') AND public.eligible_entitlement_line(s.lines,c.price_id)
- AND s.lines#>>'{0,product_id}'=price.product_id::text,false)
+ coalesce(c.price_id IS NOT NULL AND c.status IN ('open','completed') AND public.eligible_entitlement_line(s.lines,c.price_id)
+ AND s.lines#>>'{0,product_id}'=price.product_id::text,false),
+ CASE WHEN c.custom_attempt_id IS NOT NULL THEN (o.policy_snapshot->>'minimum_capture_minor')::bigint ELSE 1 END
  FROM payments p
  JOIN applications app ON app.id=p.application_id AND app.deleted_at IS NULL
  JOIN provider_connections pc ON pc.id=p.provider_connection_id AND pc.provider='stripe' AND pc.status='active'
@@ -30,11 +34,14 @@ func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *hol
  AND (pc.organization_id IS NULL OR pc.organization_id=app.organization_id)))
  JOIN checkout_sessions c ON c.application_id=p.application_id AND c.id=p.checkout_session_id
  AND c.provider_connection_id=pc.id AND c.manual_intent_id=p.provider_payment_id
- JOIN prices price ON price.application_id=c.application_id AND price.id=c.price_id AND price.capture_method='manual'
+ LEFT JOIN prices price ON price.application_id=c.application_id AND price.id=c.price_id AND price.capture_method='manual'
  JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id AND o.strategy='direct'
  AND o.purpose='purchase' AND o.snapshot_id=p.authorization_snapshot_id AND o.policy_snapshot->>'capture_method'='manual'
  JOIN billing_snapshots s ON s.application_id=p.application_id AND s.id=o.snapshot_id
- AND s.source_type='checkout' AND NOT (s.lines->0 ? 'credit_balance')
+ AND ((s.source_type='checkout' AND price.id IS NOT NULL) OR
+ (s.source_type='order' AND c.custom_attempt_id IS NOT NULL AND c.custom_customer_id=p.provider_customer_id
+ AND c.status='completed' AND o.policy_snapshot->>'source'='custom_checkout'))
+ AND NOT (s.lines->0 ? 'credit_balance')
  AND ($3='release' OR EXISTS(SELECT FROM billing_profiles profile WHERE profile.application_id=s.application_id
  AND profile.id=s.profile_id AND profile.merchant_id=(s.seller->>'merchant_id')::uuid))
  AND ($3='release' OR NOT EXISTS(SELECT FROM jsonb_array_elements(s.lines) item WHERE item ? 'credit_balance' OR item->>'fulfillment_mode'='credit_balance'))
@@ -47,7 +54,7 @@ func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *hol
  OR (c.subject_type='workspace' AND EXISTS(SELECT FROM workspaces WHERE application_id=$1 AND id=c.subject_id
  AND deleted_at IS NULL AND NOT billing_review_required))) FOR UPDATE OF c,p`, op.app, op.payment, op.action).Scan(
 		&op.connection, &op.intent, &op.customer, &op.snapshot, &op.checkout, &op.currency, &op.initial, &op.available, &op.cipher, &op.version,
-		&op.subjectType, &op.subjectID, &op.productID, &op.priceID, &checks.ready, &checks.partial, &checks.eligible)
+		&op.subjectType, &op.subjectID, &op.productID, &op.priceID, &checks.ready, &checks.partial, &checks.eligible, &checks.minimum)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errHoldMissing
 	}
@@ -95,7 +102,7 @@ func (op *paymentOperation) reserve(ctx context.Context, tx pgx.Tx, a kernel.Act
 		if in.Amount != 0 {
 			op.amount = int64(in.Amount)
 		}
-		if op.amount > op.available || op.amount < op.initial && !checks.partial {
+		if op.amount < checks.minimum || op.amount > op.available || op.amount < op.initial && !checks.partial {
 			return errDecisionConflict
 		}
 	}

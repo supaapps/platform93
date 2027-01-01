@@ -180,6 +180,7 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  'id',o.id,'created_at',o.created_at,'snapshot_id',o.snapshot_id,'merchant_id',s.seller->>'merchant_id',
  'subject_type',s.subject_type,'subject_id',s.subject_id,'strategy',coalesce(route.strategy,o.strategy),'purpose',o.purpose,
  'currency',s.currency,'total_minor',s.total_minor,'lines',s.lines,'external_reference',s.external_reference,
+ 'captured_minor',custom_card.captured_minor,'tax_recording',custom_card.tax_recording,
  'status',CASE WHEN (o.settled_attempt_id IS NOT NULL OR route.status='charged') AND (o.fulfillment_source_id IS NOT NULL OR decision.collection_only) THEN 'completed' ELSE 'open' END,
  'settlement_status',CASE WHEN o.settled_attempt_id IS NOT NULL OR route.status='charged' THEN 'settled' ELSE 'pending' END,
  'fulfillment_status',CASE WHEN o.fulfillment_source_id IS NOT NULL THEN 'fulfilled' WHEN decision.collection_only THEN 'not_required' ELSE 'pending' END,
@@ -206,6 +207,16 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
      AND e.kind='reservation' AND e.from_account='customer' AND h.status<>'captured'
  ) a),'[]')))
  FROM billing_orders o JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
+ LEFT JOIN LATERAL (
+   SELECT p.captured_minor,CASE WHEN p.status='succeeded' THEN CASE
+     WHEN x.tax_transaction_id IS NOT NULL THEN 'recorded'
+     WHEN p.captured_minor<>p.authorized_minor OR l.created_at<=clock_timestamp()-interval '20 hours' THEN 'review_required'
+     ELSE 'pending' END END tax_recording
+   FROM custom_checkouts x JOIN payments p ON p.application_id=x.application_id AND p.checkout_session_id=x.attempt_id
+    AND p.provider_connection_id=x.provider_connection_id AND p.provider_payment_id=x.intent_id
+   LEFT JOIN payment_lifecycle l ON l.application_id=p.application_id AND l.payment_id=p.id AND l.event_type='payment.captured'
+   WHERE x.application_id=o.application_id AND x.order_id=o.id AND p.authorization_snapshot_id=s.id
+ ) custom_card ON true
  CROSS JOIN LATERAL (SELECT
    o.policy_snapshot->>'source'='custom_checkout'
    OR NOT EXISTS(SELECT FROM jsonb_array_elements(s.lines) item WHERE item->>'fulfillment_mode' IS DISTINCT FROM 'payment_only')

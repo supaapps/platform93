@@ -36,6 +36,8 @@ test("custom checkout sends an approved order, not a catalog checkout", async ()
   };
   const client = new Platform93MachineClient({ baseUrl: "https://platform93.example", applicationId: "app", clientId: "client", clientSecret: "fixture", fetch });
   assert.equal((await client.createCustomCheckout(input, "custom-order")).order_id, "order");
+  Object.assign(input, { capture_method: "manual", allow_partial_capture: true, agree_to_expiry_capture: false });
+  assert.equal((await client.createCustomCheckout(input, "custom-order")).order_id, "order");
 });
 
 test("card payments search, read and send final decisions with stable keys", async () => {

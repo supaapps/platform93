@@ -151,6 +151,8 @@ class ResourceTests(unittest.TestCase):
         with httpx.Client(transport=httpx.MockTransport(transport)) as http:
             machine = MachineClient(base_url=ISSUER, application_id=APP, client_id="machine", client_secret="fixture", client=http)
             self.assertEqual(machine.create_custom_checkout(order, "custom-order")["order_id"], ID)
+            order.update(capture_method="manual", allow_partial_capture=True, agree_to_expiry_capture=False)
+            self.assertEqual(machine.create_custom_checkout(order, "custom-order")["order_id"], ID)
 
     def test_catalog_charge(self):
         def transport(request):
