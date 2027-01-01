@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platform93.dev/schemas/events/billing-invoice-overdue/1.0",
+  "title": "Invoice overdue",
+  "type": "object",
+  "required": [
+    "invoice_id",
+    "stage"
+  ],
+  "properties": {
+    "invoice_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "stage": {
+      "type": "string",
+      "enum": [
+        "reminder",
+        "restricted",
+        "restored"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "invoice_id": "01900000-0000-7000-8000-000000000004",
+      "stage": "reminder"
+    }
+  ]
+}

@@ -41,8 +41,8 @@ Read it before each write. Approval or replacement requires complete terms:
   and no amount. It is an audited decision, never a default.
 - Suspension defaults to disabled. To enable it, supply
   `"suspension_enabled":true` and `grace_period_days` (0 to 365). Zero means
-  no grace. Omit grace when disabled. This policy does not execute suspensions,
-  issue invoices, provide consumer financing, or apply fees or interest.
+  no grace. Omit grace when disabled. The policy does not issue invoices,
+  provide consumer financing, or apply fees or interest.
 - Revoke with the current version, for example
   `{"version":1,"approved":false,"reason":"Review ended"}`. Last terms remain
   visible but inactive. Revoke before changing a business to an individual.
@@ -95,6 +95,37 @@ invoiced principal from receivable to invoiced, never add it to both; reduce
 invoiced as payments clear. Disable readiness when invoicing cannot be
 confirmed. Missing readiness fails closed. When suspension is enabled, new
 spend and capture stop at the earliest unpaid due time plus grace.
+
+### Overdue access
+
+Apply migration 00045 and refresh runtime grants. Matched invoices with
+settlement lines contribute directly to the check. For older encrypted
+imports, load their settlement status to initialize those lines before
+enabling enforcement. Use the adapter timestamp for obligations outside
+this projection; a stale adapter timestamp can independently block spending.
+
+An open invoice becomes overdue at midnight UTC after its inclusive due date.
+Grace is measured in 24-hour days from that instant, not from a reminder,
+payment or retry. Missing due dates, review documents and closed lines do
+not restrict access. With suspension enabled, both limited and unlimited
+accounts stop new postpaid spend and capture at the cutoff. No card or
+alternate strategy is tried. The check is per seller, profile and currency.
+
+User and service entitlement reads omit only system grants sourced from
+the affected outstanding order lines. Manual grants, independent purchases
+and the admin grant journal are unchanged. Settlement, credit or waiver
+restores each cleared line immediately, subject to normal expiry and
+revocation. Other overdue invoices can still block new spend. A reversal
+reopens the original deadline.
+
+The policy GET includes `exposure` when terms exist. Amounts are decimal
+strings in minor units of the policy currency. Total is reserved (excluding
+expired holds), uninvoiced and invoiced principal. Remaining capacity is
+clamped to zero and omitted for unlimited credit; it is not authorization.
+Gross overdue is shown separately, not added to principal. `restricted`
+reports overdue enforcement, not approval or adapter readiness.
+
+### Order operations
 
 Machine clients with `billing/write` call
 `POST /v1/applications/{application_id}/billing/orders/{order_id}/postpaid`

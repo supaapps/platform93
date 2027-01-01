@@ -81,6 +81,7 @@ func (r *Runner) RunWorker(ctx context.Context) error {
 	river.AddWorker(workers, &billingReconciliationWorker{runner: r})
 	river.AddWorker(workers, &holdExpiryWorker{runner: r})
 	river.AddWorker(workers, &cardReconciliationWorker{runner: r})
+	river.AddWorker(workers, &overdueWorker{runner: r})
 	river.AddWorker(workers, &storageSweepWorker{runner: r})
 	river.AddWorker(workers, &lifecycleSweepWorker{runner: r})
 	river.AddWorker(workers, &appleRevocationWorker{runner: r})
@@ -98,6 +99,7 @@ func (r *Runner) RunWorker(ctx context.Context) error {
 				// must not suppress the next poll.
 				return cardReconciliationArgs{}, nil
 			}, &river.PeriodicJobOpts{ID: "platform93-card-reconciliation", RunOnStart: true}),
+			overdueSchedule(),
 			river.NewPeriodicJob(river.PeriodicInterval(time.Second), func() (river.JobArgs, *river.InsertOpts) {
 				return deliverySweepArgs{}, nil
 			}, &river.PeriodicJobOpts{ID: "platform93-delivery-sweep", RunOnStart: true}),

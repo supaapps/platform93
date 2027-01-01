@@ -18527,6 +18527,48 @@ components:
           type: boolean
         terms:
           $ref: '#/components/schemas/PostpaidTerms'
+        exposure:
+          type: object
+          additionalProperties: false
+          description: >-
+            Current policy currency, decimal minor-unit strings. Gross overdue is informational, not added to exposure. Remaining capacity is omitted for
+            unlimited credit.
+          required:
+            - reserved_minor
+            - uninvoiced_minor
+            - invoiced_minor
+            - total_minor
+            - overdue_minor
+            - restricted
+          properties:
+            reserved_minor:
+              type: string
+              pattern: ^[0-9]+$
+            uninvoiced_minor:
+              type: string
+              pattern: ^[0-9]+$
+            invoiced_minor:
+              type: string
+              pattern: ^[0-9]+$
+            total_minor:
+              type: string
+              pattern: ^[0-9]+$
+            overdue_minor:
+              type: string
+              pattern: ^[0-9]+$
+            remaining_minor:
+              type: string
+              pattern: ^[0-9]+$
+              description: Available capacity floored at zero. Omitted for an approved unlimited account.
+            oldest_overdue_at:
+              type: string
+              format: date-time
+            grace_ends_at:
+              type: string
+              format: date-time
+            restricted:
+              type: boolean
+              description: Whether an overdue restriction is active. This does not imply approval for new spending when false.
     PostpaidPolicyUpdate:
       type: object
       additionalProperties: false

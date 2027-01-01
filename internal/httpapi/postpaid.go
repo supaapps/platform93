@@ -59,6 +59,9 @@ func (s *Server) postpaidPolicy(w http.ResponseWriter, r *http.Request) {
  ($2='workspace' AND EXISTS(SELECT FROM workspaces WHERE application_id=$1 AND id=p.subject_id AND deleted_at IS NULL)))`
 	if write {
 		query += " FOR UPDATE"
+	} else {
+		// Read policy and exposure under the same profile lock as writers.
+		query += " FOR SHARE"
 	}
 	err = tx.QueryRow(ctx, query, app, kind, subject).Scan(&profile, &business)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -75,7 +78,19 @@ func (s *Server) postpaidPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !write {
-		kernel.WriteJSON(w, 200, before)
+		if before.Terms == nil {
+			kernel.WriteJSON(w, 200, before)
+			return
+		}
+		exposure, err := postpaid.LoadExposure(ctx, tx, app, profile)
+		if err != nil {
+			billingUnavailable(w, r)
+			return
+		}
+		kernel.WriteJSON(w, 200, struct {
+			postpaid.Policy
+			Exposure postpaid.Exposure `json:"exposure"`
+		}{before, exposure})
 		return
 	}
 	if before.Version != *in.Version || !*in.Approved && !before.Approved {

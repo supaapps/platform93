@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,7 +294,7 @@ func TestFulfillmentMigration(t *testing.T) {
  AND NOT public.eligible_entitlement_line('[{"quantity":1,"mode":"one_time","product_id":"product","price_id":"00000000-0000-0000-0000-000000000001","credit_balance":{}}]',
  '00000000-0000-0000-0000-000000000001')`)
 	productControl(b, "POST", "", map[string]any{"key": "service", "name": "Service", "fulfillment_mode": "payment_only"}, 201)
-	if err = goose.Down(db, "."); err == nil {
+	if err = goose.DownTo(db, ".", 43); err == nil || !strings.Contains(err.Error(), "cannot discard frozen fulfillment terms") {
 		t.Fatal("discarded product mode")
 	}
 }

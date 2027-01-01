@@ -1850,6 +1850,26 @@ export type PostpaidPolicy = {
     version: number;
     approved: boolean;
     terms?: PostpaidTerms;
+    /**
+     * Current policy currency, decimal minor-unit strings. Gross overdue is informational, not added to exposure. Remaining capacity is omitted for unlimited credit.
+     */
+    exposure?: {
+        reserved_minor: string;
+        uninvoiced_minor: string;
+        invoiced_minor: string;
+        total_minor: string;
+        overdue_minor: string;
+        /**
+         * Available capacity floored at zero. Omitted for an approved unlimited account.
+         */
+        remaining_minor?: string;
+        oldest_overdue_at?: string;
+        grace_ends_at?: string;
+        /**
+         * Whether an overdue restriction is active. This does not imply approval for new spending when false.
+         */
+        restricted: boolean;
+    };
 };
 
 /**
