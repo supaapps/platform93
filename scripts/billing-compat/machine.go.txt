@@ -1,0 +1,45 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/supaapps/platform93/sdk/go/client"
+	"github.com/supaapps/platform93/sdk/go/webhooks"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func main() {
+	var f struct{ URL, App, Client, User, Event string }
+	check(json.Unmarshal([]byte(os.Getenv("FIXTURE")), &f))
+	ctx := context.Background()
+	c := client.Client{BaseURL: f.URL, ApplicationID: f.App, ClientID: f.Client, ClientSecret: "fixture-secret", Scopes: strings.Fields(os.Getenv("SCOPES"))}
+	b, err := c.SubjectBilling(ctx, "user", f.User)
+	check(err)
+	if b.BillingProfile == nil || b.BillingProfile.SubjectID != f.User || len(b.Subscriptions) != 1 || b.Subscriptions[0].Status != "trialing" || b.Subscriptions[0].TrialEnd == nil || !b.Subscriptions[0].TrialEnd.After(time.Now()) {
+		panic("billing")
+	}
+	grants, err := c.SubjectEntitlements(ctx, "user", f.User)
+	check(err)
+	if len(grants.Items) != 2 || grants.Items[0].StartsAt.IsZero() {
+		panic("grants")
+	}
+	event, err := webhooks.VerifyAndDecode([]byte(f.Event), os.Getenv("SIGNATURE"), "fixture", time.Now(), time.Minute)
+	check(err)
+	if !event.SupportsKnownVersion() || event.Type != "entitlement.granted" || event.Time.IsZero() {
+		panic("event")
+	}
+	if webhooks.Verify([]byte(f.Event+" "), os.Getenv("SIGNATURE"), "fixture", time.Now(), time.Minute) == nil {
+		panic("tampered event")
+	}
+	fmt.Println("PASS", os.Getenv("LABEL"), "Go machine billing, grants and signed event")
+}
