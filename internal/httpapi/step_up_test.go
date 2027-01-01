@@ -349,6 +349,28 @@ func TestStepUpHeldRemoval(t *testing.T) {
 	}
 }
 
+func TestStepUpBeforeEmailAvailability(t *testing.T) {
+	f := newStepFixture(t)
+	f.exec(`UPDATE applications SET step_up_rules='{"me.email.start":{"strength":"mfa","max_age_seconds":30}}' WHERE id=$1`, f.application)
+	var email string
+	if err := f.app.DB.QueryRow(t.Context(), "SELECT email FROM users WHERE id=$1", f.user).Scan(&email); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/me/email-change/start"
+	for _, address := range []string{email, "unused@example.test"} {
+		f.expect(f.request("POST", path, map[string]any{"email": address}, f.userToken), 403)
+	}
+	body := map[string]any{"email": email}
+	raw, _ := json.Marshal(body)
+	op := stepInput()
+	op.Action, op.Target = "me.email.start", f.user
+	op.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
+	proof := f.totp(f.start(op), 200)
+	for range 2 {
+		f.expect(f.request("POST", path, body, f.userToken, "Step-Up-Assertion", proof, "Idempotency-Key", op.ID), 409)
+	}
+}
+
 func TestStepUpSelf(t *testing.T) {
 	f := newStepFixture(t)
 	path := "/me/mfa/recovery-codes/regenerate"
