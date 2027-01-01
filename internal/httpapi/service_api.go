@@ -78,10 +78,8 @@ func (s *Server) serviceSubjectBilling(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "billing_subject_not_found", "The billing subject was not found.")
 		return
 	}
-	var name string
-	var email, taxID *string
-	var version int64
-	if err := s.app.DB.QueryRow(r.Context(), `SELECT name,email,tax_id,version FROM billing_profiles WHERE id=$1`, profileID).Scan(&name, &email, &taxID, &version); err != nil {
+	profile, err := s.readBillingProfile(r.Context(), applicationID, profileID)
+	if err != nil {
 		kernel.WriteProblem(w, r, 503, "billing_unavailable", "Billing profile could not be loaded.")
 		return
 	}
@@ -110,5 +108,5 @@ FROM subscriptions WHERE application_id=$1 AND subject_type=$2 AND subject_id=$3
 		kernel.WriteProblem(w, r, 503, "billing_unavailable", "Subscriptions could not be loaded.")
 		return
 	}
-	kernel.WriteJSON(w, 200, map[string]any{"subject_type": subjectType, "subject_id": subjectID, "billing_profile": map[string]any{"id": profileID, "name": name, "email": email, "tax_id": taxID, "version": version, "subject_type": subjectType, "subject_id": subjectID}, "subscriptions": subscriptions})
+	kernel.WriteJSON(w, 200, map[string]any{"subject_type": subjectType, "subject_id": subjectID, "billing_profile": profile, "subscriptions": subscriptions})
 }
