@@ -63,6 +63,10 @@ Only collect missing seller or address data for features that need it.
 
 ## Admin customer management
 
+New Stripe customers no longer receive the `platform93_tax_id` metadata
+key. Tax identifiers stay in the billing database. Existing provider metadata
+is not removed; integrations should not depend on that key.
+
 **Billing > Customers** and the following control API require an organization
 or installation owner or admin. A machine billing scope, workspace ownership
 or application-user session is not control authority. Paths here are relative

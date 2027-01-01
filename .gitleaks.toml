@@ -10,6 +10,8 @@ condition = "AND"
 paths = ['''^internal/generated/openapi\.gen\.go$''']
 regexTarget = "secret"
 regexes = [
+  '''^jpSorVaPZ10SM9S\+23zDkw3KZdToepMhjmp4kKOqmF5zbTv\+/rme4jXixSb2KLkl5Col7bSGp30aVF3K$''',
+  '''^eImifZSY/MvbJVmUR/4AE8BRClM\+hw\+QInD7p7lYVpArWCyVWKpvY0190peHh599TWSGOpKVEzNAMr4i$''',
   '''^VS3WtMIJ3VlS2mRaBIIGnfUhV7D1phh45IfcpIF3V862FLvrBZx709XD0L79RSB1RLjUnoLAoxxPKh04$''',
   '''^yDG4fArMIMwK6NnFudYc6jfrqs/MFfomNELzDPLVnPGNb8JzcIb0Gn60O4HMrze85id5cvS3p3979uSb$''',
   '''^dFSo9p0RAipQLOtpQwq0THNqQIFAsRiZcWHIBG4SHQSXwHfoA9a6lnrkiWAShJpagRAGg4TqkOAGw9ff$''',
