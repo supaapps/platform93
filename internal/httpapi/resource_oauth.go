@@ -346,7 +346,7 @@ func (s *Server) resourceConnectionLive(r *http.Request, connectionID, appID, re
 	if _, err = s.resourceClientDatabaseID(r.Context(), &resource, clientID); err != nil {
 		return OAuthConnection{}, OAuthResource{}, false
 	}
-	return connection, resource, true
+	return connection, resource, assured(r.Context(), s.app.DB, appID, userID, "", sessionID)
 }
 
 func setResourceScopes(request fosite.Requester, scopes []string) {
@@ -493,6 +493,12 @@ func (s *Server) authorizeResource(w http.ResponseWriter, r *http.Request, provi
 		fail(fosite.ErrLoginRequired)
 		return
 	}
+	for _, workspace := range workspaces {
+		if !assured(txContext, tx, resource.ApplicationID.String(), current.ID, workspace, current.SessionID) {
+			fail(fosite.ErrLoginRequired)
+			return
+		}
+	}
 	connectionID := kernel.NewID().String()
 	_, err = tx.Exec(txContext, `INSERT INTO oauth_connections(id,application_id,resource_id,resource_version,user_id,client_id,session_id,capabilities,personal_access,workspace_ids,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, connectionID, resource.ApplicationID, resource.ID, resource.Version, current.ID, request.GetClient().GetID(), current.SessionID, capabilities, personal, workspaces, expiresAt)
 	if err == nil {
@@ -512,6 +518,9 @@ func (s *Server) authorizeResource(w http.ResponseWriter, r *http.Request, provi
 	request.GrantAudience(resource.URI)
 	session.AccessClaims.Extra = map[string]any{"application_id": resource.ApplicationID, "actor_type": "user", "token_kind": "resource_access", "sid": current.SessionID, "client_id": request.GetClient().GetID(), "connection_id": connectionID, "roles": emptyRoleClaims(), "scope": strings.Join(granted, " "), "amr": amr}
 	session.IDClaims.Extra = map[string]any{"application_id": resource.ApplicationID, "actor_type": "user", "sid": current.SessionID, "roles": emptyRoleClaims()}
+	session.AccessClaims.Extra["auth_time"] = authenticatedAt.Unix()
+	session.AccessClaims.Extra["acr"] = achieved(amr)
+	session.IDClaims.AuthenticationContextClassReference = achieved(amr)
 	session.IDClaims.AuthTime = authenticatedAt
 	session.IDClaims.AuthenticationMethodsReferences = amr
 	request.SetSession(session)
@@ -598,7 +607,7 @@ func (s *Server) prepareResourceToken(r *http.Request, request fosite.AccessRequ
 			allowed := capability.Context == "personal" && connection.PersonalAccess && s.resourceUserMay(r, resource.ApplicationID.String(), session.Subject, "", capability.Permissions)
 			if capability.Context == "workspace" {
 				for _, workspace := range connection.WorkspaceIDs {
-					if s.resourceUserMay(r, resource.ApplicationID.String(), session.Subject, workspace.String(), capability.Permissions) {
+					if assured(r.Context(), s.tokenQueryer(r.Context()), resource.ApplicationID.String(), session.Subject, workspace.String(), sessionID) && s.resourceUserMay(r, resource.ApplicationID.String(), session.Subject, workspace.String(), capability.Permissions) {
 						allowed = true
 						break
 					}
@@ -668,6 +677,10 @@ func (s *Server) checkResourceAccess(w http.ResponseWriter, r *http.Request) {
 	workspaceID := ""
 	if input.WorkspaceID != nil {
 		workspaceID = *input.WorkspaceID
+		if !assured(r.Context(), s.app.DB, appID, claims.Subject, workspaceID, claims.SessionID) {
+			deny("authentication_required")
+			return
+		}
 		if parsed, e := uuid.Parse(workspaceID); e != nil || parsed.String() != workspaceID || !containsWorkspaceID(connection.WorkspaceIDs, parsed) {
 			deny("workspace_not_granted")
 			return

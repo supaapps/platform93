@@ -44,6 +44,8 @@ type Claims struct {
 	EmailVerified bool           `json:"email_verified,omitempty"`
 	IsOrgVerified bool           `json:"is_org_verified,omitempty"`
 	CustomClaims  map[string]any `json:"custom_claims,omitempty"`
+	AuthTime      float64        `json:"auth_time,omitempty"`
+	ACR           string         `json:"acr,omitempty"`
 	AMR           []string       `json:"amr,omitempty"`
 	Actor         *Actor         `json:"act,omitempty"`
 }

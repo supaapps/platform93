@@ -230,6 +230,10 @@ AND d.exchanged_at IS NULL AND d.revoked_at IS NULL AND d.expires_at>now() AND u
 			return
 		}
 	}
+	if !assured(r.Context(), tx, applicationID.String(), userID, selectedWorkspace, "") {
+		stepUp(w, r)
+		return
+	}
 	livePermissions := s.permissionsForWorkspace(r, applicationID, userID, selectedWorkspace)
 	for _, delegatedPermission := range permissions {
 		allowed := false

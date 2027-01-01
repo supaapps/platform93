@@ -54,7 +54,14 @@ func (s *Server) beginWebAuthnRegistration(w http.ResponseWriter, r *http.Reques
 		kernel.WriteProblem(w, r, http.StatusNotFound, "account_unavailable", "The account is unavailable.")
 		return
 	}
-	options, session, err := wa.BeginRegistration(user)
+	if s.passkeysEnabled(r) {
+		wa.Config.AuthenticatorSelection.ResidentKey = protocol.ResidentKeyRequirementRequired
+	}
+	var exclude []protocol.CredentialDescriptor
+	for _, c := range user.credentials {
+		exclude = append(exclude, c.Descriptor())
+	}
+	options, session, err := wa.BeginRegistration(user, webauthnlib.WithExclusions(exclude))
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusInternalServerError, "webauthn_registration_failed", "WebAuthn registration options could not be created.")
 		return
@@ -64,9 +71,9 @@ func (s *Server) beginWebAuthnRegistration(w http.ResponseWriter, r *http.Reques
 	ciphertext, err := s.app.Vault.Encrypt(encoded, "webauthn-ceremony:"+ceremonyID.String())
 	if err == nil {
 		_, err = s.app.DB.Exec(r.Context(), `INSERT INTO webauthn_ceremonies
-(id,application_id,user_id,user_session_id,intent,origin,label,session_ciphertext,expires_at)
-VALUES ($1,$2,$3,$4,'register',$5,$6,$7,$8)`, ceremonyID, chi.URLParam(r, "application_id"), actor(r).ID,
-			actor(r).SessionID, origin, truncate(strings.TrimSpace(request.Label), 120), ciphertext, session.Expires)
+(id,application_id,user_id,user_session_id,mfa_challenge_id,intent,origin,label,session_ciphertext,expires_at)
+VALUES ($1,$2,$3,CASE WHEN $9::uuid IS NULL THEN $4::uuid END,$9,'register',$5,$6,$7,$8)`, ceremonyID, chi.URLParam(r, "application_id"), actor(r).ID,
+			actor(r).SessionID, origin, truncate(strings.TrimSpace(request.Label), 120), ciphertext, session.Expires, enrollmentID(r))
 	}
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusInternalServerError, "webauthn_registration_failed", "The WebAuthn ceremony could not be stored.")
@@ -91,9 +98,9 @@ func (s *Server) finishWebAuthnRegistration(w http.ResponseWriter, r *http.Reque
 	defer rollback(tx, r.Context())
 	var ciphertext, origin, label string
 	err = tx.QueryRow(r.Context(), `SELECT session_ciphertext,origin,label FROM webauthn_ceremonies
-WHERE id=$1 AND application_id=$2 AND user_id=$3 AND user_session_id=$4 AND intent='register'
+WHERE id=$1 AND application_id=$2 AND user_id=$3 AND COALESCE(user_session_id,mfa_challenge_id)=$4 AND intent='register' AND (user_session_id IS NULL)=$5
 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, request.CeremonyID, chi.URLParam(r, "application_id"), actor(r).ID,
-		actor(r).SessionID).Scan(&ciphertext, &origin, &label)
+		actor(r).SessionID, enrollmentID(r) != nil).Scan(&ciphertext, &origin, &label)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_webauthn_ceremony", "The WebAuthn ceremony is invalid or expired.")
 		return
@@ -116,6 +123,10 @@ AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, request.CeremonyID, ch
 	credential, err := wa.CreateCredential(user, session, parsed)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "webauthn_verification_failed", "The WebAuthn registration response could not be verified.")
+		return
+	}
+	if !lockFactors(r, tx) {
+		stepUp(w, r)
 		return
 	}
 	methodID := kernel.NewID()
@@ -155,7 +166,7 @@ func (s *Server) beginWebAuthnAuthentication(w http.ResponseWriter, r *http.Requ
 	}
 	var userID string
 	err := s.app.DB.QueryRow(r.Context(), `SELECT user_id FROM mfa_login_challenges
-WHERE id=$1 AND application_id=$2 AND consumed_at IS NULL AND expires_at>now() AND attempts<8`,
+WHERE id=$1 AND application_id=$2 AND consumed_at IS NULL AND expires_at>now() AND attempts<8 AND NOT enrollment_only`,
 		request.ChallengeID, chi.URLParam(r, "application_id")).Scan(&userID)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_mfa_challenge", "The MFA challenge is invalid or expired.")
@@ -212,7 +223,7 @@ func (s *Server) finishWebAuthnAuthentication(w http.ResponseWriter, r *http.Req
 	err = tx.QueryRow(r.Context(), `SELECT c.session_ciphertext,c.origin,c.user_id,c.mfa_challenge_id,m.primary_amr,m.authentication_epoch
 FROM webauthn_ceremonies c JOIN mfa_login_challenges m ON m.id=c.mfa_challenge_id
 WHERE c.id=$1 AND c.application_id=$2 AND c.intent='authenticate' AND c.consumed_at IS NULL AND c.expires_at>now()
-AND m.consumed_at IS NULL AND m.expires_at>now() AND m.attempts<8 FOR UPDATE OF c,m`, request.CeremonyID,
+AND NOT m.enrollment_only AND m.application_id=c.application_id AND m.user_id=c.user_id AND m.consumed_at IS NULL AND m.expires_at>now() AND m.attempts<8 FOR UPDATE OF c,m`, request.CeremonyID,
 		chi.URLParam(r, "application_id")).Scan(&ciphertext, &origin, &userID, &challengeID, &primaryAMR, &epoch)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusUnauthorized, "invalid_webauthn_ceremony", "The WebAuthn ceremony is invalid or expired.")
@@ -259,7 +270,7 @@ WHERE id=$2 AND application_id=$3 AND user_id=$4 AND status='active'`, credentia
 		kernel.WriteProblem(w, r, http.StatusInternalServerError, "webauthn_authentication_failed", "The WebAuthn authentication could not be committed.")
 		return
 	}
-	s.issueSession(w, withAuthenticationEpoch(r, epoch), userID, append(primaryAMR, "webauthn"))
+	s.finishProof(w, withAuthenticationEpoch(r, epoch), userID, append(primaryAMR, "webauthn"))
 }
 
 func (s *Server) webAuthnForOrigin(r *http.Request, requested string) (*webauthnlib.WebAuthn, string, error) {
@@ -289,6 +300,7 @@ WHERE application_id=$1 AND hostname=$2 AND verified_at IS NOT NULL)`, chi.URLPa
 		return nil, "", &webAuthnOriginError{"The application is unavailable."}
 	}
 	wa, err := webauthnlib.New(&webauthnlib.Config{RPID: parsed.Hostname(), RPDisplayName: applicationName, RPOrigins: []string{origin},
+		Timeouts:               webauthnlib.TimeoutsConfig{Login: webauthnlib.TimeoutConfig{Enforce: true}, Registration: webauthnlib.TimeoutConfig{Enforce: true}},
 		AuthenticatorSelection: protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementPreferred, UserVerification: protocol.VerificationRequired}})
 	return wa, origin, err
 }
