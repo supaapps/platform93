@@ -95,6 +95,10 @@ invoiced principal from receivable to invoiced, never add it to both; reduce
 invoiced as payments clear. Disable readiness when invoicing cannot be
 confirmed. Missing readiness fails closed. When suspension is enabled, new
 spend and capture stop at the earliest unpaid due time plus grace.
+For an inclusive calendar due date, pass midnight UTC at the start of
+the following day, not the start of the due date. Revoking approval
+blocks new spending independently of the adapter timestamp; it does not
+clear restrictions attached to existing unpaid invoice lines.
 
 ### Overdue access
 

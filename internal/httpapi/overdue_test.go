@@ -289,6 +289,25 @@ func TestOverduePublishedSDK(t *testing.T) {
 	check(1)
 }
 
+func TestOverdueReadinessRestriction(t *testing.T) {
+	f, _ := invoiceFixture(t)
+	due := time.Now().UTC().Add(-72 * time.Hour)
+	f.readiness(true, &due)
+	if got := f.breakdown(); got["restricted"] != false || got["grace_ends_at"] != nil {
+		t.Fatal("disabled suspension", got)
+	}
+	f.spend(f.p, 1, postpaid.InvoiceReady, nil)
+	f.overdueTerms(3, 1, false)
+	if got := f.breakdown(); got["restricted"] != true || got["grace_ends_at"] == nil {
+		t.Fatal("active suspension", got)
+	}
+	f.spend(f.p, 1, postpaid.InvoiceReady, postpaid.ErrEligibility)
+	f.customerAdmin("PUT", f.path+"/postpaid", map[string]any{"version": 4, "approved": false, "reason": "Review ended"}, 204)
+	if got := f.breakdown(); got["restricted"] != false || got["grace_ends_at"] != nil {
+		t.Fatal("revoked approval with no overdue lines", got)
+	}
+}
+
 func TestOverdueGrace(t *testing.T) {
 	f, r := invoiceFixture(t)
 	doc := invoiceBody(r, 0, "grace")

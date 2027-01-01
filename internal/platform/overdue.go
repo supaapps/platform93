@@ -14,7 +14,7 @@ import (
 func (a *App) SweepOverdue(ctx context.Context, limit int) (int, error) {
 	count := 0
 	for range limit {
-		var changed bool
+		var found, changed bool
 		err := pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
 			var app, invoice uuid.UUID
 			err := tx.QueryRow(ctx, `SELECT q.application_id,q.invoice_id FROM pending_overdue_notices q
@@ -27,13 +27,16 @@ func (a *App) SweepOverdue(ctx context.Context, limit int) (int, error) {
 			if err != nil {
 				return err
 			}
+			found = true
 			changed, err = a.dispatchOverdue(ctx, tx, app, invoice)
 			return err
 		})
-		if err != nil || !changed {
+		if err != nil || !found {
 			return count, err
 		}
-		count++
+		if changed {
+			count++
+		}
 	}
 	return count, nil
 }

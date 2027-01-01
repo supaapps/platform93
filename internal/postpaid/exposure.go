@@ -52,7 +52,8 @@ func LoadExposure(ctx context.Context, tx pgx.Tx, app, profile uuid.UUID) (Expos
  SELECT coalesce(sum(open_minor),0) AS overdue,min(overdue_at) AS oldest,min(grace_ends_at) AS ends
  FROM postpaid_overdue_lines l WHERE l.application_id=x.application_id AND l.profile_id=x.profile_id
  AND l.merchant_id=x.merchant_id AND l.currency=x.currency) d
- CROSS JOIN LATERAL (SELECT least(d.ends,r.oldest_unpaid_due_at+p.grace_period_days*interval '24 hours') AS ends) cutoff`,
+ CROSS JOIN LATERAL (SELECT least(d.ends,CASE WHEN p.approved AND p.suspension_enabled
+ THEN r.oldest_unpaid_due_at+p.grace_period_days*interval '24 hours' END) AS ends) cutoff`,
 		app, profile).Scan(&e.Reserved, &e.Uninvoiced, &e.Invoiced, &e.Total, &e.Remaining, &e.Overdue, &e.Oldest, &e.Grace, &e.Restricted)
 	return e, err
 }
