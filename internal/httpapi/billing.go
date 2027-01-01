@@ -750,35 +750,35 @@ ON CONFLICT(grant_id,action_key) DO NOTHING`, kernel.NewID(), grantID, action, "
 		}
 		return err
 	}
-	features := map[string]any{}
-	rows, err := tx.Query(ctx, `SELECT f.key,pf.boolean_value,pf.quantity_value,pf.free_form_value
-FROM price_features pf JOIN features f ON f.id=pf.feature_id WHERE pf.price_id=$1`, priceID)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var key string
-		var booleanValue *bool
-		var quantityValue *int64
-		var freeFormValue []byte
-		if err = rows.Scan(&key, &booleanValue, &quantityValue, &freeFormValue); err != nil {
-			rows.Close()
+	var frozen json.RawMessage
+	var err error
+	if sourceType == "one_time" {
+		var legacy bool
+		err = tx.QueryRow(ctx, `SELECT s.entitlement_terms, c.order_id IS NULL OR NOT (s.lines->0 ? 'fulfillment_mode')
+ FROM checkout_sessions c LEFT JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id
+ LEFT JOIN billing_snapshots s ON s.application_id=c.application_id AND s.id=o.snapshot_id
+ WHERE c.application_id=$1 AND c.id=$2 AND c.price_id=$3`, applicationID, sourceID, priceID).Scan(&frozen, &legacy)
+		if err != nil {
 			return err
 		}
-		if booleanValue != nil {
-			features[key] = *booleanValue
-		} else if quantityValue != nil {
-			features[key] = *quantityValue
-		} else {
-			features[key] = decodeJSONValue(freeFormValue)
+		if !legacy && frozen == nil {
+			return errStripeAssociation
 		}
 	}
-	rows.Close()
-	featuresJSON, _ := json.Marshal(features)
-	var configuration []byte
-	if err = tx.QueryRow(ctx, "SELECT entitlement_config FROM prices WHERE id=$1", priceID).Scan(&configuration); err != nil {
-		return err
+	if frozen == nil {
+		frozen, err = billingsnapshot.GrantTerms(ctx, tx, applicationID, priceID)
+		if err != nil {
+			return err
+		}
 	}
+	var terms struct {
+		Features      json.RawMessage `json:"feature_values"`
+		Configuration json.RawMessage `json:"configuration"`
+	}
+	if json.Unmarshal(frozen, &terms) != nil || terms.Features == nil || terms.Configuration == nil {
+		return errStripeAssociation
+	}
+	featuresJSON, configuration := terms.Features, terms.Configuration
 	newGrantID := kernel.NewID()
 	var persistedGrantID string
 	var created bool

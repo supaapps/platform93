@@ -242,6 +242,7 @@ func (s *Server) fulfillCapturedCard(ctx context.Context, tx pgx.Tx, app, connec
  AND op.amount_minor=p.captured_minor AND op.snapshot_id=p.authorization_snapshot_id
  JOIN billing_snapshots s ON s.application_id=p.application_id AND s.id=p.authorization_snapshot_id
  AND (s.subject_type,s.subject_id)=(c.subject_type,c.subject_id)
+ AND public.eligible_entitlement_line(s.lines,c.price_id)
  WHERE c.application_id=$1 AND c.provider_connection_id=$2 AND c.id=$3 AND c.status='completed'
  AND p.provider_payment_id=$4 AND p.status='succeeded' AND p.captured_minor>0`, app, connection, checkout, intent).Scan(&subjectType, &subjectID, &product, &price, &reference, &validity)
 	if errors.Is(err, pgx.ErrNoRows) {

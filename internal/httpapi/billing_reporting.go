@@ -14,7 +14,23 @@ func (s *Server) getInvoice(w http.ResponseWriter, r *http.Request) {
 	s.writeBillingResource(w, r, "invoices", "invoice_id")
 }
 func (s *Server) getPayment(w http.ResponseWriter, r *http.Request) {
-	s.writeBillingResource(w, r, "payments", "payment_id")
+	var value []byte
+	err := s.app.DB.QueryRow(r.Context(), `SELECT to_jsonb(p) || CASE WHEN s.id IS NULL THEN '{}'::jsonb ELSE
+ jsonb_strip_nulls(jsonb_build_object(
+ 'fulfillment_mode',coalesce(s.lines#>>'{0,fulfillment_mode}',CASE WHEN s.lines->0 ? 'credit_balance' THEN 'credit_balance' WHEN s.lines#>>'{0,price_id}' IS NULL THEN 'payment_only' ELSE 'entitlement' END),
+ 'fulfillment_eligible',public.eligible_entitlement_line(s.lines,c.price_id),
+ 'allow_partial_capture',o.policy_snapshot @> '{"allow_partial_capture":true}',
+ 'fulfillEntitlement',d.fulfill_entitlement,'decision_action',d.action)) END
+ FROM payments p LEFT JOIN checkout_sessions c ON c.application_id=p.application_id AND c.id=p.checkout_session_id
+ LEFT JOIN billing_orders o ON o.application_id=p.application_id AND o.id=c.order_id
+ LEFT JOIN billing_snapshots s ON s.application_id=p.application_id AND s.id=o.snapshot_id AND s.id=p.authorization_snapshot_id
+ LEFT JOIN payment_operations d ON d.application_id=p.application_id AND d.payment_id=p.id
+ WHERE p.id=$1 AND p.application_id=$2`, chi.URLParam(r, "payment_id"), chi.URLParam(r, "application_id")).Scan(&value)
+	if err != nil {
+		kernel.WriteProblem(w, r, 404, "billing_resource_not_found", "The billing resource was not found.")
+		return
+	}
+	kernel.WriteJSON(w, 200, decodeAny(value))
 }
 func (s *Server) getRefund(w http.ResponseWriter, r *http.Request) {
 	s.writeBillingResource(w, r, "refunds", "refund_id")

@@ -45,6 +45,7 @@ type CreditBalance struct {
 
 type BillingOrderLine struct {
 	BillingOrderItem
+	FulfillmentMode string         `json:"fulfillment_mode,omitempty"`
 	CreditBalance   *CreditBalance `json:"credit_balance,omitempty"`
 	ID              string         `json:"id"`
 	Currency        string         `json:"currency"`

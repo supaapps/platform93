@@ -141,6 +141,16 @@ func TestFundingAdjustment(t *testing.T) {
 	}
 }
 
+func fundingProduct(b *billingReviewFixture, denomination, unit string) {
+	b.t.Helper()
+	pack := productControl(b, "POST", "", map[string]any{
+		"name": "Pack", "key": "pack", "status": "active",
+		"credit_balance": map[string]any{"denomination": denomination, "unit": unit, "precision": 2, "amount": "12.50"},
+	}, 201)
+	b.product = pack["id"].(string)
+	b.exec(`UPDATE prices SET product_id=$2,mode='one_time',interval_count=NULL,interval_unit=NULL,checkout_config='{}' WHERE id=$1`, b.price, b.product)
+}
+
 func TestFundingRecharge(t *testing.T) {
 	t.Run("checkout first", func(t *testing.T) { testFundingRecharge(t, true) })
 	t.Run("payment first", func(t *testing.T) { testFundingRecharge(t, false) })
@@ -162,8 +172,7 @@ func testFundingRecharge(t *testing.T, checkoutFirst bool) {
 		t.Fatal(w.Code, w.Body)
 	}
 
-	b.exec(`UPDATE products SET credit_balance='{"denomination":"currency","unit":"EUR","precision":2,"amount":"12.50"}' WHERE id=$1`, b.product)
-	b.exec(`UPDATE prices SET mode='one_time',interval_count=NULL,interval_unit=NULL,checkout_config='{}' WHERE id=$1`, b.price)
+	fundingProduct(b, "currency", "EUR")
 	f := &stripeWebhookFixture{workspaceHTTPFixture: b.workspaceHTTPFixture, connection: b.provider, publicID: b.provider, secret: "fixture-webhook"}
 	cipher, err := b.app.Vault.Encrypt([]byte(f.secret), "billing-provider:"+b.provider+":webhook")
 	if err != nil {

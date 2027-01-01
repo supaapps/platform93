@@ -80,7 +80,7 @@ WHERE id=$1 AND application_id=$2 AND %s FOR SHARE`, subjectTable, activePredica
 	if request.ProductID != nil {
 		// Catalog writers lock the product before updating its defaults and features.
 		var status string
-		if err = tx.QueryRow(r.Context(), `SELECT status FROM products WHERE id=$1 AND application_id=$2 FOR SHARE`, request.ProductID, applicationID).Scan(&status); err != nil || status != "active" {
+		if err = tx.QueryRow(r.Context(), `SELECT status FROM products WHERE id=$1 AND application_id=$2 AND fulfillment_mode='entitlement' FOR SHARE`, request.ProductID, applicationID).Scan(&status); err != nil || status != "active" {
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				kernel.WriteProblem(w, r, 500, "database_error", "The product could not be loaded. Retry the request.")
 				return

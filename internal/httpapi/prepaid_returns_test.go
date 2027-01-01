@@ -26,8 +26,7 @@ type returnFixture struct {
 func returnedLot(t *testing.T, early bool) *returnFixture {
 	t.Helper()
 	b, a := fundingAccount(t)
-	b.exec(`UPDATE products SET credit_balance='{"denomination":"service","unit":"CALLS","precision":2,"amount":"12.50"}' WHERE id=$1`, b.product)
-	b.exec(`UPDATE prices SET mode='one_time',interval_count=NULL,interval_unit=NULL,checkout_config='{}' WHERE id=$1`, b.price)
+	fundingProduct(b, "service", "CALLS")
 	f := &stripeWebhookFixture{workspaceHTTPFixture: b.workspaceHTTPFixture, connection: b.provider, publicID: b.provider, secret: "fixture-webhook"}
 	cipher, err := b.app.Vault.Encrypt([]byte(f.secret), "billing-provider:"+b.provider+":webhook")
 	if err != nil {

@@ -169,7 +169,7 @@ func (r Router) fulfill(ctx context.Context, tx pgx.Tx, o lockedOrder, order, ch
 		return ErrConflict
 	}
 	for _, line := range o.lines {
-		if line.PriceID != "" {
+		if line.PriceID != "" && len(line.CreditBalance) == 0 && (line.FulfillmentMode == "" || line.FulfillmentMode == "entitlement") {
 			if err = r.grant(ctx, tx, o.purchase, line); err != nil {
 				return err
 			}

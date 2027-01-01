@@ -75,7 +75,8 @@ Checkout session IDs are attempt IDs. For ordinary automatic purchases, a paid c
 can establish settlement. The first successful attempt wins; a different
 intent cannot replace it. A one-time grant's source is the checkout ID; a
 subscription grant's source is the subscription ID. Fulfillment and settlement
-are independent, and the order is completed only when both are recorded.
+are independent. A settled collection-only order is completed with
+`fulfillment_status: not_required`, not a synthetic entitlement grant.
 Subscription renewals remain governed by the subscription lifecycle.
 
 For [journal entries](billing-ledger.md) a reservation is not settlement.
@@ -89,6 +90,24 @@ Retry a pending setup with the same request and idempotency key within
 keys derived from the same consent ID. After activation or revocation,
 the setup URL is not reissued: a retry returns `409 setup_conflict`.
 Read the current payment methods instead of opening a second setup.
+
+## Product fulfillment
+
+Choose **Entitlement** or **Payment only** when creating a product in Catalog.
+The optional `fulfillment_mode` field defaults to `entitlement`, including for
+existing products. The choice is permanent. Use `payment_only` for services
+that collect money without conferring access. Those products cannot define
+grant defaults or local access prices. Non-catalog lines are payment-only.
+Products with `credit_balance` use the existing automatic recharge flow,
+not entitlement fulfillment or manual top-ups.
+
+Migration 00044 freezes the fulfillment mode on each new order line and
+stores one-time access terms separately from the public line data. Later
+catalog changes cannot alter the purchased feature values, configuration or
+validity. Historical catalog checkouts without those terms retain the original
+price-based behavior. Automatic one-time checkout grants eligible access
+on paid completion. Recurring entitlements still follow subscription and
+trial state. Payment collection does not replace or revoke independent grants.
 
 ## Manual card authorization
 
@@ -182,7 +201,8 @@ For an authorization of 100 minor units the example captures 75 and
 [releases the remaining 25](https://docs.stripe.com/api/payment_intents/capture).
 This requires partial capture in the frozen policy. No second capture is
 possible. Release takes only the reason and cancels the entire open hold.
-These operations never post to the ledger or consume local reservations.
+Confirmed captures post Stripe payments, not unpaid charges. Releases
+do not post payments, and neither operation consumes local reservations.
 
 Assign and request the exact machine permission `billing:payments:capture`
 or `billing:payments:release` (OAuth path `/applications/{application_id}/billing/payments/{action}`).
@@ -190,9 +210,14 @@ Neither wildcards nor `billing:write` suffice. Application users cannot
 operate holds. Platform administrators use the equivalent
 `/v1/control/applications/...` routes within ten minutes of authentication.
 Opting into fulfillment additionally requires `billing:payments:fulfill` or
-owner authority, a completed checkout and one eligible catalog line. This
-grants the whole entitlement once, never a fraction. A successful provider
-event alone does not opt in.
+owner authority and one eligible one-time catalog line. In Billing > Payments,
+review the final amount and explicitly select **Grant full entitlement on
+success**. Both full and partial captures default to collection only.
+The decision may precede the Checkout completion receipt. Granting waits
+for both that receipt and a matching confirmed capture, in either order.
+The grant covers all frozen benefits once, never a fraction. A hold, release,
+expiry, failed or pending capture cannot grant access. Stripe collections
+are not unpaid postpaid charges.
 
 One immutable payment decision records actor, reason, amounts, request and
 fulfillment choice before provider I/O. Concurrent or conflicting decisions

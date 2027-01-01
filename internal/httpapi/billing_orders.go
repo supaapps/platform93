@@ -180,9 +180,9 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  'id',o.id,'created_at',o.created_at,'snapshot_id',o.snapshot_id,'merchant_id',s.seller->>'merchant_id',
  'subject_type',s.subject_type,'subject_id',s.subject_id,'strategy',coalesce(route.strategy,o.strategy),'purpose',o.purpose,
  'currency',s.currency,'total_minor',s.total_minor,'lines',s.lines,'external_reference',s.external_reference,
- 'status',CASE WHEN (o.settled_attempt_id IS NOT NULL OR route.status='charged') AND o.fulfillment_source_id IS NOT NULL THEN 'completed' ELSE 'open' END,
+ 'status',CASE WHEN (o.settled_attempt_id IS NOT NULL OR route.status='charged') AND (o.fulfillment_source_id IS NOT NULL OR decision.collection_only) THEN 'completed' ELSE 'open' END,
  'settlement_status',CASE WHEN o.settled_attempt_id IS NOT NULL OR route.status='charged' THEN 'settled' ELSE 'pending' END,
- 'fulfillment_status',CASE WHEN o.fulfillment_source_id IS NULL THEN 'pending' ELSE 'fulfilled' END,
+ 'fulfillment_status',CASE WHEN o.fulfillment_source_id IS NOT NULL THEN 'fulfilled' WHEN decision.collection_only THEN 'not_required' ELSE 'pending' END,
  'settled_attempt_id',coalesce(o.settled_attempt_id,CASE WHEN route.status='charged' THEN route.id END),'fulfillment_source_id',o.fulfillment_source_id,
  'attempts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'status',a.status,'strategy','direct',
  'payment_ids',ARRAY(SELECT p.id FROM payments p WHERE p.application_id=a.application_id
@@ -206,6 +206,12 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
      AND e.kind='reservation' AND e.from_account='customer' AND h.status<>'captured'
  ) a),'[]')))
  FROM billing_orders o JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
+ CROSS JOIN LATERAL (SELECT
+   o.policy_snapshot->>'source'='custom_checkout'
+   OR NOT EXISTS(SELECT FROM jsonb_array_elements(s.lines) item WHERE item->>'fulfillment_mode' IS DISTINCT FROM 'payment_only')
+   OR (o.policy_snapshot->>'capture_method'='manual' AND o.settled_attempt_id IS NOT NULL AND NOT EXISTS(
+     SELECT FROM payment_operations d WHERE d.application_id=o.application_id AND d.snapshot_id=s.id
+       AND d.fulfill_entitlement AND d.completed_at IS NOT NULL)) AS collection_only) decision
  LEFT JOIN billing_route_attempts route ON route.application_id=o.application_id AND route.order_id=o.id
  AND NOT EXISTS(SELECT FROM billing_route_attempts n WHERE n.application_id=o.application_id AND n.order_id=o.id AND n.previous_id=route.id)
  WHERE o.application_id=$1`

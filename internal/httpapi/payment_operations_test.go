@@ -16,6 +16,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/supaapps/platform93/internal/database"
 	"github.com/supaapps/platform93/internal/kernel"
+	"github.com/supaapps/platform93/migrations"
 )
 
 func paymentTokens(b *billingReviewFixture) func(...string) string {
@@ -85,7 +86,7 @@ func TestPaymentOperationRace(t *testing.T) {
 		b.exec("UPDATE payments SET capture_before=now()-interval '1 minute'")
 		check("capture", body, token, key, 409)
 		b.exec("UPDATE payments SET capture_before=now()+interval '1 hour'")
-		b.exec("UPDATE checkout_sessions SET status='open'")
+		b.exec("UPDATE checkout_sessions SET status='expired'")
 		check("capture", body, token, key, 409)
 		b.exec("UPDATE checkout_sessions SET status='completed'")
 		entered, unblock := make(chan bool, 1), make(chan bool)
@@ -149,11 +150,12 @@ func TestPaymentOperationRace(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		// The lifecycle history must prevent rollback before the decision table is reached.
-		if err = goose.DownTo(db, ".", 41); err != nil {
+		// Test the lifecycle fence independently of later frozen fulfillment terms.
+		provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err = goose.Down(db, "."); err == nil || !strings.Contains(err.Error(), "ERROR: cannot discard payment lifecycle history (SQLSTATE P0001)") {
+		if _, err = provider.ApplyVersion(t.Context(), 41, false); err == nil || !strings.Contains(err.Error(), "ERROR: cannot discard payment lifecycle history (SQLSTATE P0001)") {
 			t.Fatalf("expected payment replay fence on downgrade, got %v", err)
 		}
 	})

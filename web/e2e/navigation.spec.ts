@@ -51,6 +51,46 @@ test("application invitation links use the persistent credential notice", async 
   await expect(notice).not.toContainText(invitationURL);
 });
 
+test("payment-only services hide entitlement controls", async ({ page }) => {
+  await mockAdmin(page);
+  await page.route(`**/v1/control/applications/${app.id}/products/${product.id}`, route =>
+    route.fulfill({ json: { ...product, fulfillment_mode: "payment_only" } }));
+  await page.goto(`/?context=application&application_id=${app.id}&section=catalog&resource=products&id=${product.id}`);
+  await expect(page.getByText("Collection does not grant product access.")).toBeVisible();
+  await expect(page.getByText("Product entitlement defaults", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: /Price mode/ }).click();
+  await expect(page.locator('.ui-option[data-value="one_time"]')).toBeVisible();
+  await expect(page.locator('.ui-option[data-value="local"]')).toHaveCount(0);
+});
+
+for (const choice of ["service", "collection", "grant"] as const) {
+  test(`final card capture: ${choice}`, async ({ page }) => {
+    await mockAdmin(page);
+    const base = `**/v1/control/applications/${app.id}/billing/payments/${product.id}`;
+    await page.route(base, route => route.fulfill({ json: {
+      id: product.id, status: "requires_capture", authorization_snapshot_id: product.id,
+      authorized_minor: 100, capturable_minor: 100, currency: "EUR", allow_partial_capture: true,
+      capture_before: new Date(Date.now() + 3600000).toISOString(), fulfillment_eligible: choice !== "service",
+      fulfillment_mode: choice === "service" ? "payment_only" : "entitlement",
+    }}));
+    const requests: unknown[] = [];
+    await page.route(base + "/capture", route => {
+      expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { status: "succeeded" } });
+    });
+    await page.goto(`/?context=application&application_id=${app.id}&section=billing&resource=billing%2Fpayments&id=${product.id}`);
+    await page.getByLabel("Amount in minor units").fill("75");
+    const grant = page.getByText("Grant full entitlement on success", { exact: false });
+    await expect(grant).toHaveCount(choice === "service" ? 0 : 1);
+    if (choice === "grant") await grant.click();
+    await page.getByLabel("Reason", { exact: true }).fill("Delivered");
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "Review capture" }).click();
+    await expect.poll(() => requests).toEqual([{ amount_minor: 75, reason: "Delivered", fulfillEntitlement: choice === "grant" }]);
+  });
+}
+
 test("manual authorization is opt-in for one-time card prices", async ({ page }) => {
   await mockAdmin(page);
   const requests: Record<string, unknown>[] = [];

@@ -254,7 +254,16 @@ class BillingOrderItem(_OrderItem, total=False):
     tax_behavior: TaxBehavior
 
 
+class CreditBalance(TypedDict):
+    denomination: Literal["currency", "service"]
+    unit: str
+    precision: int
+    amount: str
+
+
 class BillingOrderLine(_OrderItem):
+    fulfillment_mode: NotRequired[Literal["entitlement", "payment_only", "credit_balance"]]
+    credit_balance: NotRequired[CreditBalance]
     tax_code: NotRequired[str]
     tax_minor: NotRequired[int]
     id: str
@@ -305,7 +314,7 @@ class BillingOrder(_OrderTerms):
     strategy: Literal["direct", "prepaid", "postpaid"]
     status: Literal["open", "completed"]
     settlement_status: Literal["pending", "settled"]
-    fulfillment_status: Literal["pending", "fulfilled"]
+    fulfillment_status: Literal["pending", "fulfilled", "not_required"]
     settled_attempt_id: NotRequired[str]
     fulfillment_source_id: NotRequired[str]
     lines: list[BillingOrderLine]

@@ -18,6 +18,7 @@ import (
 	"github.com/supaapps/platform93/internal/externalinvoice"
 	"github.com/supaapps/platform93/internal/identity"
 	"github.com/supaapps/platform93/internal/ledger"
+	"github.com/supaapps/platform93/migrations"
 )
 
 type settlementFixture struct {
@@ -116,11 +117,15 @@ func TestInvoiceSettlementUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	// Keep the encrypted original but remove all projection tables.
-	if err = goose.DownTo(db, ".", 40); err != nil {
+	// Rebuild the settlement projection without discarding frozen fulfillment terms.
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err = goose.Up(db, "."); err != nil {
+	if _, err = provider.ApplyVersion(t.Context(), 42, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = provider.ApplyVersion(t.Context(), 42, true); err != nil {
 		t.Fatal(err)
 	}
 	if f.httpApp.DB.Pool != f.app.DB.Pool {

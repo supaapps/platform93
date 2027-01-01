@@ -1246,6 +1246,7 @@ export type CreateBalanceRecharge = {
 
 export type Product = {
     credit_balance?: CreditBalance;
+    readonly fulfillment_mode?: 'entitlement' | 'payment_only' | 'credit_balance';
     id: Uuid;
     key: string;
     name: string;
@@ -1562,6 +1563,7 @@ export type BillingOrderLine = {
     credit_balance?: CreditBalance;
     tax_code?: string;
     tax_minor?: number;
+    fulfillment_mode?: 'entitlement' | 'payment_only' | 'credit_balance';
     product_id?: Uuid;
     price_id?: Uuid;
     description: string;
@@ -1612,7 +1614,7 @@ export type BillingOrder = {
     strategy: PaymentStrategy;
     status: 'open' | 'completed';
     settlement_status: 'pending' | 'settled';
-    fulfillment_status: 'pending' | 'fulfilled';
+    fulfillment_status: 'pending' | 'fulfilled' | 'not_required';
     settled_attempt_id?: Uuid;
     fulfillment_source_id?: Uuid;
     lines: Array<BillingOrderLine>;
@@ -1723,6 +1725,11 @@ export type Payment = {
     invoice_id?: string | null;
     provider_payment_id?: string;
     authorization_snapshot_id?: Uuid;
+    fulfillment_mode?: 'entitlement' | 'payment_only' | 'credit_balance';
+    fulfillment_eligible?: boolean;
+    allow_partial_capture?: boolean;
+    fulfillEntitlement?: boolean;
+    decision_action?: 'capture' | 'release';
     authorized_minor?: number;
     capturable_minor?: number;
     captured_minor?: number;
@@ -3716,6 +3723,10 @@ export type CatalogFeatureSnapshot = {
 
 export type CreateProduct = {
     credit_balance?: CreditBalance;
+    /**
+     * Immutable. Payment-only services collect funds without granting access.
+     */
+    fulfillment_mode?: 'entitlement' | 'payment_only';
     key: string;
     name: string;
     description?: string;
@@ -4027,6 +4038,27 @@ export type PersonalApiKeyCreatedWritable = {
     };
 };
 
+export type ProductWritable = {
+    credit_balance?: CreditBalance;
+    id: Uuid;
+    key: string;
+    name: string;
+    description?: string | null;
+    listable: boolean;
+    status: 'active' | 'archived';
+    metadata: {
+        [key: string]: unknown;
+    };
+    entitlement_config: {
+        [key: string]: unknown;
+    };
+    features: Array<CatalogFeatureSnapshot>;
+    version: number;
+    prices?: Array<Price>;
+    created_at?: string;
+    updated_at?: string;
+};
+
 export type BillingChoicePolicyWritable = {
     /**
      * Defaults to release. Supply both expiry fields together or omit both to preserve policy.
@@ -4087,6 +4119,11 @@ export type DelegationPageWritable = {
 
 export type ApplicationInvitationPageWritable = {
     items: Array<ApplicationInvitationWritable>;
+    next_cursor: string | null;
+};
+
+export type ProductPageWritable = {
+    items: Array<ProductWritable>;
     next_cursor: string | null;
 };
 

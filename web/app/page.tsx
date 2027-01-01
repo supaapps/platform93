@@ -203,7 +203,9 @@ const resources: Record<string, Resource[]> = {
     { label: "Delegations", path: "delegations" },
   ],
   Catalog: [
-    { label: "Products", path: "products", create: { label: "Create product", fields: [{ name: "key", label: "Key", required: true }, { name: "name", label: "Name", required: true }, { name: "description", label: "Description", type: "textarea" }, { name: "listable", label: "Publicly listed", type: "checkbox" }] } },
+    { label: "Products", path: "products", create: { label: "Create product", fields: [{ name: "key", label: "Key", required: true }, { name: "name", label: "Name", required: true }, { name: "description", label: "Description", type: "textarea" },
+      { name: "fulfillment_mode", label: "Fulfillment (permanent)", options: [{ label: "Entitlement", value: "entitlement" }, { label: "Payment only", value: "payment_only" }] },
+      { name: "listable", label: "Publicly listed", type: "checkbox" }] } },
     { label: "Features", path: "features", create: { label: "Create feature", fields: [{ name: "key", label: "Key", required: true }, { name: "name", label: "Name", required: true }, { name: "value_type", label: "Value type", required: true, options: [{ label: "Boolean", value: "boolean" }, { label: "Quantity (numeric)", value: "quantity" }, { label: "Free form", value: "free_form" }] }, { name: "free_form_format", label: "Free-form format", required: true, showWhen: { field: "value_type", value: "free_form" }, options: [{ label: "Raw text", value: "text" }, { label: "CSV", value: "csv" }, { label: "JSON", value: "json" }] }] } },
   ],
   Billing: [
@@ -1406,8 +1408,9 @@ function DetailPanel({ detail, resource, application, setMessage, onClose, onCha
   const id = String(detail.id ?? "");
   return <ViewportPortal><div className="detail-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className={`detail-panel ${resource === "notification-templates" ? "template-detail-panel" : ""}`} role="dialog" aria-modal="true" aria-label={`${resource} detail`}>
     <header><div><p className="eyebrow">RESOURCE DETAIL</p><h2>{String(detail.name ?? detail.email ?? detail.key ?? detail.type ?? id)}</h2></div><button className="outline" onClick={onClose}>Close</button></header>
-    {resource === "products" && <ProductEntitlementEditor key={String(detail.version ?? 1)} product={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
-    {resource === "products" && <PriceCreator productID={id} application={application} setMessage={setMessage} onChanged={onChanged} />}
+    {resource === "products" && (detail.fulfillment_mode ?? "entitlement") === "entitlement" && <ProductEntitlementEditor key={String(detail.version ?? 1)} product={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
+    {resource === "products" && <PriceCreator productID={id} fulfillment={String(detail.fulfillment_mode ?? "entitlement")} application={application} setMessage={setMessage} onChanged={onChanged} />}
+    {resource === "billing/payments" && detail.status === "requires_capture" && !!detail.authorization_snapshot_id && <CardDecision key={id} payment={detail} application={application} onChanged={onChanged} />}
     {resource === "roles" && <RoleEditor role={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
     {resource === "clients" && <OAuthClientEditor client={detail} application={application} setMessage={setMessage} onChanged={onChanged} />}
     {resource === "workspaces" && <WorkspaceMembers workspaceID={id} application={application} setMessage={setMessage} />}
@@ -1809,7 +1812,60 @@ function ProductEntitlementEditor({ product, application, setMessage, onChanged 
   return <form className="detail-form product-entitlements" onSubmit={(event) => void submit(event)}><strong>Product entitlement defaults</strong><p className="full-field">Define access by feature key, not product name. Every new immutable price snapshots these defaults; existing prices and subscriptions remain unchanged.</p><label className="full-field"><span>Entitlement configuration (JSON)</span><textarea name="entitlement_config" defaultValue={JSON.stringify(product.entitlement_config ?? {}, null, 2)} /></label>{loading ? <span>Loading feature definitions...</span> : features.length === 0 ? <p className="full-field">Create application features first, then assign their values here.</p> : features.map((feature) => { const current = assigned.get(feature.id); if (feature.value_type === "free_form") return <FreeFormValueEditor key={feature.id} feature={feature} value={current?.free_form_value} />; return <label key={feature.id}><span>{feature.name} ({feature.key})</span>{feature.value_type === "boolean" ? <SelectControl label={`${feature.name} (${feature.key})`} name={`feature:${feature.id}`} defaultValue={current?.boolean_value === undefined ? "" : String(current.boolean_value)}><option value="">Not included</option><option value="true">Enabled</option><option value="false">Disabled</option></SelectControl> : <input name={`feature:${feature.id}`} type="number" min="0" defaultValue={current?.quantity_value === undefined ? "" : String(current.quantity_value)} placeholder="Not included" />}</label>; })}<button>Save entitlement defaults</button></form>;
 }
 
-function PriceCreator({ productID, application, setMessage, onChanged }: { productID: string; application: Application; setMessage: (value: string) => void; onChanged: () => void }) {
+function CardDecision({ payment, application, onChanged }: { payment: Record<string, unknown>; application: Application; onChanged: () => void }) {
+  const [action, setAction] = useState(String(payment.decision_action ?? "capture"));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const capture = action === "capture";
+  const available = Number(payment.capturable_minor);
+  const partial = payment.allow_partial_capture === true;
+  const deadline = Date.parse(String(payment.capture_before));
+  const [openedAt] = useState(() => Date.now());
+  const expired = !(deadline > openedAt);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!(deadline > Date.now())) {
+      setMessage("The authorization deadline has passed. Refresh the payment status.");
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    const reason = String(form.get("reason")).trim();
+    const amount = form.get("amount");
+    const fulfill = capture && form.has("fulfill");
+    const minor = amount ? Number(amount) : Number(payment.authorized_minor);
+    if (!reason || (capture && (!Number.isSafeInteger(minor) || minor < 1 || minor > available))) {
+      setMessage("Enter a reason and a valid amount within the remaining authorization.");
+      return;
+    }
+    const summary = capture ? `Capture ${minor} minor units of ${payment.currency} and release the remainder? ${fulfill ? "Grant the full entitlement." : "No access will be granted."}` : "Release this authorization without collecting funds?";
+    if (!window.confirm(summary)) return;
+    setBusy(true);
+    try {
+      await api.request("POST", `/v1/control/applications/${application.id}/billing/payments/${payment.id}/${action}`,
+        capture ? { reason, fulfillEntitlement: fulfill, ...(amount ? { amount_minor: minor } : {}) } : { reason },
+        { idempotencyKey: `card-decision:${payment.id}` });
+      setMessage(capture ? "Capture confirmed." : "Release confirmed.");
+      onChanged();
+    } catch (error) { setMessage(readError(error)); setBusy(false); }
+  }
+  return <form className="detail-form" onSubmit={(event) => void submit(event)}>
+    <strong>Card authorization</strong>
+    <p className="full-field">{available} minor units of {String(payment.currency)} available until {String(payment.capture_before)}. Recent administrator authentication required.</p>
+    <label>Action<SelectControl label="Action" value={action} onValueChange={setAction}>
+      <option value="capture">Capture</option><option value="release">Release</option>
+    </SelectControl></label>
+    {capture && partial && <label>Amount in minor units<input name="amount" type="number" min={1} max={available} placeholder="Full authorization" /></label>}
+    {capture && payment.fulfillment_eligible === true
+      ? <label className="checkbox-field"><Toggle name="fulfill" />Grant full entitlement on success (owner only)</label>
+      : <p>No entitlement will be granted.</p>}
+    {capture && <small className="full-field">Capture is final. Any remainder is released. Access is never prorated.</small>}
+    <label>Reason<input name="reason" required maxLength={500} /></label>
+    <button disabled={busy || expired || (capture && payment.fulfillment_mode === "credit_balance")}>{capture ? "Review capture" : "Review release"}</button>
+    {message && <p role="status">{message}</p>}
+  </form>;
+}
+
+function PriceCreator({ productID, fulfillment, application, setMessage, onChanged }: { productID: string; fulfillment: string; application: Application; setMessage: (value: string) => void; onChanged: () => void }) {
   const [mode, setMode] = useState("recurring");
   const [capture, setCapture] = useState("automatic");
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -1842,10 +1898,10 @@ function PriceCreator({ productID, application, setMessage, onChanged }: { produ
   }
   return <form className="detail-form" onSubmit={(event) => void submit(event)}>
     <strong>Create immutable price</strong>
-    <p className="full-field">This price will snapshot the product entitlement defaults above.</p>
+    <p className="full-field">{fulfillment === "entitlement" ? "This price will snapshot the product entitlement defaults above." : "Collection does not grant product access."}</p>
     <label><span>Price key</span><input required name="key" placeholder="e.g. monthly-standard" /></label>
-    <label><span>Price mode</span><SelectControl label="Price mode" name="mode" value={mode} onValueChange={(value) => { setMode(value); setCapture("automatic"); }}><option value="recurring">Recurring</option><option value="one_time">One time</option><option value="local">Local entitlement</option></SelectControl></label>
-    {mode === "one_time" && <label><span>Capture method</span><SelectControl label="Capture method" name="capture_method" value={capture} onValueChange={setCapture}>
+    <label><span>Price mode</span><SelectControl label="Price mode" name="mode" value={mode} onValueChange={(value) => { setMode(value); setCapture("automatic"); }}><option value="recurring">Recurring</option><option value="one_time">One time</option>{fulfillment === "entitlement" && <option value="local">Local entitlement</option>}</SelectControl></label>
+    {mode === "one_time" && fulfillment !== "credit_balance" && <label><span>Capture method</span><SelectControl label="Capture method" name="capture_method" value={capture} onValueChange={setCapture}>
       <option value="automatic">Automatic</option><option value="manual">Manual authorization (card only)</option>
     </SelectControl></label>}
     {mode === "one_time" && capture === "manual" && <>
@@ -1853,7 +1909,7 @@ function PriceCreator({ productID, application, setMessage, onChanged }: { produ
       <label><span>Expiry action</span><SelectControl label="Expiry action" name="expiry_action" defaultValue="inherit">
         <option value="inherit">Use application default</option><option value="release">Release</option><option value="capture">Capture if permitted</option>
       </SelectControl></label>
-      <small className="full-field">Authorization reserves funds without granting access. Expiry policy is recorded only; arrange capture before the provider deadline.</small>
+      <small className="full-field">Authorization reserves funds without granting access. Scheduled capture requires explicit payer agreement and never grants access.</small>
     </>}
     <label><span>Amount in minor units</span><input required name="amount_minor" min="0" type="number" placeholder="e.g. 1990" /><small>For EUR, 1990 means EUR 19.90.</small></label>
     <label><span>Currency</span><input required name="currency" minLength={3} maxLength={3} defaultValue="EUR" /></label>
