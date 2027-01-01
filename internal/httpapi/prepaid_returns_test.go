@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pressly/goose/v3"
 	"github.com/supaapps/platform93/internal/database"
 	"github.com/supaapps/platform93/internal/ledger"
 )
@@ -231,6 +233,183 @@ func TestPrepaidReturnDenials(t *testing.T) {
 	}
 	if _, err := f.app.DB.Exec(f.ctx, `UPDATE billing_prepaid_returns SET application_id=$1`, uuid.New()); err == nil {
 		t.Fatal("tenant changed")
+	}
+}
+
+func TestPrepaidReturnExpiredRequest(t *testing.T) {
+	f := returnedLot(t, false)
+	f.exec("ALTER TABLE billing_prepaid_returns ALTER COLUMN created_at SET DEFAULT clock_timestamp()-interval '25 hours'")
+	var key, payment, scenario string
+	posts, reads := 0, 0
+	http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost {
+			posts++
+			key, payment = r.FormValue("metadata[platform93_return_key]"), r.FormValue("metadata[platform93_payment_id]")
+			return nil, context.DeadlineExceeded
+		}
+		reads++
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/refunds" || r.URL.Query().Get("payment_intent") != "pi_paid" ||
+			r.Header.Get("Idempotency-Key") != "" || key == "" || payment == "" {
+			t.Error("unexpected reconciliation request")
+		}
+		meta := map[string]any{"platform93_return_key": key, "platform93_payment_id": payment}
+		obj := map[string]any{"id": "re_found", "payment_intent": "pi_paid", "currency": "eur", "amount": 400, "status": "succeeded", "metadata": meta}
+		page := map[string]any{"data": []any{obj}, "has_more": false}
+		switch scenario {
+		case "error":
+			return billingProviderJSON(nil, 400), nil
+		case "missing":
+			page["data"] = []any{}
+		case "unknown end":
+			delete(page, "has_more")
+		case "incomplete":
+			page["data"] = []any{obj, map[string]any{"id": "re_incomplete", "payment_intent": "pi_paid"}}
+		case "partial":
+			if r.URL.Query().Has("starting_after") {
+				return nil, context.DeadlineExceeded
+			}
+			page["has_more"] = true
+		case "duplicate":
+			if r.URL.Query().Get("starting_after") == "re_found" {
+				obj["id"] = "re_second"
+			} else {
+				page["has_more"] = true
+			}
+		case "intent":
+			obj["payment_intent"] = "pi_other"
+		case "key":
+			meta["platform93_return_key"] = "unrelated"
+		case "payment":
+			meta["platform93_payment_id"] = uuid.NewString()
+		case "amount":
+			obj["amount"] = 401
+		case "currency":
+			obj["currency"] = "usd"
+		case "status":
+			delete(obj, "status")
+		case "match":
+			if r.URL.Query().Get("starting_after") != "re_other" {
+				page["data"] = []any{map[string]any{"id": "re_other", "payment_intent": "pi_paid", "metadata": map[string]any{}}}
+				page["has_more"] = true
+			}
+		}
+		return billingProviderJSON(page, 200), nil
+	})
+	retry := func(want int) {
+		t.Helper()
+		w := fundingAdmin(f.billingReviewFixture, f.path, map[string]any{"amount_minor": 400}, "expired-request")
+		if w.Code != want || posts != 1 {
+			t.Fatalf("%s: status=%d posts=%d", scenario, w.Code, posts)
+		}
+		f.balance(t, 750)
+	}
+	retry(502)
+	for _, scenario = range []string{"error", "missing", "unknown end", "incomplete", "partial", "duplicate", "intent", "key", "payment", "amount", "currency", "status"} {
+		before := reads
+		retry(502)
+		if reads == before {
+			t.Fatal("no lookup", scenario)
+		}
+		var held bool
+		if err := f.app.DB.QueryRow(f.ctx, "SELECT state='held' AND provider_id IS NULL FROM billing_prepaid_returns").Scan(&held); err != nil || !held {
+			t.Fatal(scenario, held, err)
+		}
+	}
+	scenario = "match"
+	retry(201)
+	before := reads
+	retry(201)
+	if reads != before {
+		t.Fatal("unexpected reconciliation reads", reads)
+	}
+	f.observe(t, "refund.updated", "re_found", "succeeded", 400)
+	f.balance(t, 750)
+	f.observe(t, "refund.failed", "re_found", "failed", 400)
+	f.balance(t, 1250)
+	var restored bool
+	err := f.app.DB.QueryRow(f.ctx, `SELECT l.available=e.amount FROM billing_ledger_entries e
+ CROSS JOIN LATERAL prepaid_available(e.application_id,e.merchant_id,e.subject_type,e.subject_id,e.unit,clock_timestamp()) l
+ WHERE l.lot_id=e.id AND e.from_account='purchased'`).Scan(&restored)
+	if err != nil || !restored {
+		t.Fatal(restored, err)
+	}
+}
+
+func TestPrepaidReturnUpgrade(t *testing.T) {
+	for _, allocated := range []bool{false, true} {
+		t.Run(map[bool]string{false: "cash only", true: "allocated"}[allocated], func(t *testing.T) {
+			f := returnedLot(t, false)
+			db, err := sql.Open("pgx", f.app.DB.Config().ConnString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err = goose.DownTo(db, ".", 33); err != nil {
+				t.Fatal(err)
+			}
+			f.exec(`INSERT INTO refunds(application_id,provider_connection_id,payment_id,provider_refund_id,status,amount_minor,currency)
+ SELECT application_id,provider_connection_id,id,'re_history','succeeded',200,currency FROM payments WHERE provider_payment_id='pi_paid'`)
+			p, err := f.account.LedgerPartition()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := ledger.Command{Partition: p, ActorType: "provider", ActorID: f.provider, Reason: "Imported payment", Kind: ledger.Payment, Amount: 250, From: "refund", To: "customer", ExternalReference: "pi_paid", IdempotencyKey: "legacy-payment"}
+			var lot uuid.UUID
+			if err = db.QueryRow("SELECT id,order_id,attempt_id FROM billing_ledger_entries WHERE from_account='purchased'").Scan(&lot, &c.OrderID, &c.AttemptID); err != nil {
+				t.Fatal(err)
+			}
+			// Stock v33 cannot post generic payments on a prepaid partition.
+			// Simulate an import, keeping the journal and projection guards active.
+			f.exec("ALTER TABLE billing_ledger_entries DISABLE TRIGGER prepaid_allocate")
+			original, err := f.book.Post(f.ctx, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			debit, err := f.book.Post(f.ctx, ledger.Command{Partition: p, ActorType: "provider", ActorID: f.provider, Reason: "Imported refund", Kind: ledger.OriginalPaymentRefund, OriginalID: original, ExternalReference: "re_history", IdempotencyKey: "legacy-refund"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.exec("ALTER TABLE billing_ledger_entries ENABLE TRIGGER prepaid_allocate")
+			if allocated {
+				f.exec("ALTER TABLE billing_prepaid_allocations DISABLE TRIGGER prepaid_derived")
+				f.exec("INSERT INTO billing_prepaid_allocations(application_id,entry_id,lot_id,position,amount) VALUES($1,$2,$3,1,250)", p.ApplicationID, debit, lot)
+				f.exec("ALTER TABLE billing_prepaid_allocations ENABLE TRIGGER prepaid_derived")
+			}
+			if err = goose.Up(db, "."); err != nil {
+				t.Fatal(err)
+			}
+			if err = database.GrantRuntime(t.Context(), f.app.DB.Config().ConnString(), f.httpApp.DB.Config().ConnConfig.User); err != nil {
+				t.Fatal(err)
+			}
+			observe := func(status string) {
+				t.Helper()
+				w := f.hook.deliver("evt_"+uuid.NewString(), "refund.updated", map[string]any{"id": "re_history", "payment_intent": "pi_paid", "currency": "eur", "amount": 200, "status": status})
+				if w.Code != 200 {
+					t.Fatal(w.Code, w.Body)
+				}
+			}
+			observe("succeeded")
+			if !allocated {
+				f.balance(t, 0)
+				observe("failed")
+				f.balance(t, 1250)
+				return
+			}
+			f.balance(t, 1000)
+			if err = f.move(ledger.Spend, "1"); err != nil {
+				t.Fatal(err)
+			}
+			observe("failed")
+			observe("failed")
+			f.balance(t, 1150)
+			var exact bool
+			err = db.QueryRow(`SELECT count(*)=2 AND sum(atoms)=0 AND sum(cash_minor)=0 AND
+ count(*) FILTER(WHERE entry_id=$1 AND category='original_payment_refund')=1
+ FROM prepaid_accounting WHERE provider_id='re_history'`, debit).Scan(&exact)
+			if err != nil || !exact {
+				t.Fatal(exact, err)
+			}
+		})
 	}
 }
 
