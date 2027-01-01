@@ -324,6 +324,7 @@ func New(app *platform.App, adminAssets string) http.Handler {
 			r.With(requireBillingAdmin).Get("/control/applications/{application_id}/billing/orders", s.readBillingOrders)
 			r.With(requireBillingAdmin).Get("/control/applications/{application_id}/billing/orders/{order_id}", s.readBillingOrders)
 			r.With(requireBillingAdmin).Get("/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}/credits", s.creditHistory)
+			r.With(requireBillingAdmin).Post("/control/applications/{application_id}/billing/custom-charges", s.chargeCustom)
 			r.With(requireBillingAdmin).Post("/control/applications/{application_id}/billing/custom-checkouts", s.createCustomCheckout)
 			r.With(s.idempotent).Post("/control/applications/{application_id}/billing/checkout-sessions/{session_id}/resolve-not-created", s.resolveCheckoutNotCreated)
 			r.Get("/control/applications/{application_id}/billing/subscriptions/{subscription_id}", s.getSubscription)
@@ -479,6 +480,7 @@ func New(app *platform.App, adminAssets string) http.Handler {
 		r.With(s.requireApplicationActor).Get("/applications/{application_id}/subjects/{subject_type}/{subject_id}/entitlements", s.serviceSubjectEntitlements)
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/billing/merchants", s.createBillingMerchant)
 		r.With(s.requireApplicationActor, requireBalanceAdjustment, s.idempotent).Post("/applications/{application_id}/billing/balance-adjustments", s.adjustBalance)
+		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/custom-charges", s.chargeCustom)
 		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/custom-checkouts", s.createCustomCheckout)
 		r.With(s.requireApplicationActor).Get("/applications/{application_id}/billing/payments", s.servicePayments)
 		r.With(s.requireApplicationActor).Get("/applications/{application_id}/billing/payments/{payment_id}", s.servicePayments)
@@ -1019,6 +1021,7 @@ WHERE c.application_id=$1 AND c.client_id=$2 AND c.disabled_at IS NULL AND a.del
 			return
 		}
 		current := kernel.Actor{Type: "client", ID: clientDatabaseID, ApplicationID: applicationID.String(), Permissions: strings.Fields(claims.Scope)}
+		current.CustomSavedRequested = claims.CustomSavedRequested
 		next.ServeHTTP(w, r.WithContext(kernel.WithActor(r.Context(), current)))
 	})
 }

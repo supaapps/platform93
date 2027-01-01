@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/text/currency"
 
+	"github.com/supaapps/platform93/internal/generated"
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/platform"
 )
@@ -84,24 +86,38 @@ func (s *Server) methodAccess(w http.ResponseWriter, r *http.Request) *methodSco
 }
 
 type setupTerms struct {
-	Price    *uuid.UUID `json:"catalog_price_id,omitempty"`
-	Merchant uuid.UUID  `json:"merchant_id"`
-	Provider uuid.UUID  `json:"provider_id"`
-	Version  string     `json:"agreement_version"`
-	Agreed   bool       `json:"agreed"`
-	Purpose  string     `json:"purpose"`
-	Timing   string     `json:"timing"`
-	Currency string     `json:"currency"`
-	Maximum  int64      `json:"max_amount_minor"`
-	Success  string     `json:"success_uri"`
-	Cancel   string     `json:"cancel_uri"`
+	Order    *generated.CustomCheckoutCreate `json:"custom_order,omitempty"`
+	Price    *uuid.UUID                      `json:"catalog_price_id,omitempty"`
+	Merchant uuid.UUID                       `json:"merchant_id"`
+	Provider uuid.UUID                       `json:"provider_id"`
+	Version  string                          `json:"agreement_version"`
+	Agreed   bool                            `json:"agreed"`
+	Purpose  string                          `json:"purpose"`
+	Timing   string                          `json:"timing"`
+	Currency string                          `json:"currency"`
+	Maximum  int64                           `json:"max_amount_minor"`
+	Success  string                          `json:"success_uri"`
+	Cancel   string                          `json:"cancel_uri"`
 }
 
 func (in setupTerms) valid() bool {
+	if in.Order != nil {
+		o := in.Order
+		if in.Purpose != "custom" || in.Timing != "once" || in.Price != nil || o.MerchantId != in.Merchant ||
+			o.TotalMinor != in.Maximum || string(o.Currency) != in.Currency || o.SuccessUri != in.Success || o.CancelUri != in.Cancel {
+			return false
+		}
+	}
 	unit, err := currency.ParseISO(in.Currency)
 	return err == nil && unit != currency.XXX && unit.String() == in.Currency && in.Agreed && in.Version == "off_session_v1" &&
 		in.Merchant != uuid.Nil && in.Provider != uuid.Nil && in.Maximum > 0 && in.Maximum <= 9007199254740991 &&
-		((in.Price == nil && (in.Purpose == "invoice" && in.Timing == "on_due_date" || in.Purpose == "subscription" && in.Timing == "on_renewal")) || (in.Price != nil && in.Purpose == "catalog" && in.Timing == "once"))
+		(in.Order != nil || (in.Price == nil && (in.Purpose == "invoice" && in.Timing == "on_due_date" || in.Purpose == "subscription" && in.Timing == "on_renewal")) || (in.Price != nil && in.Purpose == "catalog" && in.Timing == "once"))
+}
+
+func customDigest(order generated.CustomCheckoutCreate) []byte {
+	raw, _ := json.Marshal(order)
+	sum := sha256.Sum256(raw)
+	return sum[:]
 }
 
 func (s *Server) setupPaymentMethod(w http.ResponseWriter, r *http.Request) {
@@ -124,16 +140,33 @@ func (s *Server) setupPaymentMethod(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 422, "invalid_setup_terms", "Explicit off-session agreement, valid terms and registered redirects are required.")
 		return
 	}
+	var approval []byte
+	var method string
+	if o := in.Order; o != nil {
+		terms, invalid := customTerms(m.app.String(), *o)
+		var enabled bool
+		if invalid != nil || customManual(*o) || terms.ValidateTotal() != nil || actor(r).SessionID == "" || o.SubjectId != m.subject || string(o.SubjectType) != m.kind ||
+			m.tx.QueryRow(ctx, `SELECT saved_charges_enabled FROM custom_checkout_policies WHERE application_id=$1
+ AND provider_connection_id=$2 AND currency=$3 AND $4 BETWEEN minimum_minor AND maximum_minor
+ AND EXISTS(SELECT FROM provider_connections WHERE application_id=$1 AND id=$2 AND status='active' AND provider='stripe')
+ AND EXISTS(SELECT FROM addresses a JOIN billing_profiles p ON p.application_id=a.application_id AND p.id=a.billing_profile_id
+ WHERE a.application_id=$1 AND a.id=$5 AND a.version=$6 AND a.is_active AND p.subject_type=$7 AND p.subject_id=$8 AND p.merchant_id=$9)`,
+				m.app, in.Provider, in.Currency, in.Maximum, o.AddressId, o.AddressVersion, m.kind, m.subject, in.Merchant).Scan(&enabled) != nil || !enabled {
+			methodDenied(w, r)
+			return
+		}
+		approval, method = customDigest(*o), string(o.PaymentMethod)
+	}
 	body, _ := json.Marshal(in)
 	hash := kernel.RequestHash(r, body)
 	digest := checkoutRequestKey(r)
 	_, err := m.tx.Exec(ctx, `INSERT INTO payment_method_consents
  (id,application_id,profile_id,merchant_id,subject_type,subject_id,payer_id,payer_generation,provider_connection_id,provider_generation,
- request_key,request_hash,agreement_version,purpose,timing,currency,max_amount_minor,catalog_price_id)
- SELECT $1,p.application_id,p.id,p.merchant_id,p.subject_type,p.subject_id,$6,$7,pc.id,pc.method_generation,$9,$10,$11,$12,$13,$14,$15,$16
+ request_key,request_hash,agreement_version,purpose,timing,currency,max_amount_minor,catalog_price_id,custom_digest,custom_method)
+ SELECT $1,p.application_id,p.id,p.merchant_id,p.subject_type,p.subject_id,$6,$7,pc.id,pc.method_generation,$9,$10,$11,$12,$13,$14,$15,$16,$17,nullif($18,'')
  FROM billing_profiles p JOIN provider_connections pc ON pc.id=$8
  WHERE p.application_id=$2 AND p.subject_type=$3 AND p.subject_id=$4 AND p.merchant_id=$5 AND pc.webhook_secret_ciphertext IS NOT NULL
- ON CONFLICT(application_id,request_key) DO NOTHING`, kernel.NewID(), m.app, m.kind, m.subject, in.Merchant, m.payer, m.generation, in.Provider, digest, hash, in.Version, in.Purpose, in.Timing, in.Currency, in.Maximum, in.Price)
+ ON CONFLICT(application_id,request_key) DO NOTHING`, kernel.NewID(), m.app, m.kind, m.subject, in.Merchant, m.payer, m.generation, in.Provider, digest, hash, in.Version, in.Purpose, in.Timing, in.Currency, in.Maximum, in.Price, approval, method)
 	if err != nil {
 		var dbErr *pgconn.PgError
 		if in.Price != nil && errors.As(err, &dbErr) && dbErr.Code == "23514" {
@@ -183,7 +216,7 @@ func (s *Server) listPaymentMethods(w http.ResponseWriter, r *http.Request) {
  JOIN billing_profiles p ON p.application_id=m.application_id AND p.id=m.profile_id AND p.merchant_id=m.merchant_id
  JOIN provider_connections pc ON pc.id=m.provider_connection_id AND pc.method_generation=m.provider_generation
  WHERE m.application_id=$1 AND m.subject_type=$2 AND m.subject_id=$3 AND m.payer_id=$4 AND m.payer_generation=$5
- AND activated_at IS NOT NULL AND revoked_at IS NULL AND make_date(exp_year,exp_month,1)+interval '1 month'>now() AT TIME ZONE 'UTC'
+ AND activated_at IS NOT NULL AND revoked_at IS NULL AND (sepa_mandate IS NOT NULL OR make_date(exp_year,exp_month,1)+interval '1 month'>now() AT TIME ZONE 'UTC')
  AND pc.status='active' AND pc.provider='stripe' AND (pc.application_id=a.id OR
  (pc.application_id IS NULL AND pc.inheritable AND (pc.organization_id IS NULL OR pc.organization_id=a.organization_id)))`,
 		m.app, m.kind, m.subject, m.payer, m.generation).Scan(&items)
@@ -221,7 +254,7 @@ func (s *Server) defaultPaymentMethod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag, err := m.tx.Exec(ctx, `UPDATE payment_method_consents SET is_default=true WHERE id=$1 AND activated_at IS NOT NULL
- AND make_date(exp_year,exp_month,1)+interval '1 month'>now() AT TIME ZONE 'UTC'`, m.method)
+ AND purpose<>'custom' AND make_date(exp_year,exp_month,1)+interval '1 month'>now() AT TIME ZONE 'UTC'`, m.method)
 	if err != nil || tag.RowsAffected() != 1 || m.tx.Commit(ctx) != nil {
 		kernel.WriteProblem(w, r, 409, "method_not_available", "An active payment method is required.")
 		return

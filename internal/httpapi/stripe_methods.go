@@ -18,6 +18,7 @@ import (
 )
 
 type methodProvider struct {
+	kind, mandate                              string
 	secret, version, customer, session, method string
 	closed, detached                           bool
 }
@@ -26,12 +27,13 @@ func (s *Server) methodProvider(ctx context.Context, app, id, connection uuid.UU
 	var p methodProvider
 	var cipher string
 	err := s.app.DB.QueryRow(ctx, `SELECT pc.secret_ciphertext,pc.api_version,coalesce(m.provider_customer_id,''),
- coalesce(m.provider_session_id,''),coalesce(m.payment_method_id,''),m.revoked_at IS NOT NULL,m.detached_at IS NOT NULL
+ coalesce(m.provider_session_id,''),coalesce(m.payment_method_id,''),m.revoked_at IS NOT NULL,m.detached_at IS NOT NULL,
+ coalesce(m.custom_method,'card'),coalesce(m.sepa_mandate,'')
  FROM payment_method_consents m JOIN applications a ON a.id=m.application_id
  JOIN provider_connections pc ON pc.id=m.provider_connection_id AND pc.method_generation=m.provider_generation
  WHERE a.id=$1 AND a.deleted_at IS NULL AND m.id=$2 AND pc.id=$3 AND pc.provider='stripe' AND pc.status='active'
  AND (pc.application_id=a.id OR (pc.application_id IS NULL AND pc.inheritable AND
- (pc.organization_id IS NULL OR pc.organization_id=a.organization_id)))`, app, id, connection).Scan(&cipher, &p.version, &p.customer, &p.session, &p.method, &p.closed, &p.detached)
+ (pc.organization_id IS NULL OR pc.organization_id=a.organization_id)))`, app, id, connection).Scan(&cipher, &p.version, &p.customer, &p.session, &p.method, &p.closed, &p.detached, &p.kind, &p.mandate)
 	if err != nil {
 		return p, err
 	}
@@ -67,7 +69,7 @@ func (s *Server) hostedMethodSetup(ctx context.Context, app, id uuid.UUID, in se
 	}
 	form := url.Values{
 		"mode": {"setup"}, "customer": {customer.ID}, "currency": {strings.ToLower(in.Currency)},
-		"payment_method_types[0]": {"card"}, "success_url": {in.Success}, "cancel_url": {in.Cancel},
+		"payment_method_types[0]": {p.kind}, "success_url": {in.Success}, "cancel_url": {in.Cancel},
 	}
 	schedule := "each invoice on its due date"
 	if in.Purpose == "subscription" {
@@ -76,6 +78,9 @@ func (s *Server) hostedMethodSetup(ctx context.Context, app, id uuid.UUID, in se
 		schedule = "one catalog purchase at price " + in.Price.String()
 	}
 	form.Set("custom_text[submit][message]", fmt.Sprintf("Save this card for off-session use for %s, up to %d minor units of %s per charge. No funds are reserved. You can remove this card to withdraw consent.", schedule, in.Maximum, in.Currency))
+	if in.Order != nil {
+		form.Set("custom_text[submit][message]", fmt.Sprintf("Approve one off-session payment of exactly %d minor units of %s for order %s. No funds are reserved. Remove this method to withdraw consent.", in.Maximum, in.Currency, in.Order.ExternalReference))
+	}
 	for k, v := range metadata {
 		form[k] = v
 		form["setup_intent_data[metadata]"+strings.TrimPrefix(k, "metadata")] = v
@@ -100,6 +105,7 @@ func (s *Server) hostedMethodSetup(ctx context.Context, app, id uuid.UUID, in se
 }
 
 type stripeCardMethod struct {
+	SEPA     struct{ Last4 string } `json:"sepa_debit"`
 	ID, Type string
 	Customer *string
 	Card     struct {
@@ -107,6 +113,13 @@ type stripeCardMethod struct {
 		Month        int `json:"exp_month"`
 		Year         int `json:"exp_year"`
 	}
+}
+
+func (p methodProvider) activeMandate(ctx context.Context, id, method string) bool {
+	var mandate map[string]any
+	return validMethodRef(id, "mandate") && p.request(ctx, "GET", "mandates/"+id, "", nil, &mandate) == nil &&
+		mandate["id"] == id && mandate["status"] == "active" && mandate["type"] == "multi_use" &&
+		stripeObjectID(mandate["payment_method"]) == method && nestedValue(mandate, "payment_method_details", "type") == "sepa_debit"
 }
 
 var cardDigits = regexp.MustCompile("^[0-9]{4}$")
@@ -149,6 +162,7 @@ func (s *Server) methodWebhook(w http.ResponseWriter, r *http.Request, applicati
 		return
 	}
 	var intent struct {
+		Mandate                     string
 		ID, Customer, Usage, Status string
 		Metadata                    map[string]string
 		Method                      stripeCardMethod `json:"payment_method"`
@@ -159,10 +173,21 @@ func (s *Server) methodWebhook(w http.ResponseWriter, r *http.Request, applicati
 	}
 	pm := intent.Method
 	card := pm.Card
+	var month, year *int
+	var mandate *string
+	valid := false
+	if pm.Type == "card" {
+		month, year = &card.Month, &card.Year
+		valid = cardBrand.MatchString(card.Brand) && card.Month >= 1 && card.Month <= 12 && card.Year >= 2000 && card.Year <= 9999
+	} else if pm.Type == "sepa_debit" && p.kind == pm.Type {
+		card.Brand, card.Last4 = "sepa_debit", pm.SEPA.Last4
+		mandate = &intent.Mandate
+		valid = p.closed || p.activeMandate(ctx, intent.Mandate, pm.ID)
+	}
 	if intent.ID != intentID || intent.Customer != p.customer || intent.Status != "succeeded" || intent.Usage != "off_session" ||
 		intent.Metadata["platform93_application_id"] != application || intent.Metadata["platform93_setup_id"] != id.String() ||
-		pm.Type != "card" || (pm.Customer == nil && !p.closed) || (pm.Customer != nil && *pm.Customer != p.customer) || !validMethodRef(pm.ID, "pm") ||
-		!cardDigits.MatchString(card.Last4) || !cardBrand.MatchString(card.Brand) || card.Month < 1 || card.Month > 12 || card.Year < 2000 || card.Year > 9999 {
+		pm.Type != p.kind || (pm.Customer == nil && !p.closed) || (pm.Customer != nil && *pm.Customer != p.customer) || !validMethodRef(pm.ID, "pm") ||
+		!cardDigits.MatchString(card.Last4) || !valid {
 		invalid()
 		return
 	}
@@ -178,9 +203,9 @@ func (s *Server) methodWebhook(w http.ResponseWriter, r *http.Request, applicati
 	}
 	err = s.withStripeTransaction(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE payment_method_consents SET activated_at=now(),setup_intent_id=$6,
- payment_method_id=$7,brand=$8,last_four=$9,exp_month=$10,exp_year=$11
+ payment_method_id=$7,brand=$8,last_four=$9,exp_month=$10,exp_year=$11,sepa_mandate=$12
  WHERE application_id=$1 AND id=$2 AND provider_connection_id=$3 AND provider_customer_id=$4 AND provider_session_id=$5
- AND revoked_at IS NULL AND activated_at IS NULL`, app, id, provider, p.customer, p.session, intentID, pm.ID, card.Brand, card.Last4, card.Month, card.Year)
+ AND revoked_at IS NULL AND activated_at IS NULL`, app, id, provider, p.customer, p.session, intentID, pm.ID, card.Brand, card.Last4, month, year, mandate)
 		if err != nil {
 			return err
 		}

@@ -7,6 +7,10 @@ a [manual card authorization](#manual-card-authorization). Neither path creates
 a local reservation, subscription, credit fallback, invoice or access grant.
 Keep supplier lookup, pricing and approval in the calling application.
 
+For a separately authorized off-session collection, see
+[approved saved charges](custom-saved-charges.md). Enabling Checkout does
+not enable that endpoint.
+
 ## Enable one application
 
 1. Apply migration 00036 and renew runtime grants. As the database owner,

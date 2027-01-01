@@ -123,6 +123,25 @@ type CustomCheckoutCreate struct {
 	Lines                []CustomCheckoutLine `json:"lines"`
 }
 
+type CustomChargeRequest struct {
+	PaymentMethodID string               `json:"payment_method_id"`
+	Order           CustomCheckoutCreate `json:"order"`
+}
+
+type CustomCharge struct {
+	OrderID     string `json:"order_id"`
+	AttemptID   string `json:"attempt_id"`
+	Status      string `json:"status"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+}
+
+func (c *Client) ChargeCustom(ctx context.Context, input CustomChargeRequest, key string) (CustomCharge, error) {
+	var charge CustomCharge
+	err := c.request(ctx, http.MethodPost, "/billing/custom-charges", input, key, &charge)
+	return charge, err
+}
+
 type CustomCheckout struct {
 	OrderID           string `json:"order_id"`
 	AttemptID         string `json:"attempt_id"`

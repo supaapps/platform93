@@ -24,30 +24,31 @@ type RoleClaims struct {
 }
 
 type Claims struct {
-	Issuer        string         `json:"iss"`
-	Subject       string         `json:"sub"`
-	Audience      []string       `json:"aud"`
-	ExpiresAt     int64          `json:"exp"`
-	IssuedAt      int64          `json:"iat"`
-	NotBefore     int64          `json:"nbf"`
-	JWTID         string         `json:"jti"`
-	SessionID     string         `json:"sid,omitempty"`
-	ApplicationID string         `json:"application_id,omitempty"`
-	ClientID      string         `json:"client_id,omitempty"`
-	ConnectionID  string         `json:"connection_id,omitempty"`
-	TokenKind     string         `json:"token_kind"`
-	ActorType     string         `json:"actor_type"`
-	Scope         string         `json:"scope"`
-	Roles         RoleClaims     `json:"roles"`
-	Email         string         `json:"email,omitempty"`
-	Locale        string         `json:"locale,omitempty"`
-	EmailVerified bool           `json:"email_verified,omitempty"`
-	IsOrgVerified bool           `json:"is_org_verified,omitempty"`
-	CustomClaims  map[string]any `json:"custom_claims,omitempty"`
-	AuthTime      float64        `json:"auth_time,omitempty"`
-	ACR           string         `json:"acr,omitempty"`
-	AMR           []string       `json:"amr,omitempty"`
-	Actor         *Actor         `json:"act,omitempty"`
+	Issuer               string         `json:"iss"`
+	Subject              string         `json:"sub"`
+	Audience             []string       `json:"aud"`
+	ExpiresAt            int64          `json:"exp"`
+	IssuedAt             int64          `json:"iat"`
+	NotBefore            int64          `json:"nbf"`
+	JWTID                string         `json:"jti"`
+	SessionID            string         `json:"sid,omitempty"`
+	ApplicationID        string         `json:"application_id,omitempty"`
+	ClientID             string         `json:"client_id,omitempty"`
+	ConnectionID         string         `json:"connection_id,omitempty"`
+	CustomSavedRequested bool           `json:"custom_saved_requested,omitempty"`
+	TokenKind            string         `json:"token_kind"`
+	ActorType            string         `json:"actor_type"`
+	Scope                string         `json:"scope"`
+	Roles                RoleClaims     `json:"roles"`
+	Email                string         `json:"email,omitempty"`
+	Locale               string         `json:"locale,omitempty"`
+	EmailVerified        bool           `json:"email_verified,omitempty"`
+	IsOrgVerified        bool           `json:"is_org_verified,omitempty"`
+	CustomClaims         map[string]any `json:"custom_claims,omitempty"`
+	AuthTime             float64        `json:"auth_time,omitempty"`
+	ACR                  string         `json:"acr,omitempty"`
+	AMR                  []string       `json:"amr,omitempty"`
+	Actor                *Actor         `json:"act,omitempty"`
 }
 
 type Actor struct {

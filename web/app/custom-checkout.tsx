@@ -15,10 +15,23 @@ export function CustomCheckoutForm({ api, path, customer, limits, allowExpiry }:
   const [manual, setManual] = useState(false);
   const [limit, setLimit] = useState(limits[0]!);
   const [result, setResult] = useState<generated.CustomCheckout>();
+  const [saved, setSaved] = useState(false);
+  const [submitted, setSubmitted] = useState<{ request: generated.CustomChargeRequest; key: string; charge: generated.CustomCharge }>();
+  const charge = submitted?.charge;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const indexes = Array.from({ length: count }, (_, i) => i);
   const address = customer.address;
+  async function collect(request: generated.CustomChargeRequest, key: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const charge = await api.request<generated.CustomCharge>("POST", path.replace(/custom-checkouts$/, "custom-charges"), request, { idempotencyKey: key });
+      setSubmitted({ request, key, charge });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Reconcile with the original key and terms.");
+    } finally { setBusy(false); }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!customer.merchant_id || !address?.id || !address.version || busy) return;
@@ -42,6 +55,10 @@ export function CustomCheckoutForm({ api, path, customer, limits, allowExpiry }:
         reference: get("line" + i) || undefined,
       })),
     };
+    if (saved) {
+      if (limit.saved_charges_enabled) await collect({ payment_method_id: get("consent"), order: input }, get("key"));
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -54,16 +71,21 @@ export function CustomCheckoutForm({ api, path, customer, limits, allowExpiry }:
     <summary>Payment-only Checkout</summary>
     <p>Approve a direct payment for {customer.name} at {address?.line1}, {address?.postal_code} {address?.city}, {address?.country_code}. No access is granted.</p>
     {error && <p role="alert">{error}</p>}
-    {result ? <p role="status">Order {result.order_id} created. <a href={result.url} rel="noreferrer" target="_blank">Open Checkout</a>. Payment is not yet confirmed.</p> :
+    {charge && <p role="status">Attempt {charge.attempt_id}: {charge.status}. {charge.status === "action_required"
+      ? "Return this attempt to the original payer for authentication."
+      : charge.status === "pending" ? "Not yet paid. Reconcile with the same key and order." : charge.status === "declined" ? "Do not retry. Obtain a new agreement." : "Payment confirmed."}</p>}
+    {submitted ? (charge?.status === "pending" || charge?.status === "action_required") &&
+      <button disabled={busy} onClick={() => collect(submitted.request, submitted.key)}>Reconcile payment</button> :
+      result ? <p role="status">Order {result.order_id} created. <a href={result.url} rel="noreferrer" target="_blank">Open Checkout</a>. Payment is not yet confirmed.</p> :
       <form className="detail-form" onSubmit={submit}>
         <label><span>Order reference</span><input name="reference" required maxLength={255} /></label>
         <label><span>Retry key</span><input name="key" required minLength={8} maxLength={255} /></label>
         <label><span>Reason</span><input name="reason" required maxLength={500} /></label>
         <label><span>Currency</span><SelectControl label="Currency" value={limit.currency}
-          onValueChange={v => { setManual(false); setLimit(limits.find(l => l.currency === v)!); }}>
+          onValueChange={v => { setManual(false); setSaved(false); setLimit(limits.find(l => l.currency === v)!); }}>
           {limits.map(l => <option key={l.currency} value={l.currency}>{l.currency}</option>)}
         </SelectControl></label>
-        {limit.allow_manual_capture && <label className="checkbox-field">
+        {!saved && limit.allow_manual_capture && <label className="checkbox-field">
           <Toggle checked={manual} onChange={event => setManual(event.target.checked)} />Authorize card now, capture later
         </label>}
         <label><span>Payment method</span><SelectControl key={limit.currency + manual} name="method" label="Payment method" defaultValue="card">
@@ -98,7 +120,9 @@ export function CustomCheckoutForm({ api, path, customer, limits, allowExpiry }:
         {count > 1 && <button type="button" disabled={busy} onClick={() => setCount(count - 1)}>Remove last line</button>}
         <label><span>Approved total including tax ({limit.currency})</span>
           <input name="total" type="number" required min={limit.minimum_minor} max={limit.maximum_minor} /></label>
-        <button disabled={busy}>Approve and create Checkout</button>
+        {!manual && limit.saved_charges_enabled && <label><input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)} />Use one-time saved agreement</label>}
+        {saved && <label><span>Approved payment method ID</span><input name="consent" required /></label>}
+        <button disabled={busy}>{saved ? "Charge approved order" : "Approve and create Checkout"}</button>
       </form>}
   </details>;
 }

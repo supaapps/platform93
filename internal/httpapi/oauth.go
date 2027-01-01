@@ -413,6 +413,12 @@ func (s *Server) issueTrackedOAuthToken(w http.ResponseWriter, r *http.Request, 
 			"token_kind": "machine", "actor_type": "client", "amr": []string{"client_credentials"}, "roles": effective.Roles,
 			"scope": strings.Join(effective.Scopes, " "),
 		}
+		// Existing immediate Checkout tokens can include role-derived scopes.
+		// Only an explicit joint request opts a machine into saved custom charges.
+		if slices.Contains(request.GetRequestedScopes(), applicationPermission(r, customCharge)) &&
+			slices.Contains(request.GetRequestedScopes(), applicationPermission(r, "billing/payments/charge")) {
+			session.AccessClaims.Extra["custom_saved_requested"] = true
+		}
 		request.SetSession(session)
 	} else if request.GetGrantTypes().ExactOne("refresh_token") || request.GetGrantTypes().ExactOne("authorization_code") {
 		storedSession, sessionOK := request.GetSession().(*oauthserver.Session)

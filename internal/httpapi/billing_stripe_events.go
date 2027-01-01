@@ -358,6 +358,9 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	}
 	failureCode := stringValue(nestedValue(object, "last_payment_error", "code"))
 	failureMessage := stringValue(nestedValue(object, "last_payment_error", "message"))
+	if metadataString(object, "platform93_custom_attempt") != "" {
+		failureMessage = ""
+	}
 	externalReference := metadataString(object, "platform93_external_reference")
 	if externalReference == "" && checkoutID != nil {
 		_ = tx.QueryRow(ctx, `SELECT COALESCE(external_reference,'') FROM checkout_sessions WHERE id=$1`, *checkoutID).Scan(&externalReference)

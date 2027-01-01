@@ -223,6 +223,10 @@ func (s *Server) authenticateCatalog(w http.ResponseWriter, r *http.Request) {
  ON a.application_id=m.application_id AND a.saved_method_id=m.id
  WHERE m.application_id=$1 AND m.id=$2 AND m.payer_id=$3 AND m.subject_type=$4 AND m.subject_id=$5 AND a.id=$6
  AND a.saved_status='action_required' AND m.revoked_at IS NULL FOR SHARE OF m`, m.app, m.method, m.payer, m.kind, m.subject, in.Attempt).Scan(&approved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.authenticateCustom(w, r, m, in.Attempt)
+		return
+	}
 	if err != nil || !approved || actor(r).SessionID == "" || platform.CheckMethodConsent(ctx, m.tx, m.app, m.method) != nil {
 		methodDenied(w, r)
 		return

@@ -10,12 +10,13 @@ const (
 )
 
 type Actor struct {
-	Type          string   `json:"type"`
-	ID            string   `json:"id,omitempty"`
-	ApplicationID string   `json:"application_id,omitempty"`
-	SessionID     string   `json:"session_id,omitempty"`
-	Permissions   []string `json:"permissions,omitempty"`
-	DelegatedBy   string   `json:"delegated_by,omitempty"`
+	CustomSavedRequested bool     `json:"-"`
+	Type                 string   `json:"type"`
+	ID                   string   `json:"id,omitempty"`
+	ApplicationID        string   `json:"application_id,omitempty"`
+	SessionID            string   `json:"session_id,omitempty"`
+	Permissions          []string `json:"permissions,omitempty"`
+	DelegatedBy          string   `json:"delegated_by,omitempty"`
 }
 
 func WithRequestID(ctx context.Context, value string) context.Context {

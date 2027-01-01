@@ -76,7 +76,7 @@ func customPolicy(ctx context.Context, tx pgx.Tx, a kernel.Actor, terms billings
  AND (($4='control_user' AND p.control_user_id=$5) OR ($4='client' AND EXISTS(
  SELECT FROM clients cl JOIN role_assignments ra ON ra.application_id=cl.application_id AND ra.client_id=cl.id
  JOIN roles ro ON ro.application_id=ra.application_id AND ro.id=ra.role_id
- WHERE cl.application_id=$1 AND cl.id=$5 AND cl.disabled_at IS NULL AND ro.scope='application'
+ WHERE cl.application_id=$1 AND cl.id=$5 AND cl.disabled_at IS NULL AND ro.scope='application' AND ra.workspace_id IS NULL
  AND 'billing:payments:charge_custom_amount'=ANY(ro.permissions)
  AND 'client_credentials'=ANY(cl.allowed_grants) AND $6=ANY(cl.allowed_scopes) FOR SHARE OF cl,ra,ro)))
  FOR SHARE OF p,c`, terms.ApplicationID, terms.Currency, terms.TotalMinor, a.Type, a.ID, "/applications/"+terms.ApplicationID+"/"+customCharge,
@@ -112,9 +112,19 @@ func customPolicy(ctx context.Context, tx pgx.Tx, a kernel.Actor, terms billings
 }
 
 func (s *Server) createCustomCheckout(w http.ResponseWriter, r *http.Request) {
+	s.customOrder(w, r, false)
+}
+
+func (s *Server) chargeCustom(w http.ResponseWriter, r *http.Request) {
+	if s.catalogAuthority(w, r) {
+		s.customOrder(w, r, true)
+	}
+}
+
+func (s *Server) customOrder(w http.ResponseWriter, r *http.Request, saved bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	app, a, ctx := chi.URLParam(r, "application_id"), actor(r), r.Context()
-	if a.Type != "control_user" && (a.Type != "client" || !slices.Contains(a.Permissions, applicationPermission(r, customCharge))) {
+	if a.Type != "control_user" && (a.Type != "client" || saved && !a.CustomSavedRequested || !slices.Contains(a.Permissions, applicationPermission(r, customCharge))) {
 		kernel.WriteProblem(w, r, 403, "custom_checkout_forbidden", "An explicit custom charge grant is required.")
 		return
 	}
@@ -125,22 +135,36 @@ func (s *Server) createCustomCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Header.Set("Idempotency-Key", key)
 	var in generated.CustomCheckoutCreate
-	if !kernel.DecodeJSON(w, r, &in) {
+	var request generated.CustomChargeRequest
+	if saved {
+		if !kernel.DecodeJSON(w, r, &request) {
+			return
+		}
+		in = request.Order
+	} else if !kernel.DecodeJSON(w, r, &in) {
 		return
 	}
 	terms, err := customTerms(app, in)
-	if err != nil || !s.billingRedirectAllowed(r, in.SuccessUri) || !s.billingRedirectAllowed(r, in.CancelUri) {
+	if err != nil || saved && (request.PaymentMethodId == uuid.Nil || customManual(in)) || !s.billingRedirectAllowed(r, in.SuccessUri) || !s.billingRedirectAllowed(r, in.CancelUri) {
 		kernel.WriteProblem(w, r, 422, "invalid_custom_checkout", "Check the approved lines, amount, payment method and redirects.")
 		return
 	}
 	raw, _ := json.Marshal(in)
+	prefix := "custom:"
+	if saved {
+		raw, _ = json.Marshal(request)
+		prefix = "custom-saved:"
+	}
 	var order billingorder.Result
 	err = pgx.BeginFunc(ctx, s.app.DB, func(tx pgx.Tx) error {
 		provider, policy, e := customPolicy(ctx, tx, a, terms, in)
 		if e != nil {
 			return e
 		}
-		order, e = billingorder.Create(ctx, tx, billingorder.Command{Terms: terms, MerchantID: in.MerchantId.String(), Key: "custom:" + checkoutRequestKey(r), Hash: kernel.RequestHash(r, raw), Router: s.orderRouter(), Policy: policy})
+		if saved && !liveCatalogGrant(r, tx) {
+			return errCustomDenied
+		}
+		order, e = billingorder.Create(ctx, tx, billingorder.Command{Terms: terms, MerchantID: in.MerchantId.String(), Key: prefix + checkoutRequestKey(r), Hash: kernel.RequestHash(r, raw), Router: s.orderRouter(), Policy: policy})
 		if e != nil || order.Replay {
 			return e
 		}
@@ -149,8 +173,17 @@ func (s *Server) createCustomCheckout(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return e
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO custom_checkouts(application_id,order_id,attempt_id,provider_connection_id,external_reference)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, app, order.ID, attempt, provider, in.ExternalReference)
+		var calculation, state, method any
+		action := "billing.custom_checkout.approved"
+		if saved {
+			calculation, e = s.prepareCustomCharge(ctx, tx, app, provider, request, order, attempt)
+			if e != nil {
+				return e
+			}
+			state, method, action = "pending", request.PaymentMethodId, "billing.custom_charge.approved"
+		}
+		tag, e := tx.Exec(ctx, `INSERT INTO custom_checkouts(application_id,order_id,attempt_id,provider_connection_id,external_reference,calculation_id,saved_method_id,saved_status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, app, order.ID, attempt, provider, in.ExternalReference, calculation, method, state)
 		if e != nil {
 			return e
 		}
@@ -163,10 +196,14 @@ func (s *Server) createCustomCheckout(w http.ResponseWriter, r *http.Request) {
 		}
 		changes, _ := json.Marshal(map[string]any{"credential_id": credential, "currency": in.Currency, "total_minor": in.TotalMinor, "attempt_id": attempt})
 		_, e = tx.Exec(ctx, `INSERT INTO audit_records(application_id,actor_type,actor_id,action,target_type,target_id,reason,changes)
- VALUES($1,$2,$3,'billing.custom_checkout.approved','billing_order',$4,$5,$6)`, app, a.Type, a.ID, order.ID, in.Reason, changes)
+ VALUES($1,$2,$3,$7,'billing_order',$4,$5,$6)`, app, a.Type, a.ID, order.ID, in.Reason, changes, action)
 		return e
 	})
 	var result generated.CustomCheckout
+	if err == nil && saved {
+		s.syncCustomCharge(w, r, terms, request, order)
+		return
+	}
 	if err == nil {
 		result, err = s.dispatchCustom(ctx, a, terms, in, order.ID)
 	}

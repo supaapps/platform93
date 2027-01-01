@@ -292,6 +292,15 @@ final class MachineClient
         return $this->request('POST', '/billing/custom-checkouts', $input, $idempotencyKey);
     }
 
+    /**
+     * @param array{payment_method_id:string,order:CustomCheckoutCreate} $input
+     * @return array{order_id:string,attempt_id:string,status:'pending'|'action_required'|'succeeded'|'declined',amount_minor:int,currency:string}
+     */
+    public function chargeCustom(array $input, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/custom-charges', $input, $idempotencyKey);
+    }
+
     /** @param array<string,string> $input @return array<string,mixed> */
     public function chargeCatalog(array $input, string $idempotencyKey): array
     {

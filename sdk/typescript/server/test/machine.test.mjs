@@ -27,6 +27,12 @@ test("custom checkout sends an approved order, not a catalog checkout", async ()
   };
   const fetch = async (url, init) => {
     if (new URL(url).pathname === "/oidc/token") return Response.json({ access_token: "machine", expires_in: 300 });
+    if (new URL(url).pathname === "/v1/applications/app/billing/custom-charges") {
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers["Idempotency-Key"], "saved-order");
+      assert.deepEqual(JSON.parse(init.body), { order: input, payment_method_id: "method" });
+      return Response.json({ status: "pending" });
+    }
     assert.equal(new URL(url).pathname, "/v1/applications/app/billing/custom-checkouts");
     assert.equal(init.method, "POST");
     assert.equal(init.headers.Authorization, "Bearer machine");
@@ -36,6 +42,7 @@ test("custom checkout sends an approved order, not a catalog checkout", async ()
   };
   const client = new Platform93MachineClient({ baseUrl: "https://platform93.example", applicationId: "app", clientId: "client", clientSecret: "fixture", fetch });
   assert.equal((await client.createCustomCheckout(input, "custom-order")).order_id, "order");
+  assert.equal((await client.chargeCustom({ order: input, payment_method_id: "method" }, "saved-order")).status, "pending");
   Object.assign(input, { capture_method: "manual", allow_partial_capture: true, agree_to_expiry_capture: false });
   assert.equal((await client.createCustomCheckout(input, "custom-order")).order_id, "order");
 });

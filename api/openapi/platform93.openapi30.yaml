@@ -5221,6 +5221,78 @@ paths:
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/custom-charges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceChargeCustom
+      tags:
+        - Billing
+      summary: Collect one payer-approved custom order
+      description: Requires saved charge authority and custom amount authorization. Replay only reconciles the original attempt.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomChargeRequest'
+      responses:
+        '200':
+          description: Current collection status, not proof of settlement unless succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomCharge'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/custom-charges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: adminChargeCustom
+      tags:
+        - Billing
+      summary: Collect one payer-approved custom order
+      description: Requires saved charge authority and custom amount authorization. Replay only reconciles the original attempt.
+      security:
+        - controlCookie: []
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomChargeRequest'
+      responses:
+        '200':
+          description: Current collection status, not proof of settlement unless succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomCharge'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/billing/catalog-charges:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -14294,6 +14366,9 @@ components:
             - invoice
             - subscription
             - catalog
+            - custom
+        custom_order:
+          $ref: '#/components/schemas/CustomCheckoutCreate'
         timing:
           type: string
           enum:
@@ -14360,8 +14435,6 @@ components:
         - max_amount_minor
         - brand
         - last_four
-        - exp_month
-        - exp_year
         - is_default
       properties:
         id:
@@ -14386,6 +14459,7 @@ components:
             - invoice
             - subscription
             - catalog
+            - custom
         timing:
           type: string
           enum:
@@ -17894,6 +17968,45 @@ components:
               expires_at:
                 type: string
                 format: date-time
+    CustomChargeRequest:
+      description: Use the exact immediate order approved at setup. Manual capture, partial capture and capture on expiry are not available for saved charges.
+      type: object
+      additionalProperties: false
+      required:
+        - payment_method_id
+        - order
+      properties:
+        payment_method_id:
+          $ref: '#/components/schemas/UUID'
+        order:
+          $ref: '#/components/schemas/CustomCheckoutCreate'
+    CustomCharge:
+      description: Collection of one approved custom order. A pending result is not proof of payment and must not trigger collection through another method.
+      type: object
+      additionalProperties: false
+      required:
+        - order_id
+        - attempt_id
+        - status
+        - amount_minor
+        - currency
+      properties:
+        order_id:
+          $ref: '#/components/schemas/UUID'
+        attempt_id:
+          $ref: '#/components/schemas/UUID'
+        status:
+          type: string
+          enum:
+            - pending
+            - declined
+            - action_required
+            - succeeded
+        amount_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
     CustomCheckoutCreate:
       type: object
       additionalProperties: false
@@ -19243,6 +19356,8 @@ components:
               allow_manual_capture:
                 type: boolean
               allow_partial_capture:
+                type: boolean
+              saved_charges_enabled:
                 type: boolean
         version:
           type: integer
