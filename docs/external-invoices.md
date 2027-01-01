@@ -60,7 +60,8 @@ contact the archive, follow a redirect or verify the remote contents.
   order line, charge and snapshot links. Check the status: `review` retains
   evidence but claims **no** lines. Resolve differences in accounting. A
   replacement invoice can link a reviewed invoice on that run via `corrects_id`
-  using a new external ID and number. Existing documents are never edited.
+  using a new external ID and number. The reviewed invoice retains its number:
+  reusing it returns 409 even with `corrects_id`. Existing documents are never edited.
 - `matched` moves only the matched service amounts from uninvoiced to invoiced.
   No external tax amount increases exposure. A prior waiver or insufficient
   remaining balance prevents automatic classification. A subsequent waiver
@@ -90,4 +91,7 @@ import. Keep downloads private and do not log document bodies or references.
 
 The database holds encrypted copies. Erasing a profile removes the readable
 copies and run exports but retains the allocation and deduplication records.
+Retrying against the erased profile or run returns 404, not the original
+result. On another valid run in the same scope, reusing the erased document's
+external ID or its number for the same kind returns 409.
 Workspace ownership changes do not replace the historical billing snapshot.
