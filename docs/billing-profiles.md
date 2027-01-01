@@ -27,16 +27,20 @@ Include the current version; reload on conflict. For example:
 ```
 
 All fields except version are optional. Individuals can declare `individual`
-without a tax number. Omitted fields are preserved. Empty strings clear the new
-contact, legal name, billing email and locale fields. A supplied `tax_ids`
-array replaces the list; use `[]` to clear it. Types are lowercase identifiers,
-not proof of tax registration. The legacy scalar remains separate.
+without a tax number. Omitted fields and JSON `null` leave values unchanged.
+Use `""` to clear `email`, `tax_id`, `legal_name`, `contact_name`, `billing_email`
+or `locale`. Neither `name` nor `customer_type` can be cleared by PATCH.
+A supplied `tax_ids` array replaces the list; use `[]` to clear it. This does
+not change the legacy `tax_id`, or vice versa. Types are lowercase identifiers,
+not proof of tax registration.
 
 Use the existing user or workspace addresses for postal information, including
 `country_code` and `region`. The active address is referenced by
 `default_address_id`. When creating a Stripe customer, explicit legal name and
-billing email take precedence over profile name and email. Existing Stripe
-customers are reused. Typed tax IDs are not sent as provider metadata.
+billing email take precedence over profile name and email. Only the legacy
+`tax_id` is sent as `platform93_tax_id` metadata on creation. Typed `tax_ids`
+stay local. Neither field registers tax IDs with Stripe. Existing customers
+are reused; profile edits do not sync changes to them.
 
 ## Legal seller
 
@@ -47,6 +51,7 @@ Send a distinct `Idempotency-Key` for each operation and reuse it for retries.
 2. POST `/subjects/{subject_type}/{subject_id}/billing/merchant` with the profile
    `version`, `merchant_id` and optionally an `accounting_reference`. Use the same
    seller and latest version to change the reference, or an empty string to clear it.
+   Omitting the reference or sending `null` preserves it.
 3. Read the updated profile via GET `/subjects/{subject_type}/{subject_id}/billing`
    with application `billing/read`, or through the existing profile endpoints.
 

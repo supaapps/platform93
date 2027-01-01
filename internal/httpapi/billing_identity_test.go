@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/pressly/goose/v3"
@@ -85,6 +86,54 @@ func TestBillingIdentity(t *testing.T) {
 	}
 }
 
+func TestBillingIdentityLimitsAndClearing(t *testing.T) {
+	b := newBillingReviewFixture(t)
+	token := b.accessToken(false)
+	const path = "/me/billing-profile"
+	name := strings.Repeat("é", 200)
+	ids := make([]billingTaxID, 20)
+	for i := range ids {
+		ids[i] = billingTaxID{Type: strings.Repeat("a", 40), Value: strings.Repeat("é", 100)}
+	}
+	for _, bad := range []map[string]any{
+		{"name": "  "}, {"customer_type": ""}, {"legal_name": name + "x"}, {"contact_name": name + "x"},
+		{"billing_email": "Name <user@example.test>"}, {"billing_email": strings.Repeat("a", 255) + "@example.test"},
+		{"locale": "en-x-" + strings.Repeat("abcdef-", 9) + "a"},
+		{"tax_ids": append(ids, ids[0])},
+		{"tax_ids": []billingTaxID{{Type: "VAT", Value: "1"}}},
+		{"tax_ids": []billingTaxID{{Type: ids[0].Type + "a", Value: "1"}}},
+		{"tax_ids": []billingTaxID{{Type: "vat", Value: " \t"}}},
+		{"tax_ids": []billingTaxID{{Type: "vat", Value: ids[0].Value + "x"}}},
+	} {
+		bad["version"] = 1
+		b.profileCall("PATCH", path, token, bad, 422)
+	}
+	b.profileCall("PATCH", path, token, map[string]any{
+		"version": 1, "customer_type": "business", "legal_name": name, "contact_name": name,
+		"billing_email": "team@example.test", "locale": "en", "tax_ids": ids, "tax_id": "legacy",
+	}, 204)
+	b.profileCall("PATCH", path, token, map[string]any{
+		"version": 2, "customer_type": nil, "tax_ids": nil, "tax_id": "", "legal_name": nil,
+	}, 204)
+	p := b.profileCall("GET", path, token, nil, 200)
+	if p["tax_id"] != nil || len(p["tax_ids"].([]any)) != 20 || p["legal_name"] != name || p["customer_type"] != "business" {
+		t.Fatal(p)
+	}
+	b.profileCall("PATCH", path, token, map[string]any{
+		"version": 3, "email": "", "legal_name": "", "contact_name": "", "billing_email": "",
+		"locale": "", "tax_ids": []billingTaxID{}, "tax_id": "legacy",
+	}, 204)
+	p = b.profileCall("GET", path, token, nil, 200)
+	if p["tax_id"] != "legacy" || len(p["tax_ids"].([]any)) != 0 {
+		t.Fatal(p)
+	}
+	for _, field := range []string{"email", "legal_name", "contact_name", "billing_email", "locale"} {
+		if value, ok := p[field]; !ok || value != nil {
+			t.Fatalf("%s not cleared: %v", field, p)
+		}
+	}
+}
+
 func TestBillingIdentityOptInDenial(t *testing.T) {
 	b := newBillingReviewFixture(t)
 	token := b.accessToken(false)
@@ -120,6 +169,8 @@ func TestBillingMerchantIsolation(t *testing.T) {
 	}
 	path := "/billing/merchants"
 	seller := map[string]string{"legal_name": "Example seller"}
+	post(path, map[string]string{"legal_name": "  "}, "empty-seller", token, 422)
+	post(path, map[string]string{"legal_name": strings.Repeat("x", 201)}, "long-seller", token, 422)
 	post(path, seller, "user-denied", b.accessToken(false), 403)
 	id := post(path, seller, "seller-one", token, 201)
 	if id != post(path, seller, "seller-one", token, 201) {
@@ -150,7 +201,16 @@ func TestBillingMerchantIsolation(t *testing.T) {
 	post("/subjects/user/"+foreignUser.String()+"/billing/merchant", binding, "foreign-user", token, 404)
 	subject := "/subjects/user/" + b.user + "/billing"
 	path = subject + "/merchant"
+	post(path, map[string]any{"version": 0, "merchant_id": id}, "zero-version", token, 422)
+	post(path, map[string]any{"version": 1}, "no-merchant", token, 422)
+	post(path, map[string]any{"version": 1, "merchant_id": id, "accounting_reference": strings.Repeat("x", 201)}, "long-reference", token, 422)
 	post(path, map[string]any{"version": 1, "merchant_id": foreignSeller}, "foreign-seller", token, 409)
+	post(path, map[string]any{"version": 1, "merchant_id": kernel.NewID()}, "missing-seller", token, 409)
+	post(path, map[string]any{"version": 2, "merchant_id": id}, "stale-version", token, 409)
+	var count int
+	if err := b.app.DB.QueryRow(t.Context(), `SELECT count(*) FROM billing_profiles WHERE subject_id IN ($1,$2)`, b.user, foreignUser).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("profiles after rejected binds: %d, err=%v", count, err)
+	}
 	post(path, binding, "bind-seller", token, 204)
 	post(path, binding, "bind-seller", token, 204)
 	post(path, map[string]any{"version": 2, "merchant_id": other}, "rebind-seller", token, 409)
@@ -160,6 +220,57 @@ func TestBillingMerchantIsolation(t *testing.T) {
 	}
 	if _, err := b.app.DB.Exec(context.Background(), `UPDATE billing_profiles SET merchant_id=$1 WHERE id=$2`, other, profile["id"]); err == nil {
 		t.Fatal("reassigned merchant")
+	}
+	post(path, map[string]any{"version": 2, "merchant_id": id, "accounting_reference": nil}, "keep-reference", token, 204)
+	if got := b.profileCall("GET", subject, token, nil, 200)["billing_profile"].(map[string]any)["accounting_reference"]; got != "A-1" {
+		t.Fatalf("reference not preserved: %v", got)
+	}
+	post(path, map[string]any{"version": 3, "merchant_id": id, "accounting_reference": ""}, "clear-reference", token, 204)
+	if got := b.profileCall("GET", subject, token, nil, 200)["billing_profile"].(map[string]any)["accounting_reference"]; got != nil {
+		t.Fatalf("reference not cleared: %v", got)
+	}
+}
+
+func TestBillingMerchantConcurrentBind(t *testing.T) {
+	b := newBillingReviewFixture(t)
+	token := b.machineToken()
+	path := "/subjects/workspace/" + b.workspace + "/billing/merchant"
+	sellers := []string{kernel.NewID().String(), kernel.NewID().String()}
+	for _, id := range sellers {
+		b.exec(`INSERT INTO billing_merchants(id,application_id,legal_name) VALUES($1,$2,'Seller')`, id, b.application)
+	}
+	bind := func(id string) *httptest.ResponseRecorder {
+		return b.jsonCall(path, map[string]any{"version": 1, "merchant_id": id, "accounting_reference": id}, token, "bind-"+id)
+	}
+	start := make(chan struct{})
+	type result struct {
+		id string
+		w  *httptest.ResponseRecorder
+	}
+	results := make(chan result, len(sellers))
+	for _, id := range sellers {
+		go func() {
+			<-start
+			results <- result{id, bind(id)}
+		}()
+	}
+	close(start)
+	winner, loser := <-results, <-results
+	if winner.w.Code != 204 {
+		winner, loser = loser, winner
+	}
+	if winner.w.Code != 204 || loser.w.Code != 409 || !strings.Contains(loser.w.Body.String(), "billing_binding_conflict") {
+		t.Fatalf("binds: %d %s, %d %s", winner.w.Code, winner.w.Body, loser.w.Code, loser.w.Body)
+	}
+	if w := bind(winner.id); w.Code != 204 || w.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("retry: %d %s", w.Code, w.Body)
+	}
+	var seller, reference string
+	var version int
+	err := b.app.DB.QueryRow(t.Context(), `SELECT merchant_id, accounting_reference, version FROM billing_profiles
+WHERE application_id=$1 AND subject_type='workspace' AND subject_id=$2`, b.application, b.workspace).Scan(&seller, &reference, &version)
+	if err != nil || seller != winner.id || reference != winner.id || version != 2 {
+		t.Fatalf("expected winner %s at version 2, got %s %s %d: %v", winner.id, seller, reference, version, err)
 	}
 }
 

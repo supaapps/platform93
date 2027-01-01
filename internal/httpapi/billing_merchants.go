@@ -44,12 +44,19 @@ func (s *Server) bindBillingMerchant(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 422, "invalid_binding", "A subject, seller and current profile version are required.")
 		return
 	}
-	profile, err := s.ensureBillingProfile(r.Context(), s.app.DB, app, kind, subject)
+	ctx := r.Context()
+	tx, err := s.app.DB.Begin(ctx)
+	if err != nil {
+		kernel.WriteProblem(w, r, 503, "billing_unavailable", "The seller could not be assigned.")
+		return
+	}
+	defer tx.Rollback(ctx)
+	profile, err := s.ensureBillingProfile(ctx, tx, app, kind, subject)
 	if err != nil {
 		kernel.WriteProblem(w, r, 404, "billing_subject_not_found", "The billing subject was not found.")
 		return
 	}
-	result, err := s.app.DB.Exec(r.Context(), `UPDATE billing_profiles p
+	result, err := tx.Exec(ctx, `UPDATE billing_profiles p
  SET merchant_id=$1, accounting_reference=NULLIF(trim(COALESCE($2,accounting_reference)),''),
  version=version+1,updated_at=now()
  WHERE p.application_id=$3 AND p.id=$4 AND p.version=$5 AND (p.merchant_id IS NULL OR p.merchant_id=$1)
@@ -61,6 +68,10 @@ func (s *Server) bindBillingMerchant(w http.ResponseWriter, r *http.Request) {
 	}
 	if result.RowsAffected() != 1 {
 		kernel.WriteProblem(w, r, 409, "billing_binding_conflict", "Check the seller and current billing profile version.")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		kernel.WriteProblem(w, r, 503, "billing_unavailable", "The seller could not be assigned.")
 		return
 	}
 	w.WriteHeader(204)

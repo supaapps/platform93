@@ -177,7 +177,8 @@ func (s *Server) updateBillingProfile(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_billing_profile", "Billing profile fields and the current version must be valid.")
 		return
 	}
-	profileID, err := s.ensureBillingProfile(r.Context(), s.app.DB, chi.URLParam(r, "application_id"), subjectType, subjectID)
+	app := chi.URLParam(r, "application_id")
+	profileID, err := s.ensureBillingProfile(r.Context(), s.app.DB, app, subjectType, subjectID)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "billing_profile_not_found", "The billing profile was not found.")
 		return
@@ -188,8 +189,8 @@ tax_id=CASE WHEN $3::text IS NULL THEN tax_id ELSE NULLIF(trim($3),'') END,
 customer_type=COALESCE($6,customer_type),legal_name=NULLIF(trim(COALESCE($7,legal_name)),''),
 contact_name=NULLIF(trim(COALESCE($8,contact_name)),''),billing_email=NULLIF(COALESCE($9,billing_email),''),
 locale=NULLIF(COALESCE($10,locale),''),tax_ids=COALESCE($11,tax_ids),version=version+1,updated_at=now()
-WHERE id=$4 AND version=$5`, request.Name, request.Email, request.TaxID, profileID, request.Version,
-		request.CustomerType, request.LegalName, request.ContactName, request.BillingEmail, request.Locale, request.TaxIDs)
+WHERE id=$4 AND version=$5 AND application_id=$12`, request.Name, request.Email, request.TaxID, profileID, request.Version,
+		request.CustomerType, request.LegalName, request.ContactName, request.BillingEmail, request.Locale, request.TaxIDs, app)
 	if err != nil || result.RowsAffected() != 1 {
 		kernel.WriteProblem(w, r, http.StatusConflict, "billing_profile_version_conflict", "The billing profile version has changed.")
 		return
