@@ -12,6 +12,8 @@ import {
   type ResourceAccessCheckRequest,
   type ResourceAccessCheckResponse,
 } from "@supaapps/platform93-sdk";
+import { createStepUpClient } from "./step-up.js";
+export * from "./step-up.js";
 export * from "./resource.js";
 export type { OAuthResource, ResourceCapability, OAuthConnection, ResourceAccessCheckRequest, ResourceAccessCheckResponse } from "@supaapps/platform93-sdk";
 
@@ -165,6 +167,10 @@ export class Platform93MachineClient {
         return this.token();
       },
     });
+  }
+
+  stepUp() {
+    return createStepUpClient(this.baseUrl, this.applicationId, () => this.token(), this.fetcher);
   }
 
   updateSecret(secret: string) {

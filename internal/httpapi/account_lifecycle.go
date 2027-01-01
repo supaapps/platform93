@@ -91,6 +91,9 @@ func (s *Server) emailChangeVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
+	if !s.selfStep(w, r, tx, "me.email.verify", actor(r).ID) {
+		return
+	}
 	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "email", Target: normalized, ProofID: request.ChallengeID}) {
 		return
 	}
@@ -222,6 +225,9 @@ func (s *Server) passwordChange(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 401, "authentication_restarted", "Account credentials changed. Sign in again.")
 		return
 	}
+	if !s.selfStep(w, r, tx, "me.password.change", actor(r).ID) {
+		return
+	}
 	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "password", Hash: newHash, ProofID: fmt.Sprintf("%x", s.app.Vault.Digest("password-change:"+request.NewPassword))}) {
 		return
 	}
@@ -290,6 +296,13 @@ func (s *Server) anonymizeAccount(w http.ResponseWriter, r *http.Request, status
 		return
 	}
 	defer rollback(tx, r.Context())
+	action := "me.anonymize"
+	if status == "deleted" {
+		action = "me.delete"
+	}
+	if !s.selfStep(w, r, tx, action, actor(r).ID) {
+		return
+	}
 	anonymousEmail := fmt.Sprintf("anonymized+%s@invalid.platform93", actor(r).ID)
 	var lockedID string
 	if err = tx.QueryRow(r.Context(), `SELECT id FROM users WHERE id=$1 AND application_id=$2 FOR UPDATE`, actor(r).ID, chi.URLParam(r, "application_id")).Scan(&lockedID); err != nil {
@@ -365,6 +378,9 @@ func (s *Server) queueAccountChallengeWithID(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	defer rollback(tx, r.Context())
+	if intent == "change_email" && !s.selfStep(w, r, tx, "me.email.start", actor(r).ID) {
+		return false
+	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO login_challenges
 (id,application_id,normalized_email,requested_by_user_id,intent,code_digest,link_digest,expires_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, challengeID, chi.URLParam(r, "application_id"), kernel.NormalizeEmail(email),

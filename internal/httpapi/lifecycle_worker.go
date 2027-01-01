@@ -36,7 +36,7 @@ ORDER BY previous_valid_until LIMIT 5000 FOR UPDATE SKIP LOCKED)
 UPDATE user_sessions s SET refresh_result_ciphertext=NULL FROM expired e WHERE s.id=e.id`); err != nil {
 		return err
 	}
-	for _, table := range []string{"hosted_auth_interactions", "hosted_auth_sessions"} {
+	for _, table := range []string{"hosted_auth_interactions", "hosted_auth_sessions", "step_up_challenges"} {
 		for {
 			result, err := app.DB.Exec(ctx, `DELETE FROM `+table+` WHERE id IN (SELECT id FROM `+table+` WHERE expires_at<=now() ORDER BY expires_at LIMIT 500)`)
 			if err != nil {

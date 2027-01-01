@@ -252,6 +252,9 @@ func (s *Server) disableMFAMethod(w http.ResponseWriter, r *http.Request) {
 		stepUp(w, r)
 		return
 	}
+	if !s.selfStep(w, r, tx, "me.mfa.remove", chi.URLParam(r, "method_id")) {
+		return
+	}
 	if !CheckMFARemoval(r.Context(), tx, chi.URLParam(r, "application_id"), actor(r).ID, chi.URLParam(r, "method_id")) {
 		kernel.WriteProblem(w, r, 409, "factor_required", "Removal would violate authentication requirements or the method is unavailable.")
 		return
@@ -290,6 +293,9 @@ func (s *Server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
 	defer rollback(tx, r.Context())
 	if !lockFactors(r, tx) {
 		stepUp(w, r)
+		return
+	}
+	if !s.selfStep(w, r, tx, "me.recovery.regenerate", actor(r).ID) {
 		return
 	}
 	var active bool

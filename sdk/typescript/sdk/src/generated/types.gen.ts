@@ -4,6 +4,72 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type StepRule = {
+    strength: 'mfa' | 'passkey';
+    max_age_seconds: number;
+};
+
+export type StepOperation = {
+    operation_id: Uuid;
+    action: string;
+    target: string;
+    payload_sha256: string;
+    requirement: StepRule;
+    workspace_id?: Uuid;
+};
+
+export type StepChallenge = {
+    challenge_id: Uuid;
+    nonce: string;
+    expires_at: string;
+    methods: Array<'passkey_uv' | 'totp'>;
+    requirement: StepRule;
+};
+
+export type StepOptions = {
+    options: {
+        [key: string]: unknown;
+    };
+};
+
+export type StepProof = {
+    nonce: string;
+    code?: string;
+    credential?: {
+        [key: string]: unknown;
+    };
+};
+
+export type StepAssertion = {
+    assertion: string;
+    auth_time: number;
+    expires_at: string;
+    amr: Array<'passkey_uv' | 'totp'>;
+};
+
+export type StepConsumption = {
+    assertion: string;
+    operation: StepOperation;
+};
+
+export type StepReceipt = {
+    application_id: Uuid;
+    user_id: Uuid;
+    session_id: Uuid;
+    operation: StepOperation;
+    auth_time: number;
+    factor: 'passkey_uv' | 'totp';
+};
+
+/**
+ * Action name to minimum fresh proof. Empty disables self-service enforcement.
+ */
+export type StepRules = {
+    rules: {
+        [key: string]: StepRule;
+    };
+};
+
 export type AssurancePolicy = {
     require_mfa: boolean;
     methods: Array<'totp' | 'webauthn'>;
@@ -6013,6 +6079,231 @@ export type UpdateInternalApplicationConfigResponses = {
 
 export type UpdateInternalApplicationConfigResponse = UpdateInternalApplicationConfigResponses[keyof UpdateInternalApplicationConfigResponses];
 
+export type GetStepRulesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/step-up';
+};
+
+export type GetStepRulesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type GetStepRulesError = GetStepRulesErrors[keyof GetStepRulesErrors];
+
+export type GetStepRulesResponses = {
+    /**
+     * StepRules
+     */
+    200: StepRules;
+};
+
+export type GetStepRulesResponse = GetStepRulesResponses[keyof GetStepRulesResponses];
+
+export type ReplaceStepRulesData = {
+    body: StepRules;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/step-up';
+};
+
+export type ReplaceStepRulesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type ReplaceStepRulesError = ReplaceStepRulesErrors[keyof ReplaceStepRulesErrors];
+
+export type ReplaceStepRulesResponses = {
+    /**
+     * StepRules
+     */
+    200: StepRules;
+};
+
+export type ReplaceStepRulesResponse = ReplaceStepRulesResponses[keyof ReplaceStepRulesResponses];
+
+export type StartBackendStepData = {
+    body: StepOperation;
+    headers: {
+        'Step-Up-User': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/service/step-up/challenges';
+};
+
+export type StartBackendStepErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type StartBackendStepError = StartBackendStepErrors[keyof StartBackendStepErrors];
+
+export type StartBackendStepResponses = {
+    /**
+     * StepChallenge
+     */
+    201: StepChallenge;
+};
+
+export type StartBackendStepResponse = StartBackendStepResponses[keyof StartBackendStepResponses];
+
+export type ConsumeBackendStepData = {
+    body: StepConsumption;
+    headers: {
+        'Step-Up-User': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/service/step-up/consume';
+};
+
+export type ConsumeBackendStepErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type ConsumeBackendStepError = ConsumeBackendStepErrors[keyof ConsumeBackendStepErrors];
+
+export type ConsumeBackendStepResponses = {
+    /**
+     * StepReceipt
+     */
+    200: StepReceipt;
+};
+
+export type ConsumeBackendStepResponse = ConsumeBackendStepResponses[keyof ConsumeBackendStepResponses];
+
+export type StartAccountStepData = {
+    body: StepOperation;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/step-up/challenges';
+};
+
+export type StartAccountStepErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type StartAccountStepError = StartAccountStepErrors[keyof StartAccountStepErrors];
+
+export type StartAccountStepResponses = {
+    /**
+     * StepChallenge
+     */
+    201: StepChallenge;
+};
+
+export type StartAccountStepResponse = StartAccountStepResponses[keyof StartAccountStepResponses];
+
+export type BeginStepPasskeyData = {
+    body: BeginPasskeyLogin;
+    path: {
+        application_id: Uuid;
+        challenge_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/step-up/challenges/{challenge_id}/options';
+};
+
+export type BeginStepPasskeyErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type BeginStepPasskeyError = BeginStepPasskeyErrors[keyof BeginStepPasskeyErrors];
+
+export type BeginStepPasskeyResponses = {
+    /**
+     * StepOptions
+     */
+    200: StepOptions;
+};
+
+export type BeginStepPasskeyResponse = BeginStepPasskeyResponses[keyof BeginStepPasskeyResponses];
+
+export type ProveActionStepData = {
+    body: StepProof;
+    path: {
+        application_id: Uuid;
+        challenge_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/step-up/challenges/{challenge_id}/prove';
+};
+
+export type ProveActionStepErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type ProveActionStepError = ProveActionStepErrors[keyof ProveActionStepErrors];
+
+export type ProveActionStepResponses = {
+    /**
+     * StepAssertion
+     */
+    200: StepAssertion;
+};
+
+export type ProveActionStepResponse = ProveActionStepResponses[keyof ProveActionStepResponses];
+
+export type CancelActionStepData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        challenge_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/step-up/challenges/{challenge_id}';
+};
+
+export type CancelActionStepErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+};
+
+export type CancelActionStepError = CancelActionStepErrors[keyof CancelActionStepErrors];
+
+export type CancelActionStepResponses = {
+    /**
+     * Challenge cancelled
+     */
+    204: void;
+};
+
+export type CancelActionStepResponse = CancelActionStepResponses[keyof CancelActionStepResponses];
+
 export type GetApplicationAssuranceData = {
     body?: never;
     path: {
@@ -9566,6 +9857,16 @@ export type RedeemApplicationInvitationResponse = RedeemApplicationInvitationRes
 
 export type DeleteMyAccountData = {
     body?: never;
+    headers?: {
+        /**
+         * Required when me.delete is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
     };
@@ -11010,6 +11311,16 @@ export type EmailVerificationVerifyResponse = EmailVerificationVerifyResponses[k
 
 export type EmailChangeStartData = {
     body: EmailAddress;
+    headers?: {
+        /**
+         * Required when me.email.start is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
     };
@@ -11103,6 +11414,16 @@ export type CancelMyAccountChangeResponse = CancelMyAccountChangeResponses[keyof
 
 export type EmailChangeVerifyData = {
     body: AccountChallengeWritable;
+    headers?: {
+        /**
+         * Required when me.email.verify is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
     };
@@ -11125,6 +11446,16 @@ export type EmailChangeVerifyResponse = EmailChangeVerifyResponses[keyof EmailCh
 
 export type PasswordChangeData = {
     body: PasswordChange;
+    headers?: {
+        /**
+         * Required when me.password.change is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
     };
@@ -11178,6 +11509,16 @@ export type ExportMyAccountResponse = ExportMyAccountResponses[keyof ExportMyAcc
 
 export type AnonymizeMyAccountData = {
     body?: never;
+    headers?: {
+        /**
+         * Required when me.anonymize is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
     };
@@ -11296,6 +11637,16 @@ export type FinishWebAuthnRegistrationResponse = FinishWebAuthnRegistrationRespo
 
 export type DisableMfaMethodData = {
     body?: never;
+    headers?: {
+        /**
+         * Required when me.mfa.remove is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
         method_id: Uuid;
@@ -11319,6 +11670,16 @@ export type DisableMfaMethodResponse = DisableMfaMethodResponses[keyof DisableMf
 
 export type RegenerateRecoveryCodesData = {
     body?: never;
+    headers?: {
+        /**
+         * Required when me.recovery.regenerate is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
     };
@@ -11449,6 +11810,16 @@ export type ListMyIdentitiesResponse = ListMyIdentitiesResponses[keyof ListMyIde
 
 export type UnlinkMyIdentityData = {
     body?: never;
+    headers?: {
+        /**
+         * Required when me.identity.unlink is configured
+         */
+        'Step-Up-Assertion'?: string;
+        /**
+         * Operation UUID for step-up
+         */
+        'Idempotency-Key'?: string;
+    };
     path: {
         application_id: Uuid;
         identity_id: Uuid;
