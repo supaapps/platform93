@@ -156,8 +156,8 @@ func (r Report) csv() ([]byte, error) {
 			return nil, err
 		}
 		row := []string{r.Label, r.ID.String(), r.Application.String(), r.Filter.Merchant.String(), r.Filter.Profile.String(), cell(r.Filter.Zone), timestamp(r.Start), timestamp(r.End), string(r.Seller), string(r.Customer),
-			r.SubjectType, r.Subject, l.ID, l.Order, cell(i.ID), l.Snapshot, l.Charge, l.Entry, l.Previous, cell(l.Kind), timestamp(l.Delivered), timestamp(l.Posted),
-			cell(l.ExternalReference), cell(l.LedgerReference), cell(ref), cell(i.InvoiceLineReference), optionalDate(i.ServiceStart), optionalDate(i.ServiceEnd), cell(i.Description), number(i.Quantity), cell(i.Unit), i.Currency, strconv.Itoa(i.CurrencyExponent), number(i.UnitAmountMinor), number(l.Discount), number(l.Adjustment), number(l.Amount), cell(i.TaxBehavior), string(raw)}
+			cell(r.SubjectType), cell(r.Subject), l.ID, l.Order, cell(i.ID), l.Snapshot, l.Charge, l.Entry, l.Previous, cell(l.Kind), timestamp(l.Delivered), timestamp(l.Posted),
+			cell(l.ExternalReference), cell(l.LedgerReference), cell(ref), cell(i.InvoiceLineReference), optionalDate(i.ServiceStart), optionalDate(i.ServiceEnd), cell(i.Description), number(i.Quantity), cell(i.Unit), cell(i.Currency), strconv.Itoa(i.CurrencyExponent), number(i.UnitAmountMinor), number(l.Discount), number(l.Adjustment), number(l.Amount), cell(i.TaxBehavior), string(raw)}
 		if err = w.Write(row); err != nil {
 			return nil, err
 		}
