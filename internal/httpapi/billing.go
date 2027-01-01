@@ -233,8 +233,9 @@ func (s *Server) startCheckout(w http.ResponseWriter, r *http.Request, recharge 
 	}
 	var mode, currency, secretCipher, apiVersion, providerConnectionID, productID string
 	var checkoutConfig []byte
+	var capture billingorder.CapturePolicy
 	var amount int64
-	err = s.app.DB.QueryRow(r.Context(), `SELECT pr.mode,pr.currency,pr.checkout_config,pc.secret_ciphertext,pc.api_version,pc.id,pr.amount_minor,pr.product_id
+	err = s.app.DB.QueryRow(r.Context(), `SELECT pr.mode,pr.currency,pr.checkout_config,pc.secret_ciphertext,pc.api_version,pc.id,pr.amount_minor,pr.product_id,pr.capture_method,pr.allow_partial_capture,coalesce(pr.expiry_action,'')
 FROM prices pr JOIN products p ON p.id=pr.product_id JOIN applications a ON a.id=pr.application_id
 JOIN LATERAL (SELECT candidate.* FROM provider_connections candidate WHERE candidate.provider='stripe' AND candidate.status='active'
 AND ($2='' OR candidate.id::text=$2) AND (candidate.application_id=pr.application_id OR
@@ -242,7 +243,7 @@ AND ($2='' OR candidate.id::text=$2) AND (candidate.application_id=pr.applicatio
 (candidate.application_id IS NULL AND candidate.organization_id IS NULL AND candidate.inheritable))
 ORDER BY CASE WHEN candidate.application_id IS NOT NULL THEN 0 WHEN candidate.organization_id IS NOT NULL THEN 1 ELSE 2 END,candidate.created_at DESC LIMIT 1) pc ON true
 WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') AND pr.active=true AND p.status='active'
-AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.amount_minor>0))`, request.PriceID, request.ProviderID, chi.URLParam(r, "application_id"), recharge).Scan(&mode, &currency, &checkoutConfig, &secretCipher, &apiVersion, &providerConnectionID, &amount, &productID)
+AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.amount_minor>0 AND pr.capture_method='automatic'))`, request.PriceID, request.ProviderID, chi.URLParam(r, "application_id"), recharge).Scan(&mode, &currency, &checkoutConfig, &secretCipher, &apiVersion, &providerConnectionID, &amount, &productID, &capture.CaptureMethod, &capture.AllowPartialCapture, &capture.ExpiryAction)
 	if err != nil {
 		kernel.WriteProblem(w, r, 422, "checkout_unavailable", "The selected price or provider is unavailable.")
 		return
@@ -257,6 +258,11 @@ AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.
 	}
 	if err := validatePaymentMethods(mode, currency, request.PaymentMethods); err != nil {
 		kernel.WriteProblem(w, r, 422, "invalid_payment_methods", err.Error())
+		return
+	}
+	request.PaymentMethods, err = capture.Methods(request.PaymentMethods)
+	if err != nil {
+		kernel.WriteProblem(w, r, 422, "invalid_payment_methods", "Manual checkout requires card only.")
 		return
 	}
 	request.PaymentMethods = stringsOrEmpty(request.PaymentMethods)
@@ -278,6 +284,20 @@ AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.
 	defer tx.Rollback(context.Background())
 	if request.SubjectType == "workspace" && !s.workspacePaymentOpen(w, r, request.SubjectID, tx) {
 		return
+	}
+	if capture.CaptureMethod == "manual" {
+		resolved, err := billingorder.ResolveCaptureTx(r.Context(), tx, chi.URLParam(r, "application_id"), billingorder.CaptureTerms{Mode: mode, AmountMinor: amount, PaymentMethods: request.PaymentMethods, Policy: capture})
+		if err != nil {
+			if errors.Is(err, billingorder.ErrCapturePolicy) {
+				kernel.WriteProblem(w, r, 422, "invalid_checkout_policy", err.Error())
+			} else {
+				billingUnavailable(w, r)
+			}
+			return
+		}
+		policy["capture_method"] = resolved.CaptureMethod
+		policy["allow_partial_capture"] = resolved.AllowPartialCapture
+		policy["expiry_action"] = resolved.ExpiryAction
 	}
 	policyJSON, _ := json.Marshal(policy)
 	sessionID := kernel.NewID()
@@ -353,6 +373,9 @@ AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.
 		form.Set("payment_method_collection", "always")
 	} else {
 		form.Set("mode", "payment")
+		if capture.CaptureMethod == "manual" {
+			form.Set("payment_intent_data[capture_method]", "manual")
+		}
 	}
 	form.Set("success_url", request.SuccessURI)
 	form.Set("cancel_url", request.CancelURI)
@@ -512,6 +535,7 @@ SELECT application_id,1 AS priority FROM checkout_sessions WHERE provider_connec
 UNION ALL SELECT application_id,2 FROM subscriptions WHERE provider_connection_id=$1 AND provider_subscription_id=NULLIF($3,'')
 UNION ALL SELECT application_id,3 FROM invoices WHERE provider_connection_id=$1 AND provider_invoice_id=NULLIF($4,'')
 UNION ALL SELECT application_id,4 FROM payments WHERE provider_connection_id=$1 AND provider_payment_id=NULLIF($5,'')
+UNION ALL SELECT application_id,4 FROM checkout_sessions WHERE provider_connection_id=$1 AND manual_intent_id=NULLIF($5,'')
 UNION ALL SELECT application_id,5 FROM billing_customers WHERE provider_connection_id=$1 AND provider_customer_id=NULLIF($6,'')
 UNION ALL SELECT application_id,6 FROM refunds WHERE provider_connection_id=$1 AND provider_refund_id=NULLIF($7,'')
 UNION ALL SELECT application_id,7 FROM disputes WHERE provider_connection_id=$1 AND provider_dispute_id=NULLIF($8,'')

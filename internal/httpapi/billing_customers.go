@@ -73,17 +73,22 @@ func (s *Server) billingChoicePolicy(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		var version int64
 		var list []string
-		if err := s.app.DB.QueryRow(r.Context(), `SELECT COALESCE(c.version,0),COALESCE(c.allowlist,'{}')
-   FROM applications a LEFT JOIN billing_choice_policies c ON c.application_id=a.id WHERE a.id=$1`, app).Scan(&version, &list); err != nil {
+		var expiry string
+		var allowCapture bool
+		if err := s.app.DB.QueryRow(r.Context(), `SELECT COALESCE(c.version,0),COALESCE(c.allowlist,'{}'),
+ COALESCE(c.default_expiry_action,'release'),COALESCE(c.allow_capture_on_expiry,false)
+   FROM applications a LEFT JOIN billing_choice_policies c ON c.application_id=a.id WHERE a.id=$1`, app).Scan(&version, &list, &expiry, &allowCapture); err != nil {
 			billingUnavailable(w, r)
 			return
 		}
-		kernel.WriteJSON(w, 200, map[string]any{"version": version, "allowlist": list})
+		kernel.WriteJSON(w, 200, map[string]any{"version": version, "allowlist": list, "default_expiry_action": expiry, "allow_capture_on_expiry": allowCapture})
 		return
 	}
 	var in struct {
-		Version   *int64   `json:"version"`
-		Allowlist []string `json:"allowlist"`
+		Version      *int64   `json:"version"`
+		Allowlist    []string `json:"allowlist"`
+		Expiry       *string  `json:"default_expiry_action"`
+		AllowCapture *bool    `json:"allow_capture_on_expiry"`
 	}
 	if !kernel.DecodeJSON(w, r, &in) || !validStrategies(w, r, in.Allowlist) {
 		return
@@ -104,11 +109,18 @@ func (s *Server) billingChoicePolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	query := `UPDATE billing_choice_policies SET allowlist=$2,version=version+1 WHERE application_id=$1 AND version=$3`
-	if *in.Version == 0 {
-		query = `INSERT INTO billing_choice_policies(application_id,allowlist,version) VALUES($1,$2,$3::bigint+1) ON CONFLICT DO NOTHING`
+	if (in.Expiry == nil) != (in.AllowCapture == nil) || in.Expiry != nil && *in.Expiry != "release" && !(*in.Expiry == "capture" && *in.AllowCapture) {
+		kernel.WriteProblem(w, r, 422, "invalid_expiry_policy", "Supply both expiry settings and permit capture before selecting it.")
+		return
 	}
-	result, err := s.app.DB.Exec(r.Context(), query, app, in.Allowlist, *in.Version)
+	query := `UPDATE billing_choice_policies SET allowlist=$2,version=version+1,
+ default_expiry_action=coalesce($4,default_expiry_action),allow_capture_on_expiry=coalesce($5,allow_capture_on_expiry)
+ WHERE application_id=$1 AND version=$3`
+	if *in.Version == 0 {
+		query = `INSERT INTO billing_choice_policies(application_id,allowlist,version,default_expiry_action,allow_capture_on_expiry)
+ VALUES($1,$2,$3::bigint+1,coalesce($4,'release'),coalesce($5,false)) ON CONFLICT DO NOTHING`
+	}
+	result, err := s.app.DB.Exec(r.Context(), query, app, in.Allowlist, *in.Version, in.Expiry, in.AllowCapture)
 	if err != nil {
 		billingUnavailable(w, r)
 		return

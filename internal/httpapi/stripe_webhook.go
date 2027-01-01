@@ -236,7 +236,7 @@ func stripeRelatedID(ctx context.Context, tx pgx.Tx, application, connection, ta
 
 func (s *Server) processStripeReceipt(ctx context.Context, connection, eventID, application, expectedType string) (string, error) {
 	status := "processed"
-	err := s.withStripeTransaction(ctx, func(tx pgx.Tx) error {
+	err := s.withChargeLookup(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var id, owner, eventType, cipher, current string
 		if err := tx.QueryRow(ctx, `SELECT id,application_id,event_type,raw_body_ciphertext,status FROM provider_events
 WHERE provider_connection_id=$1 AND provider_event_id=$2 FOR UPDATE`, connection, eventID).Scan(&id, &owner, &eventType, &cipher, &current); err != nil {

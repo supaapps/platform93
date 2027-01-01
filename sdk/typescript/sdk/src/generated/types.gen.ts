@@ -1023,6 +1023,9 @@ export type Price = {
     currency: string;
     currency_exponent: number;
     tax_behavior: 'inclusive' | 'exclusive' | 'unspecified';
+    capture_method?: 'automatic' | 'manual';
+    allow_partial_capture?: boolean;
+    expiry_action?: 'release' | 'capture' | null;
     checkout_config: {
         [key: string]: unknown;
     };
@@ -1385,6 +1388,14 @@ export type Payment = {
     subject_id: Uuid;
     invoice_id?: string | null;
     provider_payment_id?: string;
+    authorization_snapshot_id?: Uuid;
+    authorized_minor?: number;
+    capturable_minor?: number;
+    captured_minor?: number;
+    /**
+     * Card authorization deadline reported by the provider.
+     */
+    capture_before?: string;
     status: string;
     amount_minor: number;
     currency: string;
@@ -1525,6 +1536,14 @@ export type EffectivePaymentOptions = {
 };
 
 export type BillingChoicePolicy = {
+    /**
+     * Defaults to release. Supply both expiry fields together or omit both to preserve policy.
+     */
+    default_expiry_action?: 'release' | 'capture';
+    /**
+     * Off by default. Bounds the application, immutable price and authorized order settings.
+     */
+    allow_capture_on_expiry?: boolean;
     version: number;
     /**
      * Empty disables customer choice. Does not change any account default.
@@ -3395,6 +3414,18 @@ export type CreatePrice = {
     validity_seconds?: number;
     grace_seconds?: number;
     tax_behavior?: 'inclusive' | 'exclusive' | 'unspecified';
+    /**
+     * Manual authorization is restricted to positive one-time card prices.
+     */
+    capture_method?: 'automatic' | 'manual';
+    /**
+     * May only be enabled for manual capture.
+     */
+    allow_partial_capture?: boolean;
+    /**
+     * Optional manual price override within the application expiry policy.
+     */
+    expiry_action?: 'release' | 'capture';
     /**
      * Omitted or null checkout configuration defaults to an empty object at creation.
      */

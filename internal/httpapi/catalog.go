@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/supaapps/platform93/internal/billingorder"
 	"github.com/supaapps/platform93/internal/kernel"
 )
 
@@ -286,6 +287,7 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) {
 }
 
 type priceRequest struct {
+	billingorder.CapturePolicy
 	Key               string                        `json:"key"`
 	Mode              string                        `json:"mode"`
 	AmountMinor       int64                         `json:"amount_minor"`
@@ -331,6 +333,18 @@ func (s *Server) createPrice(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 422, "invalid_checkout_policy", err.Error())
 		return
 	}
+	if request.CaptureMethod == "" {
+		request.CaptureMethod = "automatic"
+	}
+	if request.CaptureMethod == "manual" {
+		if methods, exists := request.CheckoutConfig["payment_methods"]; exists {
+			values, ok := methods.([]any)
+			if !ok || len(values) != len(stringSlice(methods)) {
+				kernel.WriteProblem(w, r, 422, "invalid_checkout_policy", "Manual payment methods must be a card array.")
+				return
+			}
+		}
+	}
 	checkout, _ := json.Marshal(request.CheckoutConfig)
 	id := kernel.NewID()
 	tx, err := s.app.DB.Begin(r.Context())
@@ -339,22 +353,31 @@ func (s *Server) createPrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(tx, r.Context())
+	terms := billingorder.CaptureTerms{Mode: request.Mode, AmountMinor: request.AmountMinor, PaymentMethods: stringSlice(request.CheckoutConfig["payment_methods"]), Policy: request.CapturePolicy}
+	if _, err = billingorder.ResolveCaptureTx(r.Context(), tx, chi.URLParam(r, "application_id"), terms); err != nil {
+		if errors.Is(err, billingorder.ErrCapturePolicy) {
+			kernel.WriteProblem(w, r, 422, "invalid_checkout_policy", err.Error())
+		} else {
+			billingUnavailable(w, r)
+		}
+		return
+	}
 	var entitlement []byte
 	var funding bool
 	if err = tx.QueryRow(r.Context(), `SELECT entitlement_config,credit_balance IS NOT NULL FROM products WHERE id=$1 AND application_id=$2`, chi.URLParam(r, "product_id"), chi.URLParam(r, "application_id")).Scan(&entitlement, &funding); err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "product_not_found", "The product was not found.")
 		return
 	}
-	if funding && (request.Mode != "one_time" || request.AmountMinor <= 0 || boolValue(request.CheckoutConfig["promotion_codes"])) {
-		kernel.WriteProblem(w, r, 422, "invalid_funding_price", "Balance funding requires a positive one-time price.")
+	if funding && (request.Mode != "one_time" || request.CaptureMethod != "automatic" || request.AmountMinor <= 0 || boolValue(request.CheckoutConfig["promotion_codes"])) {
+		kernel.WriteProblem(w, r, 422, "invalid_funding_price", "Balance funding requires a positive one-time price with automatic capture and no promotion codes.")
 		return
 	}
 	if request.EntitlementConfig != nil {
 		entitlement, _ = json.Marshal(*request.EntitlementConfig)
 	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO prices
-(id,application_id,product_id,key,mode,amount_minor,currency,currency_exponent,interval_unit,interval_count,validity_seconds,grace_seconds,tax_behavior,checkout_config,entitlement_config)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, id, chi.URLParam(r, "application_id"), chi.URLParam(r, "product_id"), request.Key, request.Mode, request.AmountMinor, request.Currency, exponent, request.IntervalUnit, request.IntervalCount, request.ValiditySeconds, request.GraceSeconds, request.TaxBehavior, checkout, entitlement)
+(id,application_id,product_id,key,mode,amount_minor,currency,currency_exponent,interval_unit,interval_count,validity_seconds,grace_seconds,tax_behavior,checkout_config,entitlement_config,capture_method,allow_partial_capture,expiry_action)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NULLIF($18,''))`, id, chi.URLParam(r, "application_id"), chi.URLParam(r, "product_id"), request.Key, request.Mode, request.AmountMinor, request.Currency, exponent, request.IntervalUnit, request.IntervalCount, request.ValiditySeconds, request.GraceSeconds, request.TaxBehavior, checkout, entitlement, request.CaptureMethod, request.AllowPartialCapture, request.ExpiryAction)
 	if err == nil && request.Features == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO price_features(price_id,feature_id,boolean_value,quantity_value,free_form_value)
 SELECT $1,feature_id,boolean_value,quantity_value,free_form_value FROM product_features WHERE product_id=$2`, id, chi.URLParam(r, "product_id"))
@@ -372,14 +395,14 @@ SELECT $1,feature_id,boolean_value,quantity_value,free_form_value FROM product_f
 		writeCreationProblem(w, r, err, "price_conflict", "A price with this key already exists.", "price_creation_failed", "prices_application_id_key_key")
 		return
 	}
-	kernel.WriteJSON(w, 201, map[string]any{"id": id, "key": request.Key, "mode": request.Mode, "amount_minor": request.AmountMinor, "currency": request.Currency, "currency_exponent": exponent, "tax_behavior": request.TaxBehavior, "checkout_config": request.CheckoutConfig, "entitlement_config": decodeMap(entitlement), "features": catalogFeatureValues(r.Context(), s.app.DB, "price", id.String()), "active": true})
+	kernel.WriteJSON(w, 201, map[string]any{"id": id, "key": request.Key, "mode": request.Mode, "amount_minor": request.AmountMinor, "currency": request.Currency, "currency_exponent": exponent, "tax_behavior": request.TaxBehavior, "capture_method": request.CaptureMethod, "allow_partial_capture": request.AllowPartialCapture, "expiry_action": nullableString(request.ExpiryAction), "checkout_config": request.CheckoutConfig, "entitlement_config": decodeMap(entitlement), "features": catalogFeatureValues(r.Context(), s.app.DB, "price", id.String()), "active": true})
 }
 
 func (s *Server) listPrices(w http.ResponseWriter, r *http.Request) {
 	kernel.WriteJSON(w, 200, map[string]any{"items": s.priceList(r, chi.URLParam(r, "product_id"), false), "next_cursor": nil})
 }
 func (s *Server) priceList(r *http.Request, productID string, public bool) []map[string]any {
-	query := `SELECT id,key,mode,amount_minor,currency,currency_exponent,interval_unit,interval_count,validity_seconds,grace_seconds,tax_behavior,checkout_config,entitlement_config,active,created_at FROM prices WHERE application_id=$1 AND product_id=$2`
+	query := `SELECT id,key,mode,amount_minor,currency,currency_exponent,interval_unit,interval_count,validity_seconds,grace_seconds,tax_behavior,checkout_config,entitlement_config,active,created_at,capture_method,allow_partial_capture,expiry_action FROM prices WHERE application_id=$1 AND product_id=$2`
 	if public {
 		query += ` AND active=true`
 	}
@@ -401,8 +424,11 @@ func (s *Server) priceList(r *http.Request, productID string, public bool) []map
 		var grace int64
 		var checkout, entitlement []byte
 		var active bool
-		if rows.Scan(&id, &key, &mode, &amount, &currency, &exponent, &interval, &intervalCount, &validity, &grace, &tax, &checkout, &entitlement, &active, &created) == nil {
-			items = append(items, map[string]any{"id": id, "key": key, "mode": mode, "amount_minor": amount, "currency": currency, "currency_exponent": exponent, "interval_unit": interval, "interval_count": intervalCount, "validity_seconds": validity, "grace_seconds": grace, "tax_behavior": tax, "checkout_config": decodeMap(checkout), "entitlement_config": decodeMap(entitlement), "active": active, "created_at": created})
+		var method string
+		var partial bool
+		var expiry *string
+		if rows.Scan(&id, &key, &mode, &amount, &currency, &exponent, &interval, &intervalCount, &validity, &grace, &tax, &checkout, &entitlement, &active, &created, &method, &partial, &expiry) == nil {
+			items = append(items, map[string]any{"id": id, "key": key, "mode": mode, "amount_minor": amount, "currency": currency, "currency_exponent": exponent, "interval_unit": interval, "interval_count": intervalCount, "validity_seconds": validity, "grace_seconds": grace, "tax_behavior": tax, "capture_method": method, "allow_partial_capture": partial, "expiry_action": expiry, "checkout_config": decodeMap(checkout), "entitlement_config": decodeMap(entitlement), "active": active, "created_at": created})
 		}
 	}
 	rows.Close()
@@ -519,6 +545,11 @@ func validateFreeFormValue(format string, raw json.RawMessage) error {
 }
 
 func validateCheckoutPolicy(mode, currency string, config map[string]any) error {
+	for _, key := range []string{"capture_method", "allow_partial_capture", "expiry_action"} {
+		if _, set := config[key]; set {
+			return fmt.Errorf("%s must be set on the price, not checkout_config", key)
+		}
+	}
 	for _, key := range []string{"single_subscription", "trial_once_per_subject"} {
 		if value, exists := config[key]; exists {
 			if _, ok := value.(bool); !ok || mode != "recurring" {

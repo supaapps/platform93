@@ -1811,6 +1811,7 @@ function ProductEntitlementEditor({ product, application, setMessage, onChanged 
 
 function PriceCreator({ productID, application, setMessage, onChanged }: { productID: string; application: Application; setMessage: (value: string) => void; onChanged: () => void }) {
   const [mode, setMode] = useState("recurring");
+  const [capture, setCapture] = useState("automatic");
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const target = event.currentTarget;
@@ -1823,6 +1824,10 @@ function PriceCreator({ productID, application, setMessage, onChanged }: { produ
       }
       await api.request("POST", `/v1/control/applications/${application.id}/products/${productID}/prices`, {
         key: form.get("key"), mode, amount_minor: Number(form.get("amount_minor")), currency: form.get("currency"),
+        ...(mode === "one_time" && capture === "manual" ? {
+          capture_method: "manual", allow_partial_capture: form.has("allow_partial_capture"),
+          expiry_action: form.get("expiry_action") === "inherit" ? undefined : form.get("expiry_action"),
+        } : {}),
         currency_exponent: 2, interval_unit: mode === "recurring" ? form.get("interval_unit") : undefined,
         interval_count: mode === "recurring" ? Number(form.get("interval_count")) : undefined,
         validity_seconds: mode === "local" ? Number(form.get("validity_seconds")) : undefined,
@@ -1830,6 +1835,7 @@ function PriceCreator({ productID, application, setMessage, onChanged }: { produ
       });
       target.reset();
       setMode("recurring");
+      setCapture("automatic");
       setMessage("Immutable price version created.");
       onChanged();
     } catch (error) { setMessage(readError(error)); }
@@ -1838,7 +1844,17 @@ function PriceCreator({ productID, application, setMessage, onChanged }: { produ
     <strong>Create immutable price</strong>
     <p className="full-field">This price will snapshot the product entitlement defaults above.</p>
     <label><span>Price key</span><input required name="key" placeholder="e.g. monthly-standard" /></label>
-    <label><span>Price mode</span><SelectControl label="Price mode" name="mode" value={mode} onValueChange={(value) => setMode(value)}><option value="recurring">Recurring</option><option value="one_time">One time</option><option value="local">Local entitlement</option></SelectControl></label>
+    <label><span>Price mode</span><SelectControl label="Price mode" name="mode" value={mode} onValueChange={(value) => { setMode(value); setCapture("automatic"); }}><option value="recurring">Recurring</option><option value="one_time">One time</option><option value="local">Local entitlement</option></SelectControl></label>
+    {mode === "one_time" && <label><span>Capture method</span><SelectControl label="Capture method" name="capture_method" value={capture} onValueChange={setCapture}>
+      <option value="automatic">Automatic</option><option value="manual">Manual authorization (card only)</option>
+    </SelectControl></label>}
+    {mode === "one_time" && capture === "manual" && <>
+      <label className="checkbox-field"><Toggle name="allow_partial_capture" />Allow partial capture</label>
+      <label><span>Expiry action</span><SelectControl label="Expiry action" name="expiry_action" defaultValue="inherit">
+        <option value="inherit">Use application default</option><option value="release">Release</option><option value="capture">Capture if permitted</option>
+      </SelectControl></label>
+      <small className="full-field">Authorization reserves funds without granting access. Expiry policy is recorded only; arrange capture before the provider deadline.</small>
+    </>}
     <label><span>Amount in minor units</span><input required name="amount_minor" min="0" type="number" placeholder="e.g. 1990" /><small>For EUR, 1990 means EUR 19.90.</small></label>
     <label><span>Currency</span><input required name="currency" minLength={3} maxLength={3} defaultValue="EUR" /></label>
     <label><span>Tax behavior</span><SelectControl label="Tax behavior" name="tax_behavior" defaultValue="inclusive"><option value="inclusive">Tax inclusive</option><option value="exclusive">Tax exclusive</option><option value="unspecified">Unspecified</option></SelectControl></label>

@@ -51,6 +51,27 @@ test("application invitation links use the persistent credential notice", async 
   await expect(notice).not.toContainText(invitationURL);
 });
 
+test("manual authorization is opt-in for one-time card prices", async ({ page }) => {
+  await mockAdmin(page);
+  const requests: Record<string, unknown>[] = [];
+  await page.route(`**/v1/control/applications/${app.id}/products/${product.id}/prices`, async route => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ status: 201, json: { id: "card-price" } });
+  });
+  await page.goto(`/?context=application&application_id=${app.id}&section=catalog&resource=products&id=${product.id}`);
+  await page.getByLabel("Price key", { exact: true }).fill("card-hold");
+  await page.getByLabel("Amount in minor units").fill("1200");
+  await expect(page.getByText("Capture method", { exact: true })).toHaveCount(0);
+  for (const [label, value] of [["Price mode", "one_time"], ["Capture method", "manual"], ["Expiry action", "release"]] as const) {
+    await page.getByRole("button", { name: new RegExp(label) }).click();
+    await page.locator(`.ui-option[data-value="${value}"]`).click();
+  }
+  await page.getByText("Allow partial capture", { exact: true }).click();
+  await page.getByRole("button", { name: "Create price", exact: true }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ mode: "one_time", capture_method: "manual", allow_partial_capture: true, expiry_action: "release" });
+});
+
 test("immutable prices retain configured trial and tax policies", async ({ page }) => {
   await mockAdmin(page);
   const policy = { trial_period_days: 14, single_subscription: true, trial_once_per_subject: true, automatic_tax: true, billing_address_required: true };

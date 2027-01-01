@@ -409,7 +409,8 @@ func (s *Server) writePayments(w http.ResponseWriter, r *http.Request, userID st
 		filter = &userID
 	}
 	rows, err := s.app.DB.Query(r.Context(), `SELECT p.id,p.provider_connection_id,p.provider_payment_id,p.checkout_session_id,p.invoice_id,
-p.status,p.amount_minor,p.amount_received_minor,p.currency,p.payment_method_type,p.failure_code,p.failure_message,p.external_reference,p.created_at,p.updated_at
+p.status,p.amount_minor,p.amount_received_minor,p.currency,p.payment_method_type,p.failure_code,p.failure_message,p.external_reference,p.created_at,p.updated_at,
+p.authorization_snapshot_id,p.authorized_minor,p.capturable_minor,p.captured_minor,p.capture_before
 FROM payments p LEFT JOIN billing_customers bc ON bc.id=p.billing_customer_id WHERE p.application_id=$1
 AND ($2::uuid IS NULL OR bc.subject_type='user' AND bc.subject_id=$2::uuid OR
 bc.subject_type='workspace' AND workspace_accessible_to_user(p.application_id,bc.subject_id,$2::uuid))
@@ -424,11 +425,22 @@ ORDER BY p.created_at DESC,p.id DESC`, chi.URLParam(r, "application_id"), filter
 		var id, providerID, providerPaymentID, status, currency string
 		var checkoutID, invoiceID, method, failureCode, failureMessage, externalReference *string
 		var amount, received int64
+		var snapshot *string
+		var authorized, capturable, captured *int64
+		var deadline *time.Time
 		var createdAt, updatedAt time.Time
-		if rows.Scan(&id, &providerID, &providerPaymentID, &checkoutID, &invoiceID, &status, &amount, &received, &currency, &method, &failureCode, &failureMessage, &externalReference, &createdAt, &updatedAt) == nil {
+		if rows.Scan(&id, &providerID, &providerPaymentID, &checkoutID, &invoiceID, &status, &amount, &received, &currency, &method, &failureCode, &failureMessage, &externalReference, &createdAt, &updatedAt, &snapshot, &authorized, &capturable, &captured, &deadline) == nil {
 			items = append(items, map[string]any{"id": id, "provider_id": providerID, "provider_payment_id": providerPaymentID, "checkout_session_id": checkoutID,
 				"invoice_id": invoiceID, "status": status, "amount_minor": amount, "amount_received_minor": received, "currency": currency,
 				"payment_method_type": method, "failure_code": failureCode, "failure_message": failureMessage, "external_reference": externalReference, "created_at": createdAt, "updated_at": updatedAt})
+			if snapshot != nil {
+				item := items[len(items)-1]
+				item["authorization_snapshot_id"] = *snapshot
+				item["authorized_minor"], item["capturable_minor"], item["captured_minor"] = authorized, capturable, captured
+				if deadline != nil {
+					item["capture_before"] = deadline
+				}
+			}
 		}
 	}
 	kernel.WriteJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})

@@ -69,7 +69,7 @@ is invented. A definitive failure can be retried under the same key with the
 original terms and unchanged policy. Ambiguous attempts use existing checkout
 recovery. Without a key, separate checkout requests remain separate purchases.
 
-Checkout session IDs are attempt IDs. For ordinary purchases, a paid checkout or successful intent
+Checkout session IDs are attempt IDs. For ordinary automatic purchases, a paid checkout or successful intent
 can establish settlement. The first successful attempt wins; a different
 intent cannot replace it. A one-time grant's source is the checkout ID; a
 subscription grant's source is the subscription ID. Fulfillment and settlement
@@ -87,6 +87,78 @@ Retry a pending setup with the same request and idempotency key within
 keys derived from the same consent ID. After activation or revocation,
 the setup URL is not reissued: a retry returns `409 setup_conflict`.
 Read the current payment methods instead of opening a second setup.
+
+## Manual card authorization
+
+Create a new immutable one-time price in Catalog. The capture settings
+are top-level price fields, not free-form checkout configuration or
+customer checkout arguments. For example:
+
+```json
+{
+  "key": "equipment-hold",
+  "mode": "one_time",
+  "currency": "EUR",
+  "amount_minor": 12500,
+  "capture_method": "manual",
+  "allow_partial_capture": false,
+  "expiry_action": "release"
+}
+```
+
+Migration 00035 defaults all existing prices to automatic capture without
+partial capture. It never interprets historical JSON as authorization to
+change collection. Existing clients continue to call checkout with a price ID
+and return URLs. A manual price must have a positive amount. Omitted payment
+methods select card only; other methods, including mixed lists, are rejected
+before contacting Stripe. Recurring and local prices cannot opt in.
+
+Application payment choices set `default_expiry_action` (initially `release`)
+and `allow_capture_on_expiry` (initially false). Write the pair together;
+omitting both preserves them. Automatic prices skip this lookup. Manual
+prices are validated at creation and again at checkout. Without an explicit
+price action, even an existing price uses the current application default
+for each new order. An explicit action replaces the default but must still
+be permitted: disabling capture on expiry denies new checkouts that require it.
+Existing orders keep the effective action and partial-capture flag in their
+immutable policy snapshot. Recording an expiry action does **not** schedule
+capture or release. No capture, cancellation or expiry executor is included.
+
+For an already approved direct order, call `billingorder.ResolveCaptureTx`
+inside the application-scoped transaction with its approved mode, amount,
+payment methods and policy. No catalog ID is required. Only a trusted backend
+authorization decision can set `OverrideAuthorized` for `ExpiryOverride`.
+The override takes precedence but cannot exceed the application bound.
+Persist the returned policy with the approved terms before provider I/O.
+This interface does not enable checkout of custom-priced lines.
+
+Subscribe to `payment_intent.amount_capturable_updated`, success, cancellation
+and Checkout completion. A signed hold updates the provider payment, not
+revenue, prepaid balance or access. The payment's `authorization_snapshot_id`
+identifies the frozen seller and customer. Read `authorized_minor`,
+`capturable_minor`, `captured_minor`, `currency`, `external_reference` and
+`capture_before` from the payment list. Stripe supplies the deadline in
+[`payment_method_details.card.capture_before`](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method)
+on the latest Charge. An unexpanded Charge requires read access on the same
+connection. The first lookup runs outside the receipt transaction; processing
+then rechecks the receipt and payment under lock. Later unexpanded events
+reuse the stored deadline. Missing deadlines leave the receipt retryable
+rather than assuming a fixed validity period. A manual grant requires both a completed
+session and a successful, permitted capture for the same intent.
+
+A cancellation received before any authorization binds the intent to the
+checkout but records no inferred hold or deadline. A different live intent
+for the same order conflicts with the existing authorization (HTTP 422).
+The receipt remains available for reconciliation. This response does not
+cancel a provider hold or prevent redelivery; review both intents at the
+provider before resolving any extra hold.
+
+Downgrade refuses to discard manual prices, authorization records or enabled
+capture-on-expiry policy. To exercise published-client compatibility, install
+`@supaapps/platform93-sdk@0.9.1` outside the SDK workspace, set
+`PLATFORM93_PUBLISHED_SDK_DIR` to that installation's project directory,
+and run `go test ./internal/httpapi -run 'TestPublishedSDK(CheckoutSnapshot|OneTimeCapture)'`
+against disposable PostgreSQL. These tests substitute the provider transport.
 
 ## Choosing a strategy
 

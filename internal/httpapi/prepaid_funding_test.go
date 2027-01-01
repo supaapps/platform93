@@ -61,6 +61,11 @@ func TestFundingCatalog(t *testing.T) {
 	delete(price, "interval_unit")
 	delete(price, "interval_count")
 	price["mode"] = "one_time"
+	price["capture_method"] = "manual"
+	if w = fundingAdmin(b, path, price, "manual-pack"); w.Code != 422 || !strings.Contains(w.Body.String(), "invalid_funding_price") {
+		t.Fatal(w.Code, w.Body)
+	}
+	delete(price, "capture_method")
 	price["amount_minor"] = 0
 	if w = fundingAdmin(b, path, price, "free-pack"); w.Code != 422 {
 		t.Fatal(w.Code, w.Body)
