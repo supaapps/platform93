@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/pressly/goose/v3"
 	"github.com/supaapps/platform93/internal/database"
+	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/ledger"
 )
 
@@ -366,7 +368,23 @@ func TestPrepaidReturnUpgrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			debit, err := f.book.Post(f.ctx, ledger.Command{Partition: p, ActorType: "provider", ActorID: f.provider, Reason: "Imported refund", Kind: ledger.OriginalPaymentRefund, OriginalID: original, ExternalReference: "re_history", IdempotencyKey: "legacy-refund"})
+			// Seed a v33 compensation, not the current settlement-aware command:
+			// billing_settlements does not exist until v42.
+			debit := kernel.NewID()
+			err = pgx.BeginFunc(f.ctx, f.app.DB, func(tx pgx.Tx) error {
+				event, err := f.app.Emit(f.ctx, tx, &p.ApplicationID, "billing.ledger.posted", "ledger/"+debit.String(),
+					map[string]string{"type": "provider", "id": f.provider}, map[string]string{"entry_id": debit.String()})
+				if err != nil {
+					return err
+				}
+				return tx.QueryRow(f.ctx, `INSERT INTO billing_ledger_entries
+ (id,application_id,merchant_id,subject_type,subject_id,unit,kind,from_account,to_account,amount,
+ original_id,order_id,attempt_id,actor_type,actor_id,reason,external_reference,idempotency_key,event_id)
+ SELECT $1,application_id,merchant_id,subject_type,subject_id,unit,'original_payment_refund',to_account,from_account,amount,
+ id,order_id,attempt_id,actor_type,actor_id,'Imported refund','re_history','legacy-refund',$2
+ FROM billing_ledger_entries WHERE application_id=$3 AND id=$4 AND kind='payment' RETURNING id`,
+					debit, event, p.ApplicationID, original).Scan(&debit)
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

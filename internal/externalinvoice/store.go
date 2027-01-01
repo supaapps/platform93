@@ -81,14 +81,26 @@ func Store(ctx context.Context, app *platform.App, tenant, actor uuid.UUID, in I
 		if r.Application != tenant || r.Filter.Profile != in.Profile || r.Filter.Merchant != in.Merchant || r.ID != in.Run {
 			return ErrScope
 		}
-		lines, reasons, err := in.Document.reconcile(r)
-		if err != nil {
-			return err
-		}
 		rec.ID = kernel.NewID()
-		rec.Reasons = reasons
-		if err = rec.checkLinks(ctx, tx, r, lines); err != nil {
-			return err
+		var lines []billingrun.Line
+		var credit map[uuid.UUID]int64
+		if in.Kind == "credit_note" {
+			credit, err = rec.invoiceCredit(ctx, tx, r)
+			if err != nil {
+				return err
+			}
+		}
+		if credit == nil {
+			if in.Waiver != nil {
+				return ErrInvalid
+			}
+			lines, rec.Reasons, err = in.Document.reconcile(r)
+			if err != nil {
+				return err
+			}
+			if err = rec.checkLinks(ctx, tx, r, lines); err != nil {
+				return err
+			}
 		}
 		rec.Status = "matched"
 		if len(rec.Reasons) > 0 {
@@ -110,10 +122,35 @@ func Store(ctx context.Context, app *platform.App, tenant, actor uuid.UUID, in I
  external_key,number_key,request_hash,kind,corrects_id,status,imported_by,metadata_ciphertext,original_ciphertext)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 			tenant, rec.ID, in.Run, in.Profile, in.Merchant, in.Source, external, number, hash[:], in.Kind, in.Corrects, rec.Status, actor, metadata, content)
-		if err != nil || rec.Status == "review" {
+		if err != nil {
 			return err
 		}
-		return rec.allocate(ctx, tx, ledger.Service{App: app}, actor, r, lines)
+		if rec.Status == "review" {
+			if in.Kind == "invoice" {
+				return app.EmitInvoiceStatus(ctx, tx, tenant, rec.ID)
+			}
+			return nil
+		}
+		if credit != nil {
+			a, err := lockInvoice(ctx, tx, app, tenant, *in.Corrects)
+			if err != nil {
+				return err
+			}
+			_, err = a.apply(ctx, tx, app, kernel.Actor{Type: "control_user", ID: actor.String()},
+				Settlement{Kind: "credit", Source: in.Source, Reference: in.External, Currency: in.Currency, Amount: -*in.Gross},
+				&rec.ID, in.Waiver, credit)
+			return err
+		}
+		if err = rec.allocate(ctx, tx, ledger.Service{App: app}, actor, r, lines); err != nil {
+			return err
+		}
+		if in.Kind == "credit_note" {
+			return app.EmitInvoiceStatus(ctx, tx, tenant, *in.Corrects)
+		}
+		if err = RegisterLines(ctx, tx, tenant, rec); err != nil {
+			return err
+		}
+		return app.EmitInvoiceStatus(ctx, tx, tenant, rec.ID)
 	})
 	if err != nil {
 		var db *pgconn.PgError
@@ -246,17 +283,25 @@ func Read(ctx context.Context, app *platform.App, tenant, id uuid.UUID, original
 	if err != nil {
 		return Record{}, nil, err
 	}
+	rec, err := Metadata(app, tenant, id, cipher)
+	if err != nil || !original {
+		return rec, nil, err
+	}
+	content, err := Original(app, tenant, id, body)
+	return rec, content, err
+}
+
+// Metadata decrypts only the header and allocation record selected under the caller's scope.
+func Metadata(app *platform.App, tenant, id uuid.UUID, cipher string) (Record, error) {
 	data, err := app.Vault.Decrypt(cipher, key(tenant, id, "metadata"))
 	if err != nil {
-		return Record{}, nil, err
+		return Record{}, err
 	}
 	var rec Record
-	if err = json.Unmarshal(data, &rec); err != nil {
-		return Record{}, nil, err
-	}
-	if !original {
-		return rec, nil, nil
-	}
-	content, err := app.Vault.Decrypt(body, key(tenant, id, "original"))
-	return rec, content, err
+	err = json.Unmarshal(data, &rec)
+	return rec, err
+}
+
+func Original(app *platform.App, tenant, id uuid.UUID, body string) ([]byte, error) {
+	return app.Vault.Decrypt(body, key(tenant, id, "original"))
 }

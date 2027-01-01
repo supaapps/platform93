@@ -1,4 +1,5 @@
 """Application administration using the caller's user or scoped machine token."""
+import base64
 import json
 from collections.abc import Callable
 from typing import Literal, NotRequired, TypedDict, cast
@@ -78,6 +79,32 @@ class InvitationDelivery(TypedDict):
 UserAction = Literal["suspend", "restore", "verify-email", "unverify-email", "verify-organization", "unverify-organization", "sessions/revoke"]
 
 
+class InvoiceSummary(TypedDict):
+    id: str
+    kind: str
+    source: str
+    external_id: str
+    number: str
+    issued_on: str
+    due_on: str
+    currency: str
+    net_minor: str
+    tax_minor: str
+    gross_minor: str
+    open_minor: str | None
+    paid_minor: str | None
+    credited_minor: str | None
+    waived_minor: str | None
+    status: str
+    format: str
+    downloadable: bool
+
+
+class InvoicePage(TypedDict):
+    items: list[InvoiceSummary]
+    next_cursor: str | None
+
+
 class ApplicationAdministrationClient:
     def __init__(self, base_url: str, application_id: str, access_token: Callable[[], str], *,
                  client: httpx.Client | None = None, renew_stale_token: Callable[[str], str] | None = None):
@@ -86,6 +113,19 @@ class ApplicationAdministrationClient:
         self.access_token = access_token
         self.client = client or httpx.Client(timeout=30.0)
         self.renew_stale_token = renew_stale_token
+
+    def list_invoices(self, workspace_id: str = "", cursor: str = "") -> InvoicePage:
+        params = {k: v for k, v in (("workspace_id", workspace_id), ("cursor", cursor)) if v}
+        return cast(InvoicePage, self._request("GET", "/billing/invoice-history", params=params))
+
+    def download_invoice(self, invoice_id: str, workspace_id: str = "") -> bytes:
+        body: dict[str, object] = {"invoice_id": invoice_id}
+        if workspace_id:
+            body["workspace_id"] = workspace_id
+        access = self._request("POST", "/billing/invoice-history/access", body)
+        body["grant"] = access["grant"]
+        file = self._request("POST", "/billing/invoice-history/download", body)
+        return base64.b64decode(cast(str, file["content_base64"]), validate=True)
 
     def list_users(self, query: str = "", cursor: str = "", limit: int = 20) -> UserPage:
         return cast(UserPage, self._request("GET", "/users", params={"query": query, "cursor": cursor, "limit": str(limit)}))

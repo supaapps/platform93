@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platform93.dev/schemas/events/billing-invoice-status-changed/1.0",
+  "title": "Invoice status changed",
+  "type": "object",
+  "required": [
+    "invoice_id",
+    "status"
+  ],
+  "properties": {
+    "invoice_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "partially_paid",
+        "paid",
+        "overdue",
+        "credited",
+        "waived",
+        "review"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "invoice_id": "01900000-0000-7000-8000-000000000004",
+      "status": "partially_paid"
+    }
+  ]
+}

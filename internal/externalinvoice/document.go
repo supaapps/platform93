@@ -48,6 +48,7 @@ type Document struct {
 	Number   string     `json:"number"`
 	Kind     string     `json:"kind"`
 	Corrects *uuid.UUID `json:"corrects_id,omitempty"`
+	Waiver   *uuid.UUID `json:"waiver_id,omitempty"`
 	Issued   string     `json:"issued_on"`
 	Due      string     `json:"due_on,omitempty"`
 	Currency string     `json:"currency"`
@@ -89,13 +90,16 @@ func (t Totals) valid(credit bool) bool {
 		return false
 	}
 	if credit {
-		return *t.Net <= 0 && *t.Tax <= 0 && *t.Gross < 0
+		return *t.Net <= 0 && *t.Tax <= 0 && *t.Gross < 0 && *t.Gross > -1<<63
 	}
 	return *t.Net >= 0 && *t.Tax >= 0 && *t.Gross > 0
 }
 
 func (in Import) valid() bool {
 	credit := in.Kind == "credit_note"
+	if !credit && in.Waiver != nil {
+		return false
+	}
 	if in.Run == uuid.Nil || in.Merchant == uuid.Nil || in.Profile == uuid.Nil || !sourcePattern.MatchString(in.Source) ||
 		!text(in.External) || !text(in.Number) || (!credit && in.Kind != "invoice") || credit && in.Corrects == nil ||
 		!currencyPattern.MatchString(in.Currency) || !in.Totals.valid(credit) || len(in.Lines) == 0 || len(in.Lines) > 1000 {

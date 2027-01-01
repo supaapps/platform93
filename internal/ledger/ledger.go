@@ -57,6 +57,7 @@ type Command struct {
 	OriginalID                uuid.UUID
 	prepaidExpiry             time.Time
 	returnID                  uuid.UUID
+	settlement                bool
 }
 
 func (c Command) valid() bool {
@@ -71,6 +72,11 @@ func (c Command) valid() bool {
 	}
 	if c.returnID != uuid.Nil && c.Kind == OriginalPaymentRefund {
 		return c.OriginalID == uuid.Nil && c.Amount > 0 && c.From == "customer" && (c.To == "refund" || c.To == "chargeback")
+	}
+	if c.settlement && c.OriginalID == uuid.Nil && c.From == "postpaid_invoiced" && c.Amount > 0 && strings.HasPrefix(c.IdempotencyKey, "settlement:") {
+		if c.Kind == PostpaidWaiver && c.To == "invoice_waived" || c.Kind == Reversal && c.To == "invoice_credited" {
+			return true
+		}
 	}
 	switch c.Kind {
 	case invoiceTransfer:
@@ -167,7 +173,7 @@ func (c Command) replay(ctx context.Context, tx pgx.Tx) (uuid.UUID, error) {
 	var id uuid.UUID
 	var original, order, attempt, returned uuid.NullUUID
 	var expiry *time.Time
-	stored := Command{Partition: c.Partition, IdempotencyKey: c.IdempotencyKey}
+	stored := Command{Partition: c.Partition, IdempotencyKey: c.IdempotencyKey, settlement: c.settlement}
 	err := tx.QueryRow(ctx, `SELECT id,kind,actor_type,actor_id,reason,external_reference,
  original_id,order_id,attempt_id,from_account,to_account,amount,prepaid_expires_at,
  (to_jsonb(e)->>'return_id')::uuid FROM billing_ledger_entries e
@@ -210,10 +216,12 @@ func (c *Command) compensate(ctx context.Context, tx pgx.Tx) error {
  FROM billing_ledger_entries e WHERE e.id=$1 AND e.application_id=$2 AND e.merchant_id=$3
  AND e.subject_type=$4 AND e.subject_id=$5 AND e.unit=$6
  AND e.kind<>'invoice_transfer'
+ AND (NOT EXISTS (SELECT FROM billing_settlements s WHERE s.application_id=e.application_id AND s.ledger_id=e.id)
+      OR ($7='reversal' AND $8))
  AND ($7='reversal' OR ($7='original_payment_refund' AND e.kind='payment')
  OR ($7='postpaid_waiver' AND e.kind='charge'))
  AND NOT EXISTS (SELECT FROM billing_ledger_entries x WHERE x.original_id=e.id)`,
-		c.OriginalID, c.ApplicationID, c.MerchantID, c.SubjectType, c.SubjectID, c.Unit, c.Kind).Scan(&c.From, &c.To, &c.Amount, &order, &attempt)
+		c.OriginalID, c.ApplicationID, c.MerchantID, c.SubjectType, c.SubjectID, c.Unit, c.Kind, c.settlement).Scan(&c.From, &c.To, &c.Amount, &order, &attempt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrOriginal
 	}

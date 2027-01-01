@@ -67,16 +67,21 @@ contact the archive, follow a redirect or verify the remote contents.
   remaining balance prevents automatic classification. A subsequent waiver
   reclassifies the invoiced portion as part of the ledger correction.
 - For a credit note, use `kind: credit_note`, a new external ID and number,
-  negative totals and the negative lines from a later finalized correction
-  run. Set `corrects_id` to the matched local invoice ID. The seller, source,
-  customer, original run, order and order line must agree. Attaching evidence
-  of the correction does not post a second waiver.
+  negative totals and `corrects_id` set to the matched local invoice ID.
+  Use original run lines for invoice adjustments or negative lines from a
+  later correction run for an already corrected service. To document an
+  invoice waiver, supply its `waiver_id` so it is not deducted twice. See
+  [invoice settlement](invoice-settlement.md) for allocation and reversal rules.
 - Retry the same import to retrieve the same result. IDs are unique per
   application, merchant and source. Numbers are unique per document kind in
   that scope. Conflicting reuse or overlapping matched lines returns 409.
   Unavailable or unrelated records return 404.
 
 ## Retrieve
+
+For application users use [customer invoice history](invoice-history.md)
+and private, short-lived download grants. The following routes are for
+control administrators only.
 
 GET `/{invoice_id}` relative to the import endpoint returns the record without
 the attachment. GET `/{invoice_id}/original` returns the private attachment or

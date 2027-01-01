@@ -4,6 +4,50 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type ManualSettlement = {
+    kind: 'payment' | 'reversal' | 'waiver';
+    source: string;
+    reference: string;
+    currency: string;
+    amount_minor: number;
+    reason: string;
+    /**
+     * Required only for a full reversal of an earlier settlement
+     */
+    reverses_id?: string;
+    /**
+     * Must be true only for a waiver
+     */
+    confirm_waiver?: boolean;
+};
+
+export type AccountingSettlement = {
+    kind: 'payment' | 'reversal';
+    source: string;
+    reference: string;
+    currency: string;
+    amount_minor: number;
+    reason?: string;
+    /**
+     * Required only for a full reversal of an earlier settlement
+     */
+    reverses_id?: string;
+};
+
+/**
+ * Outstanding and settled amounts in minor currency units. Credited and waived amounts reduce exposure without representing payments.
+ */
+export type InvoiceSettlementStatus = {
+    invoice_id: string;
+    settlement_id?: string;
+    currency: string;
+    status: 'open' | 'partially_paid' | 'paid' | 'overdue' | 'credited' | 'waived' | 'review';
+    open_minor: number;
+    paid_minor: number;
+    credited_minor: number;
+    waived_minor: number;
+};
+
 export type ExternalInvoiceReference = {
     reference: string;
 };
@@ -17,6 +61,10 @@ export type ExternalInvoiceLine = {
 };
 
 export type ExternalInvoiceDocument = {
+    /**
+     * Exact existing waiver documented by this credit note
+     */
+    waiver_id?: string;
     run_id: string;
     merchant_id: string;
     profile_id: string;
@@ -34,7 +82,67 @@ export type ExternalInvoiceDocument = {
     lines: Array<ExternalInvoiceLine>;
 };
 
+/**
+ * Up to 25 documents in descending import order. Pass next_cursor as cursor until it is null.
+ */
+export type InvoiceHistoryPage = {
+    items: Array<InvoiceSummary>;
+    next_cursor: string | null;
+};
+
+/**
+ * Signed monetary amounts are integer strings in currency minor units. A null settlement amount is unknown, not zero.
+ */
+export type InvoiceSummary = {
+    id: Uuid;
+    kind: 'invoice' | 'credit_note';
+    source: string;
+    external_id: string;
+    number: string;
+    issued_on: string;
+    /**
+     * Empty if no due date was supplied.
+     */
+    due_on: string;
+    currency: string;
+    net_minor: string;
+    tax_minor: string;
+    gross_minor: string;
+    status: 'open' | 'partially_paid' | 'paid' | 'overdue' | 'credited' | 'waived' | 'review';
+    open_minor: string | null;
+    paid_minor: string | null;
+    credited_minor: string | null;
+    waived_minor: string | null;
+    format: 'pdf' | 'zugferd' | 'xrechnung' | 'reference';
+    downloadable: boolean;
+};
+
+export type InvoiceAccessRequest = {
+    invoice_id: Uuid;
+    workspace_id?: Uuid;
+};
+
+export type InvoiceAccess = {
+    grant: string;
+    expires_at: string;
+};
+
+export type InvoiceDownloadRequest = {
+    invoice_id: Uuid;
+    workspace_id?: Uuid;
+    grant: string;
+};
+
+export type InvoiceDownload = {
+    format: 'pdf' | 'zugferd' | 'xrechnung';
+    content_base64: string;
+};
+
 export type ExternalInvoiceImport = {
+    /**
+     * Exact existing waiver documented by this credit note
+     */
+    waiver_id?: string;
     run_id: string;
     merchant_id: string;
     profile_id: string;
@@ -8985,6 +9093,345 @@ export type ServiceGetSubjectEntitlementsResponses = {
 };
 
 export type ServiceGetSubjectEntitlementsResponse = ServiceGetSubjectEntitlementsResponses[keyof ServiceGetSubjectEntitlementsResponses];
+
+export type ControlReadInvoiceSettlementData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        invoice_id: string;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/external-invoices/{invoice_id}/settlements';
+};
+
+export type ControlReadInvoiceSettlementErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ControlReadInvoiceSettlementError = ControlReadInvoiceSettlementErrors[keyof ControlReadInvoiceSettlementErrors];
+
+export type ControlReadInvoiceSettlementResponses = {
+    /**
+     * Current gross invoice balance in minor units
+     */
+    200: InvoiceSettlementStatus;
+};
+
+export type ControlReadInvoiceSettlementResponse = ControlReadInvoiceSettlementResponses[keyof ControlReadInvoiceSettlementResponses];
+
+export type ControlApplyInvoiceSettlementData = {
+    body: ManualSettlement;
+    path: {
+        application_id: Uuid;
+        invoice_id: string;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/external-invoices/{invoice_id}/settlements';
+};
+
+export type ControlApplyInvoiceSettlementErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ControlApplyInvoiceSettlementError = ControlApplyInvoiceSettlementErrors[keyof ControlApplyInvoiceSettlementErrors];
+
+export type ControlApplyInvoiceSettlementResponses = {
+    /**
+     * Current gross invoice balance in minor units
+     */
+    200: InvoiceSettlementStatus;
+};
+
+export type ControlApplyInvoiceSettlementResponse = ControlApplyInvoiceSettlementResponses[keyof ControlApplyInvoiceSettlementResponses];
+
+export type ServiceReadInvoiceSettlementData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        invoice_id: string;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/external-invoices/{invoice_id}/settlements';
+};
+
+export type ServiceReadInvoiceSettlementErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ServiceReadInvoiceSettlementError = ServiceReadInvoiceSettlementErrors[keyof ServiceReadInvoiceSettlementErrors];
+
+export type ServiceReadInvoiceSettlementResponses = {
+    /**
+     * Current gross invoice balance in minor units
+     */
+    200: InvoiceSettlementStatus;
+};
+
+export type ServiceReadInvoiceSettlementResponse = ServiceReadInvoiceSettlementResponses[keyof ServiceReadInvoiceSettlementResponses];
+
+export type ServiceApplyInvoiceSettlementData = {
+    body: AccountingSettlement;
+    path: {
+        application_id: Uuid;
+        invoice_id: string;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/external-invoices/{invoice_id}/settlements';
+};
+
+export type ServiceApplyInvoiceSettlementErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ServiceApplyInvoiceSettlementError = ServiceApplyInvoiceSettlementErrors[keyof ServiceApplyInvoiceSettlementErrors];
+
+export type ServiceApplyInvoiceSettlementResponses = {
+    /**
+     * Current gross invoice balance in minor units
+     */
+    200: InvoiceSettlementStatus;
+};
+
+export type ServiceApplyInvoiceSettlementResponse = ServiceApplyInvoiceSettlementResponses[keyof ServiceApplyInvoiceSettlementResponses];
+
+export type ListCustomerInvoicesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: {
+        cursor?: Uuid;
+        workspace_id?: Uuid;
+    };
+    url: '/v1/applications/{application_id}/billing/invoice-history';
+};
+
+export type ListCustomerInvoicesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ListCustomerInvoicesError = ListCustomerInvoicesErrors[keyof ListCustomerInvoicesErrors];
+
+export type ListCustomerInvoicesResponses = {
+    /**
+     * Private invoice response
+     */
+    200: InvoiceHistoryPage;
+};
+
+export type ListCustomerInvoicesResponse = ListCustomerInvoicesResponses[keyof ListCustomerInvoicesResponses];
+
+export type RequestInvoiceAccessData = {
+    body: InvoiceAccessRequest;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/invoice-history/access';
+};
+
+export type RequestInvoiceAccessErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type RequestInvoiceAccessError = RequestInvoiceAccessErrors[keyof RequestInvoiceAccessErrors];
+
+export type RequestInvoiceAccessResponses = {
+    /**
+     * Private invoice response
+     */
+    200: InvoiceAccess;
+};
+
+export type RequestInvoiceAccessResponse = RequestInvoiceAccessResponses[keyof RequestInvoiceAccessResponses];
+
+export type DownloadCustomerInvoiceData = {
+    body: InvoiceDownloadRequest;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/invoice-history/download';
+};
+
+export type DownloadCustomerInvoiceErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type DownloadCustomerInvoiceError = DownloadCustomerInvoiceErrors[keyof DownloadCustomerInvoiceErrors];
+
+export type DownloadCustomerInvoiceResponses = {
+    /**
+     * Private invoice response
+     */
+    200: InvoiceDownload;
+};
+
+export type DownloadCustomerInvoiceResponse = DownloadCustomerInvoiceResponses[keyof DownloadCustomerInvoiceResponses];
+
+export type ListAdminCustomerInvoicesData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query?: {
+        cursor?: Uuid;
+    };
+    url: '/v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}/invoices';
+};
+
+export type ListAdminCustomerInvoicesErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ListAdminCustomerInvoicesError = ListAdminCustomerInvoicesErrors[keyof ListAdminCustomerInvoicesErrors];
+
+export type ListAdminCustomerInvoicesResponses = {
+    /**
+     * Private invoice response
+     */
+    200: InvoiceHistoryPage;
+};
+
+export type ListAdminCustomerInvoicesResponse = ListAdminCustomerInvoicesResponses[keyof ListAdminCustomerInvoicesResponses];
 
 export type ImportExternalInvoiceData = {
     body: ExternalInvoiceImport;

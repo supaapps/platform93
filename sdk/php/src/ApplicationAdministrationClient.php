@@ -7,6 +7,7 @@ use Closure;
 use RuntimeException;
 
 /**
+ * @phpstan-type InvoiceSummary array{id:string,kind:string,source:string,external_id:string,number:string,issued_on:string,due_on:string,currency:string,net_minor:string,tax_minor:string,gross_minor:string,open_minor:?string,paid_minor:?string,credited_minor:?string,waived_minor:?string,status:string,format:string,downloadable:bool}
  * @phpstan-import-type User from MachineClient
  * @phpstan-import-type InvitationInput from MachineClient
  * @phpstan-import-type Invitation from MachineClient
@@ -29,6 +30,25 @@ final class ApplicationAdministrationClient
         $this->token = Closure::fromCallable($accessToken);
         $this->transport = $transport === null ? null : Closure::fromCallable($transport);
         $this->renewStaleToken = $renewStaleToken === null ? null : Closure::fromCallable($renewStaleToken);
+    }
+
+    /** @return array{items:list<InvoiceSummary>,next_cursor:?string} */
+    public function listInvoices(?string $workspaceId = null, ?string $cursor = null): array
+    {
+        $query = http_build_query(['workspace_id'=>$workspaceId, 'cursor'=>$cursor]);
+        return $this->request('GET', '/billing/invoice-history' . ($query === '' ? '' : '?' . $query));
+    }
+
+    public function downloadInvoice(string $invoiceId, ?string $workspaceId = null): string
+    {
+        $body = ['invoice_id'=>$invoiceId];
+        if ($workspaceId !== null) { $body['workspace_id'] = $workspaceId; }
+        $access = $this->request('POST', '/billing/invoice-history/access', $body);
+        $body['grant'] = $access['grant'];
+        $file = $this->request('POST', '/billing/invoice-history/download', $body);
+        $bytes = base64_decode($file['content_base64'], true);
+        if ($bytes === false) { throw new RuntimeException('Invalid invoice response.'); }
+        return $bytes;
     }
 
     /** @return array{items:list<User>,next_cursor:?string} */

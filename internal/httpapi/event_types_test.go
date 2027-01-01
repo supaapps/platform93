@@ -61,6 +61,7 @@ func eventCatalogFixtures(t *testing.T) map[string]eventCatalogFixture {
 		"billing.run.ready":              "billing-run-ready",
 		"billing.credit.expired":         "billing-credit",
 		"billing.credit.low_balance":     "billing-credit",
+		"billing.invoice.status_changed": "billing-invoice-status-changed",
 		"payment.authorized":             "payment-lifecycle",
 		"payment.authorization_expiring": "payment-lifecycle",
 		"payment.authorization_expired":  "payment-lifecycle",
