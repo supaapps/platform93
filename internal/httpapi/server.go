@@ -328,6 +328,8 @@ func New(app *platform.App, adminAssets string) http.Handler {
 			r.Get("/control/applications/{application_id}/billing/invoices/{invoice_id}", s.getInvoice)
 			r.Get("/control/applications/{application_id}/billing/payments", s.listPayments)
 			r.Get("/control/applications/{application_id}/billing/payments/{payment_id}", s.getPayment)
+			r.With(requireBillingAdmin).Post("/control/applications/{application_id}/billing/payments/{payment_id}/capture", s.capturePayment)
+			r.With(requireBillingAdmin).Post("/control/applications/{application_id}/billing/payments/{payment_id}/release", s.releasePayment)
 			r.With(s.idempotent).Post("/control/applications/{application_id}/billing/payments/{payment_id}/refunds", s.createRefund)
 			r.Get("/control/applications/{application_id}/billing/refunds", s.listRefunds)
 			r.Get("/control/applications/{application_id}/billing/refunds/{refund_id}", s.getRefund)
@@ -470,6 +472,10 @@ func New(app *platform.App, adminAssets string) http.Handler {
 		r.With(s.requireApplicationActor, s.idempotent).Post("/applications/{application_id}/billing/merchants", s.createBillingMerchant)
 		r.With(s.requireApplicationActor, requireBalanceAdjustment, s.idempotent).Post("/applications/{application_id}/billing/balance-adjustments", s.adjustBalance)
 		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/custom-checkouts", s.createCustomCheckout)
+		r.With(s.requireApplicationActor).Get("/applications/{application_id}/billing/payments", s.servicePayments)
+		r.With(s.requireApplicationActor).Get("/applications/{application_id}/billing/payments/{payment_id}", s.servicePayments)
+		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/payments/{payment_id}/capture", s.capturePayment)
+		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/payments/{payment_id}/release", s.releasePayment)
 		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/orders", s.createBillingOrder)
 		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/orders/{order_id}/postpaid", s.postpaidOrder)
 		r.With(s.requireApplicationActor).Post("/applications/{application_id}/billing/credits/consume", s.creditOperation("consume"))
@@ -779,6 +785,7 @@ WHERE organization_id=$1 AND control_user_id=$2`, ownerOrganizationID, actor.ID)
 					return
 				}
 				r = r.WithContext(context.WithValue(r.Context(), applicationAdminKey{}, canWrite))
+				r = r.WithContext(context.WithValue(r.Context(), paymentOwnerKey{}, membershipRole == "owner" || hasInstallationRole && installationRole == "owner"))
 				organizationID = &ownerOrganizationID
 				r = r.WithContext(database.Application(r.Context(), applicationID))
 			} else if org := chi.URLParam(r, "organization_id"); org != "" {

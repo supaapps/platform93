@@ -165,8 +165,8 @@ func TestPublishedSDKOneTimeCapture(t *testing.T) {
 }
 
 func TestManualCaptureSignedEvents(t *testing.T) {
-	t.Run("capture", func(t *testing.T) { exerciseManualCapture(t, false) })
-	t.Run("release", func(t *testing.T) { exerciseManualCapture(t, true) })
+	t.Run("capture", func(t *testing.T) { exerciseManualCapture(t, false, nil) })
+	t.Run("release", func(t *testing.T) { exerciseManualCapture(t, true, nil) })
 }
 
 func TestManualCaptureDefaultAtCheckout(t *testing.T) {
@@ -246,7 +246,7 @@ func newManualCheckout(t *testing.T) *manualCheckout {
 	return m
 }
 
-func exerciseManualCapture(t *testing.T, release bool) {
+func exerciseManualCapture(t *testing.T, release bool, operate func(*billingReviewFixture, string, map[string]any, *stripeWebhookFixture)) {
 	m := newManualCheckout(t)
 	b, f, seller, intent := m.b, m.f, m.seller, m.intent
 	meta := intent["metadata"]
@@ -294,6 +294,12 @@ func exerciseManualCapture(t *testing.T, release bool) {
 			t.Fatal(n, err)
 		}
 	}
+	if operate != nil {
+		intent["amount_capturable"] = 1000
+		send("evt_ready", "payment_intent.amount_capturable_updated", intent)
+		operate(b, hold["id"].(string), intent, f)
+		return
+	}
 	if release {
 		intent["status"], intent["amount_capturable"] = "canceled", 0
 		send("evt_cancel", "payment_intent.canceled", intent)
@@ -308,7 +314,7 @@ func exerciseManualCapture(t *testing.T, release bool) {
 	send("evt_success", "payment_intent.succeeded", intent)
 	intent["status"], intent["amount_received"], intent["amount_capturable"] = "requires_capture", 0, 850
 	send("evt_stale", "payment_intent.amount_capturable_updated", intent)
-	if err = b.app.DB.QueryRow(t.Context(), `SELECT captured_minor=600 AND capturable_minor=0 AND status='succeeded' AND (SELECT count(*) FROM entitlement_grants)=1 FROM payments`).Scan(&ok); err != nil || !ok || m.calls != 2 {
+	if err = b.app.DB.QueryRow(t.Context(), `SELECT captured_minor=600 AND capturable_minor=0 AND status='succeeded' AND NOT EXISTS(SELECT FROM entitlement_grants) FROM payments`).Scan(&ok); err != nil || !ok || m.calls != 2 {
 		t.Fatal(ok, m.calls, err)
 	}
 }

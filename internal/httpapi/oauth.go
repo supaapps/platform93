@@ -395,11 +395,15 @@ func (s *Server) issueTrackedOAuthToken(w http.ResponseWriter, r *http.Request, 
 			provider.OAuth.WriteAccessError(r.Context(), w, request, fosite.ErrInvalidGrant)
 			return
 		}
-		// Security notifications require explicit opt-in as well as a role.
-		alertScope := applicationPermission(r, "security-alerts/send")
-		if !slices.Contains(request.GetRequestedScopes(), alertScope) {
-			effective.Scopes = slices.DeleteFunc(effective.Scopes, func(scope string) bool { return scope == alertScope })
-		}
+		// Security alerts and card actions require explicit scope opt-in as well as a role.
+		effective.Scopes = slices.DeleteFunc(effective.Scopes, func(scope string) bool {
+			switch scope {
+			case applicationPermission(r, "security-alerts/send"), applicationPermission(r, "billing/payments/capture"),
+				applicationPermission(r, "billing/payments/release"), applicationPermission(r, "billing/payments/fulfill"):
+				return !slices.Contains(request.GetRequestedScopes(), scope)
+			}
+			return false
+		})
 		replaceApplicationScopes(request, effective.Scopes)
 		session := request.GetSession().(*oauthserver.Session)
 		session.Subject = clientID

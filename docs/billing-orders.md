@@ -124,7 +124,7 @@ for each new order. An explicit action replaces the default but must still
 be permitted: disabling capture on expiry denies new checkouts that require it.
 Existing orders keep the effective action and partial-capture flag in their
 immutable policy snapshot. Recording an expiry action does **not** schedule
-capture or release. No capture, cancellation or expiry executor is included.
+capture or release. There is no automatic expiry executor.
 
 For an already approved direct order, call `billingorder.ResolveCaptureTx`
 inside the application-scoped transaction with its approved mode, amount,
@@ -161,6 +161,49 @@ capture-on-expiry policy. To exercise published-client compatibility, install
 `PLATFORM93_PUBLISHED_SDK_DIR` to that installation's project directory,
 and run `go test ./internal/httpapi -run 'TestPublishedSDK(CheckoutSnapshot|OneTimeCapture)'`
 against disposable PostgreSQL. These tests substitute the provider transport.
+
+### Finalize a card hold
+
+After migration 00038, reapply runtime grants. Machines with `billing:read`
+can list manual authorizations at `GET /v1/applications/{application_id}/billing/payments`
+(50 per page; pass the last ID as `before`) or append `/{payment_id}` to read one.
+Use only Platform93 UUIDs. Append `/{payment_id}/capture` or
+`/{payment_id}/release` to the collection and POST JSON with a nonblank reason
+and an `Idempotency-Key` (8 to 255 characters). For example:
+
+```json
+{"reason":"Shipment confirmed","amount_minor":75,"currency":"EUR","fulfillEntitlement":false}
+```
+
+Omit the amount for full capture. Currency, if supplied, must match the hold.
+For an authorization of 100 minor units the example captures 75 and
+[releases the remaining 25](https://docs.stripe.com/api/payment_intents/capture).
+This requires partial capture in the frozen policy. No second capture is
+possible. Release takes only the reason and cancels the entire open hold.
+These operations never post to the ledger or consume local reservations.
+
+Assign and request the exact machine permission `billing:payments:capture`
+or `billing:payments:release` (OAuth path `/applications/{application_id}/billing/payments/{action}`).
+Neither wildcards nor `billing:write` suffice. Application users cannot
+operate holds. Platform administrators use the equivalent
+`/v1/control/applications/...` routes within ten minutes of authentication.
+Opting into fulfillment additionally requires `billing:payments:fulfill` or
+owner authority, a completed checkout and one eligible catalog line. This
+grants the whole entitlement once, never a fraction. A successful provider
+event alone does not opt in.
+
+One immutable payment decision records actor, reason, amounts, request and
+fulfillment choice before provider I/O. Concurrent or conflicting decisions
+return 409. On 503 or a lost response, retry as the same actor with the same
+key and payload; allow an interrupted worker's one-minute lease to expire.
+The API retrieves the intent before retrying and only reuses the same
+[provider key](https://docs.stripe.com/api/idempotent_requests) within
+23 hours of dispatch and before the hold expires. Later retries can still
+confirm terminal outcomes. Unmatched outcomes stay unresolved for review.
+Signed receipts and synchronous results share the same confirmation check.
+Settlement consumers should use the payment and operation IDs, not issue a
+second mutation. Release is not a refund, order cancellation or access
+revocation. Downgrade refuses to discard recorded decisions.
 
 ## Choosing a strategy
 
