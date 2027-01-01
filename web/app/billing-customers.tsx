@@ -116,6 +116,34 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
   </section>;
 }
 
+function CustomerInvoices({ api, path }: { api: Platform93Client; path: string }) {
+  const [cursor, setCursor] = useState("");
+  const [page, setPage] = useState<generated.InvoiceHistoryPage>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api.request<generated.InvoiceHistoryPage>("GET", path + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""))
+      .then(result => { if (active) setPage(result); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [api, path, cursor]);
+  return <section className="table" aria-label="Invoice history">
+    <div className="table-head"><span>Invoice history</span><span>Amounts in minor units</span></div>
+    {failed ? <p role="alert">Could not load invoice history.</p> : !page ? <p>Loading invoices...</p> :
+      !page.items.length ? <div className="table-empty">No invoices found.</div> :
+        page.items.map(i => <article key={i.id}>
+          <div><strong>{i.number} · {i.status.replaceAll("_", " ")}</strong>
+            <small>{i.source} · {i.external_id}</small>
+            <small>Issued {i.issued_on} · Due {i.due_on || "not specified"}</small></div>
+          <div><strong>{i.currency} {i.gross_minor} total</strong>
+            {i.open_minor != null && <small>{i.open_minor} open · {i.paid_minor} paid</small>}
+            {i.credited_minor != null && <small>{i.credited_minor} credited · {i.waived_minor} waived</small>}</div>
+        </article>)}
+    {page?.next_cursor && <button onClick={() => { setCursor(page.next_cursor!); setPage(undefined); }}>Next invoices</button>}
+    {cursor && <button onClick={() => { setCursor(""); setPage(undefined); setFailed(false); }}>Latest invoices</button>}
+  </section>;
+}
+
 function CustomerEditor({ customer: c, onSave, onClose, busy, api, customerURL, onPolicy }: {
   api: Platform93Client; customerURL: string; onPolicy: (body: generated.PostpaidPolicyUpdate) => void;
   customer: Customer; onSave: (body: Update) => void; onClose: () => void; busy: boolean;
@@ -210,5 +238,6 @@ function CustomerEditor({ customer: c, onSave, onClose, busy, api, customerURL, 
       <p className="full-field">Prepaid and postpaid defaults block legacy checkout. Postpaid requires a seller-bound business and separate approval.</p>
       <button disabled={busy || (hasPostpaid && eligible && !approval) || (strategy === "postpaid" && !approval?.approved)}>Save payment options</button>
     </form>
+    <CustomerInvoices api={api} path={customerURL + "/invoices"} />
   </>;
 }

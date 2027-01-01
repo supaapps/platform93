@@ -248,6 +248,21 @@ export class ApplicationClient {
   checkoutSession(sessionId: string) { return this.client.request<CheckoutSession>("GET", this.path(`/billing/checkout-sessions/${encodeURIComponent(sessionId)}`)); }
   cancelMySubscription(subscriptionId: string, atPeriodEnd = true, idempotencyKey?: string) { return this.client.request<void>("POST", this.path(`/billing/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`), { at_period_end: atPeriodEnd }, { idempotencyKey }); }
   portal(input: { provider_id: string; subject_type?: "user" | "workspace"; subject_id?: string; return_uri: string }, idempotencyKey?: string) { return this.client.request<{ portal_uri: string }>("POST", this.path("/billing/portal-sessions"), input, { idempotencyKey }); }
+  invoiceHistory(options: { workspaceId?: string; cursor?: string } = {}) {
+    const query = new URLSearchParams();
+    if (options.workspaceId) query.set("workspace_id", options.workspaceId);
+    if (options.cursor) query.set("cursor", options.cursor);
+    return this.client.request<import("./generated/types.gen.js").InvoiceHistoryPage>("GET",
+      this.path("/billing/invoice-history" + (query.size ? "?" + query : "")));
+  }
+  async downloadInvoice(invoiceId: string, workspaceId?: string) {
+    const body = { invoice_id: invoiceId, workspace_id: workspaceId };
+    const { grant } = await this.client.request<import("./generated/types.gen.js").InvoiceAccess>(
+      "POST", this.path("/billing/invoice-history/access"), body);
+    const file = await this.client.request<import("./generated/types.gen.js").InvoiceDownload>(
+      "POST", this.path("/billing/invoice-history/download"), { ...body, grant });
+    return { format: file.format, content: Uint8Array.from(atob(file.content_base64), c => c.charCodeAt(0)) };
+  }
   billingSummary() { return this.client.request<Record<string, unknown>>("GET", this.path("/me/billing")); }
   listSubscriptions() { return this.client.request<Page<Record<string, unknown>>>("GET", this.path("/me/subscriptions")); }
   listInvoices() { return this.client.request<Page<Record<string, unknown>>>("GET", this.path("/me/invoices")); }

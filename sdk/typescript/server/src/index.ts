@@ -17,6 +17,15 @@ export * from "./step-up.js";
 export * from "./resource.js";
 export type { OAuthResource, ResourceCapability, OAuthConnection, ResourceAccessCheckRequest, ResourceAccessCheckResponse } from "@supaapps/platform93-sdk";
 
+/** Forward the signed-in user's token, never the machine credential. */
+export function createInvoiceClient(options: import("@supaapps/platform93-sdk").Platform93ClientOptions & {
+  applicationId: string;
+  accessToken: NonNullable<import("@supaapps/platform93-sdk").Platform93ClientOptions["accessToken"]>;
+}) {
+  const app = new Platform93Client(options).application();
+  return { listInvoices: app.invoiceHistory.bind(app), downloadInvoice: app.downloadInvoice.bind(app) };
+}
+
 export type Platform93Claims = JWTPayload & {
   application_id: string;
   token_kind: "access" | "machine";

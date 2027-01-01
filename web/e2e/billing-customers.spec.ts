@@ -39,6 +39,11 @@ test("billing customers separate contact edits, application choice and account p
       }
       return r.fulfill({ status: 204 });
     }
+    if (path.endsWith("/invoices")) return r.fulfill({ json: { items: [{
+      id: "original", number: "INV-21", status: "partially_paid", source: "accounting", external_id: "record-21",
+      issued_on: "2026-03-01", due_on: "2026-04-01", currency: "EUR", gross_minor: "2200", open_minor: "1200", paid_minor: "700",
+      credited_minor: "200", waived_minor: "100",
+    }], next_cursor: null } });
     if (path.endsWith("/postpaid")) return r.fulfill({ json: approval });
     if (path.endsWith("/payment-choices")) {
       if (writes.length < 6) return r.fulfill({ json: { version: 1, allowlist: ["postpaid"] } });
@@ -67,6 +72,10 @@ test("billing customers separate contact edits, application choice and account p
   }]);
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await expect(page.getByText(/Tax ID: /)).toContainText("****");
+  const history = page.getByLabel("Invoice history");
+  for (const value of ["INV-21", "partially paid", "record-21", "Due 2026-04-01", "EUR 2200 total", "1200 open", "700 paid", "200 credited", "100 waived"]) {
+    await expect(history).toContainText(value);
+  }
   await page.getByLabel("Contact name").fill("Accounts");
   await page.getByRole("button", { name: "Save contact" }).click();
   const path = base + "/billing/customers/workspace/" + customer.subject_id;

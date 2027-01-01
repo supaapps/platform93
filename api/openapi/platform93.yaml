@@ -3725,6 +3725,177 @@ paths:
                 $ref: '#/components/schemas/EntitlementGrantPage'
         '403':
           $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/external-invoices/{invoice_id}/settlements:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: invoice_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: controlReadInvoiceSettlement
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Requires billing administration access. Manual actions require a reason and waivers require explicit confirmation.
+      responses:
+        '200':
+          description: Current gross invoice balance in minor units
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceSettlementStatus'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: controlApplyInvoiceSettlement
+      tags: [Billing]
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      description: Requires billing administration access. Manual actions require a reason and waivers require explicit confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManualSettlement'}
+      responses:
+        '200':
+          description: Current gross invoice balance in minor units
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceSettlementStatus'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/applications/{application_id}/billing/external-invoices/{invoice_id}/settlements:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: invoice_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: serviceReadInvoiceSettlement
+      tags: [Billing]
+      description: Requires machine billing/settlements/sync. A machine can record payments and reverse only its own payments.
+      responses:
+        '200':
+          description: Current gross invoice balance in minor units
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceSettlementStatus'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: serviceApplyInvoiceSettlement
+      tags: [Billing]
+      description: Requires machine billing/settlements/sync. A machine can record payments and reverse only its own payments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountingSettlement'}
+      responses:
+        '200':
+          description: Current gross invoice balance in minor units
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceSettlementStatus'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/applications/{application_id}/billing/invoice-history:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: cursor, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+      - {name: workspace_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      operationId: listCustomerInvoices
+      tags: [Billing]
+      description: Matched invoices for the signed-in user or an authorized workspace billing member. Newest first, 25 per page.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Private invoice response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceHistoryPage'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/applications/{application_id}/billing/invoice-history/access:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: requestInvoiceAccess
+      tags: [Billing]
+      description: Issue a private 60-second grant for a stored original. Not available for references.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InvoiceAccessRequest'}
+      responses:
+        '200':
+          description: Private invoice response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceAccess'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/applications/{application_id}/billing/invoice-history/download:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: downloadCustomerInvoice
+      tags: [Billing]
+      description: Recheck the application user and billing authority. Never put grants in URLs or logs.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InvoiceDownloadRequest'}
+      responses:
+        '200':
+          description: Private invoice response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceDownload'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}/invoices:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - {name: subject_type, in: path, required: true, schema: {type: string, enum: [user, workspace]}}
+      - {name: subject_id, in: path, required: true, schema: {$ref: '#/components/schemas/UUID'}}
+      - {name: cursor, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+    get:
+      operationId: listAdminCustomerInvoices
+      tags: [Billing]
+      description: Customer invoice history including review records. Requires billing administration access.
+      security: [{controlBearer: []}, {controlCookie: []}]
+      responses:
+        '200':
+          description: Private invoice response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceHistoryPage'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
   /v1/control/applications/{application_id}/billing/external-invoices:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -12018,6 +12189,45 @@ components:
           schema:
             $ref: '#/components/schemas/OwnershipTransferResult'
   schemas:
+    ManualSettlement:
+      type: object
+      additionalProperties: false
+      required: [kind, source, reference, currency, amount_minor, reason]
+      properties:
+        kind: {type: string, enum: [payment, reversal, waiver]}
+        source: {type: string, pattern: '^[a-z][a-z0-9._-]{0,62}$'}
+        reference: {type: string, minLength: 1, maxLength: 255}
+        currency: {type: string, pattern: '^[A-Z]{3}$'}
+        amount_minor: {type: integer, format: int64, minimum: 1}
+        reason: {type: string, minLength: 1, maxLength: 255}
+        reverses_id: {type: string, format: uuid, description: Required only for a full reversal of an earlier settlement}
+        confirm_waiver: {type: boolean, description: Must be true only for a waiver}
+    AccountingSettlement:
+      type: object
+      additionalProperties: false
+      required: [kind, source, reference, currency, amount_minor]
+      properties:
+        kind: {type: string, enum: [payment, reversal]}
+        source: {type: string, pattern: '^[a-z][a-z0-9._-]{0,62}$'}
+        reference: {type: string, minLength: 1, maxLength: 255}
+        currency: {type: string, pattern: '^[A-Z]{3}$'}
+        amount_minor: {type: integer, format: int64, minimum: 1}
+        reason: {type: string, minLength: 1, maxLength: 255}
+        reverses_id: {type: string, format: uuid, description: Required only for a full reversal of an earlier settlement}
+    InvoiceSettlementStatus:
+      type: object
+      description: Outstanding and settled amounts in minor currency units. Credited and waived amounts reduce exposure without representing payments.
+      additionalProperties: false
+      required: [invoice_id, currency, status, open_minor, paid_minor, credited_minor, waived_minor]
+      properties:
+        invoice_id: {type: string, format: uuid}
+        settlement_id: {type: string, format: uuid}
+        currency: {type: string}
+        status: {type: string, enum: [open, partially_paid, paid, overdue, credited, waived, review]}
+        open_minor: {type: integer, format: int64}
+        paid_minor: {type: integer, format: int64}
+        credited_minor: {type: integer, format: int64}
+        waived_minor: {type: integer, format: int64}
     ExternalInvoiceReference:
       type: object
       additionalProperties: false
@@ -12039,6 +12249,7 @@ components:
       additionalProperties: false
       required: [run_id, merchant_id, profile_id, source, external_id, number, kind, issued_on, currency, net_minor, tax_minor, gross_minor, lines]
       properties:
+        waiver_id: {type: string, format: uuid, description: Exact existing waiver documented by this credit note}
         run_id: {type: string, format: uuid}
         merchant_id: {type: string, format: uuid}
         profile_id: {type: string, format: uuid}
@@ -12054,11 +12265,75 @@ components:
         tax_minor: {type: integer, format: int64}
         gross_minor: {type: integer, format: int64}
         lines: {type: array, minItems: 1, maxItems: 1000, items: {$ref: '#/components/schemas/ExternalInvoiceLine'}}
+    InvoiceHistoryPage:
+      type: object
+      description: Up to 25 documents in descending import order. Pass next_cursor as cursor until it is null.
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/InvoiceSummary'}
+        next_cursor: {type: [string, 'null'], format: uuid}
+    InvoiceSummary:
+      type: object
+      description: Signed monetary amounts are integer strings in currency minor units. A null settlement amount is unknown, not zero.
+      additionalProperties: false
+      required: [id, kind, source, external_id, number, issued_on, due_on, currency, net_minor, tax_minor, gross_minor, status, open_minor, paid_minor, credited_minor, waived_minor, format, downloadable]
+      properties:
+        id: {$ref: '#/components/schemas/UUID'}
+        kind: {type: string, enum: [invoice, credit_note]}
+        source: {type: string}
+        external_id: {type: string}
+        number: {type: string}
+        issued_on: {type: string}
+        due_on: {type: string, description: Empty if no due date was supplied.}
+        currency: {type: string}
+        net_minor: {type: string}
+        tax_minor: {type: string}
+        gross_minor: {type: string}
+        status: {type: string, enum: [open, partially_paid, paid, overdue, credited, waived, review]}
+        open_minor: {type: [string, 'null']}
+        paid_minor: {type: [string, 'null']}
+        credited_minor: {type: [string, 'null']}
+        waived_minor: {type: [string, 'null']}
+        format: {type: string, enum: [pdf, zugferd, xrechnung, reference]}
+        downloadable: {type: boolean}
+    InvoiceAccessRequest:
+      type: object
+      additionalProperties: false
+      required: [invoice_id]
+      properties:
+        invoice_id: {$ref: '#/components/schemas/UUID'}
+        workspace_id: {$ref: '#/components/schemas/UUID'}
+    InvoiceAccess:
+      type: object
+      additionalProperties: false
+      required: [grant, expires_at]
+      properties:
+        grant: {type: string}
+        expires_at: {type: string, format: date-time}
+    InvoiceDownloadRequest:
+      type: object
+      additionalProperties: false
+      required: [invoice_id, grant]
+      properties:
+        invoice_id: {$ref: '#/components/schemas/UUID'}
+        workspace_id: {$ref: '#/components/schemas/UUID'}
+        grant: {type: string, maxLength: 512}
+    InvoiceDownload:
+      type: object
+      additionalProperties: false
+      required: [format, content_base64]
+      properties:
+        format: {type: string, enum: [pdf, zugferd, xrechnung]}
+        content_base64: {type: string, format: byte}
     ExternalInvoiceImport:
       type: object
       additionalProperties: false
       required: [run_id, merchant_id, profile_id, source, external_id, number, kind, issued_on, currency, net_minor, tax_minor, gross_minor, lines, format]
       properties:
+        waiver_id: {type: string, format: uuid, description: Exact existing waiver documented by this credit note}
         run_id: {type: string, format: uuid}
         merchant_id: {type: string, format: uuid}
         profile_id: {type: string, format: uuid}

@@ -6,6 +6,24 @@ require __DIR__.'/../src/Platform93HttpException.php';
 use Supaapps\Platform93\ApplicationAdministrationClient;
 use Supaapps\Platform93\Platform93HttpException;
 
+$invoices = new ApplicationAdministrationClient('https://platform93.test', 'app', fn(): string => 'user',
+    function (string $method, string $url, array $headers, ?string $body): array {
+        if (!in_array('Authorization: Bearer user', $headers, true) || str_contains($url, 'private-grant')) {
+            throw new RuntimeException('Invalid invoice authorization');
+        }
+        if ($method === 'GET' && str_ends_with($url, '/invoice-history?workspace_id=team&cursor=next')) {
+            return ['items'=>[], 'next_cursor'=>null];
+        }
+        $data = json_decode((string)$body, true, 512, JSON_THROW_ON_ERROR);
+        if ($data['invoice_id'] !== 'invoice' || $data['workspace_id'] !== 'team') { throw new RuntimeException('Wrong scope'); }
+        if (str_ends_with($url, '/access')) { return ['grant'=>'private-grant']; }
+        if ($data['grant'] !== 'private-grant') { throw new RuntimeException('Missing invoice grant'); }
+        return ['format'=>'pdf', 'content_base64'=>'AP8='];
+    });
+if ($invoices->listInvoices('team', 'next')['items'] !== [] || $invoices->downloadInvoice('invoice', 'team') !== "\x00\xff") {
+    throw new RuntimeException('Incorrect invoice response');
+}
+
 $calls=[];
 $api=new ApplicationAdministrationClient('https://platform93.test','application',fn():string=>'user-token',function(string $method,string $url,array $headers,?string $body)use(&$calls):array{
     if (!in_array('Authorization: Bearer user-token',$headers,true)||str_contains($url,'/control/')) { throw new RuntimeException('Wrong authority'); }

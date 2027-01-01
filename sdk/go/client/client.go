@@ -427,7 +427,11 @@ func (c *Client) request(ctx context.Context, method, path string, input any, id
 		_, _ = io.Copy(io.Discard, response.Body)
 		return nil
 	}
-	return json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(output)
+	limit := int64(4 << 20)
+	if _, ok := output.(*InvoiceDownload); ok {
+		limit = 12 << 20 // Up to 8 MiB of original bytes in base64.
+	}
+	return json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(output)
 }
 
 func responseError(response *http.Response) error {

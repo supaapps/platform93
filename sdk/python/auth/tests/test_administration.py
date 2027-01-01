@@ -5,6 +5,27 @@ from platform93_auth import ApplicationAdministrationClient, MachineClient
 
 
 class AdministrationTests(unittest.TestCase):
+    def test_invoices(self):
+        def transport(request):
+            self.assertEqual(request.headers["Authorization"], "Bearer user")
+            self.assertNotIn("private-grant", str(request.url))
+            if request.method == "GET":
+                self.assertEqual(request.url.params["workspace_id"], "team")
+                self.assertEqual(request.url.params["cursor"], "next")
+                return httpx.Response(200, json={"items": [], "next_cursor": None})
+            data = json.loads(request.content)
+            self.assertEqual(data["invoice_id"], "invoice")
+            self.assertEqual(data["workspace_id"], "team")
+            if request.url.path.endswith("/access"):
+                return httpx.Response(200, json={"grant": "private-grant"})
+            self.assertEqual(data["grant"], "private-grant")
+            return httpx.Response(200, json={"format": "pdf", "content_base64": "AP8="})
+
+        api = ApplicationAdministrationClient("https://platform93.test", "application", lambda: "user",
+                                              client=httpx.Client(transport=httpx.MockTransport(transport)))
+        self.assertEqual(api.list_invoices("team", "next")["items"], [])
+        self.assertEqual(api.download_invoice("invoice", "team"), bytes([0, 255]))
+
     def test_stale_machine_request_retains_body_and_idempotency_key(self):
         requests = []
         exchanges = []
