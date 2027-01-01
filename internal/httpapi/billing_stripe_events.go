@@ -398,6 +398,9 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 		}
 		err = s.observeCustom(ctx, tx, applicationID, connectionID, object, false, false)
 	}
+	if err == nil && authorization != nil {
+		err = completePaymentOperation(ctx, tx, applicationID, paymentID)
+	}
 	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
 		err = s.settlePayment(ctx, tx, applicationID, connectionID, *checkoutID, paymentID, providerPaymentID, object)
 		if err == nil && authorization != nil {
