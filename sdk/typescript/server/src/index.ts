@@ -207,6 +207,18 @@ export class Platform93MachineClient {
   getWorkspaceAccess(id: string) { return this.request<generated.WorkspaceAccessPage>("GET", `/service/workspaces/${encodeURIComponent(id)}/access`); }
   getEntitlements(subjectType: "user" | "workspace", subjectId: string) { return this.request<generated.EntitlementGrantPage>("GET", `/subjects/${subjectType}/${encodeURIComponent(subjectId)}/entitlements`); }
   getBilling(subjectType: "user" | "workspace", subjectId: string) { return this.request<generated.SubjectBillingSummary>("GET", `/subjects/${subjectType}/${encodeURIComponent(subjectId)}/billing`); }
+  createBillingOrder(input: generated.BillingOrderCreate, idempotencyKey: string) {
+    return this.request<generated.BillingOrder>("POST", "/billing/orders", input, idempotencyKey);
+  }
+  getBillingOrder(id: string) {
+    return this.request<generated.BillingOrder>("GET", `/billing/orders/${encodeURIComponent(id)}`);
+  }
+  listBillingOrders(options: { cursor?: string; limit?: number } = {}) {
+    const query = new URLSearchParams();
+    if (options.cursor) query.set("cursor", options.cursor);
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    return this.request<generated.BillingOrderPage>("GET", "/billing/orders" + (query.size ? "?" + query : ""));
+  }
   cancelWorkspaceBilling(workspaceId: string, idempotencyKey: string, atPeriodEnd = true) { return this.request<void>("POST", `/subjects/workspace/${encodeURIComponent(workspaceId)}/billing/cancel`, { at_period_end: atPeriodEnd }, idempotencyKey); }
   publishEvent<T extends Record<string, unknown>>(input: PublishCustomEvent<T>, idempotencyKey: string) { return this.request<PublishedEvent<T>>("POST", "/events", input, idempotencyKey); }
 

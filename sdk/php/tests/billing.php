@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 
-require __DIR__.'/../vendor/autoload.php';
+require __DIR__.'/../src/MachineClient.php';
+require __DIR__.'/../src/Platform93HttpException.php';
 
 use Supaapps\Platform93\MachineClient;
 
@@ -22,4 +23,87 @@ if ($summary['subscriptions'][0]['provider_subscription_id'] !== 'sub_fixture') 
     throw new RuntimeException('Billing summary lost its provider identifier.');
 }
 $client->cancelWorkspaceBilling('workspace', 'cancel-key', false);
-echo "Machine billing contracts pass\n";
+
+function checkContract(bool $ok, string $message): void
+{
+    if (!$ok) throw new RuntimeException($message);
+}
+
+$base = 'https://platform93.example/v1/applications/app';
+$calls = [];
+$client = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
+    static function (string $method, string $url, array $headers, ?string $body) use (&$calls, &$response): array {
+        if (str_ends_with($url, '/oidc/token')) {
+            checkContract(!in_array('Step-Up-User: user', $headers, true), 'User token sent to token endpoint.');
+            return ['access_token' => 'machine'];
+        }
+        checkContract(in_array('Authorization: Bearer machine', $headers, true), 'Expected machine authorization.');
+        $calls[] = [$method, $url, $headers, $body === null ? null : json_decode($body, true, 32, JSON_THROW_ON_ERROR)];
+        return $response;
+    });
+
+$order = ['subject_type' => 'workspace', 'subject_id' => 'workspace', 'merchant_id' => 'seller',
+    'currency' => 'EUR', 'total_minor' => 250, 'lines' => [
+        ['product_id' => 'product', 'price_id' => 'price', 'unit' => 'seat', 'quantity' => 1],
+        ['description' => 'Setup', 'quantity' => 1, 'unit' => 'item', 'unit_amount_minor' => 0,
+         'currency_exponent' => 2, 'tax_behavior' => 'exclusive'],
+    ]];
+$response = $order + ['id' => 'order', 'attempts' => [['id' => 'attempt', 'status' => 'pending', 'payment_ids' => ['payment']]]];
+checkContract($client->createBillingOrder($order, 'order-key') === $response, 'Order response changed.');
+[$method, $url, $headers, $body] = $calls[0];
+checkContract($method === 'POST' && $url === $base.'/billing/orders' && $body === $order
+    && in_array('Idempotency-Key: order-key', $headers, true), 'Incorrect order request.');
+checkContract($client->getBillingOrder('a/b')['attempts'][0]['payment_ids'] === ['payment'], 'Missing payments.');
+$response = ['items' => [$response], 'next_cursor' => 'next'];
+checkContract($client->listBillingOrders() === $response, 'Order page changed.');
+$client->listBillingOrders('a&b', 2);
+foreach (['/a%2Fb', '', '?cursor=a%26b&limit=2'] as $index => $suffix) {
+    [$method, $url, $headers, $body] = $calls[$index + 1];
+    checkContract($method === 'GET' && $url === $base.'/billing/orders'.$suffix && $body === null
+        && !preg_grep('/^Idempotency-Key:/', $headers), 'Incorrect order read.');
+}
+
+try {
+    $client->createBillingOrder($order, '');
+    throw new LogicException('Empty order key accepted.');
+} catch (RuntimeException $error) {
+    checkContract($error->getMessage() === 'Invalid billing order idempotency key.', 'Unexpected order failure.');
+}
+
+$action = ['operation_id' => 'operation', 'action' => 'approve', 'target' => 'order', 'workspace_id' => 'workspace',
+    'requirement' => ['strength' => 'mfa', 'max_age_seconds' => 60]];
+$payload = "\x00\xff";
+$operation = $action + ['payload_sha256' => hash('sha256', $payload)];
+$response = ['challenge_id' => 'challenge', 'nonce' => 'nonce', 'expires_at' => '2099-01-01T00:00:00Z',
+    'methods' => ['passkey_uv'], 'requirement' => ['strength' => 'passkey', 'max_age_seconds' => 30]];
+checkContract($client->startStepUp('user', $action, $payload) === $response, 'Challenge changed.');
+$receipt = ['application_id' => 'app', 'user_id' => 'user', 'session_id' => 'session', 'auth_time' => time(),
+    'factor' => 'passkey_uv', 'operation' => array_reverse($operation)];
+$response = $receipt;
+checkContract($client->consumeStepUp('user', 'p93_step_test', $action, $payload) === $receipt, 'Receipt changed.');
+foreach (['challenges' => $operation, 'consume' => ['operation' => $operation, 'assertion' => 'p93_step_test']] as $path => $input) {
+    [$method, $url, $headers, $body] = $calls[$path === 'challenges' ? 4 : 5];
+    checkContract($method === 'POST' && $url === $base.'/service/step-up/'.$path && $body === $input
+        && in_array('Step-Up-User: user', $headers, true), 'Incorrect step-up request.');
+}
+foreach ([['application_id' => 'other'], ['session_id' => ''], ['auth_time' => time() - 60],
+          ['auth_time' => time() + 60], ['factor' => 'password'], ['operation' => ['target' => 'other'] + $operation],
+          ['operation' => ['payload_sha256' => hash('sha256', 'changed')] + $operation]] as $change) {
+    $response = $change + $receipt;
+    try {
+        $client->consumeStepUp('user', 'p93_step_test', $action, $payload);
+    } catch (RuntimeException $error) {
+        checkContract($error->getMessage() === 'Invalid step-up receipt.', 'Unexpected verification failure.');
+        continue;
+    }
+    throw new RuntimeException('Invalid step-up receipt accepted.');
+}
+$action['requirement']['strength'] = 'passkey';
+$response = ['factor' => 'totp', 'operation' => $action + ['payload_sha256' => hash('sha256', $payload)]] + $receipt;
+try {
+    $client->consumeStepUp('user', 'p93_step_test', $action, $payload);
+    throw new LogicException('TOTP accepted for a passkey requirement.');
+} catch (RuntimeException $error) {
+    checkContract($error->getMessage() === 'Invalid step-up receipt.', 'Unexpected factor failure.');
+}
+echo "Machine billing and step-up contracts pass\n";

@@ -5,6 +5,10 @@ existing customers, change payment strategy, or add API routes. Sign-in, checkou
 and historical provider records require no ledger backfill. The internal service
 requires a [seller-bound profile](billing-profiles.md) only when posting.
 
+For optional seller-bound money and service balances, use the
+[prepaid lot service](prepaid-lots.md). It distinguishes spendable value from
+the journal projection, which includes expired credits.
+
 ## Posting
 
 Authorize the actor before calling the service. Use the existing application
@@ -56,6 +60,7 @@ transaction touches several profiles, lock them in consistent order.
 | `Reservation` | Transfer into a hold account, not an actual charge. |
 | `Charge` | Record an actual charge independently of any hold. |
 | `Payment` | Record a received payment. |
+| `prepaid_credit` | Internal purchased, promotional or adjusted lot issuance, not proof of provider payment. |
 | `OriginalPaymentRefund` | Compensate a payment, not a charge or account credit. |
 | `PostpaidWaiver` | Compensate a charge without claiming a cash refund. |
 | `Reversal` | Undo an entry, for example to release a reservation. |

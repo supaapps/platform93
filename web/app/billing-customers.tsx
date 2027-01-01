@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { generated, Platform93Client } from "@supaapps/platform93-sdk";
 import { SelectControl } from "./ui/select";
 import { Toggle } from "./ui/toggle";
+import { PostpaidPolicyEditor } from "./postpaid-policy";
 
 type Customer = generated.BillingCustomer;
 type Update = generated.BillingCustomerUpdate;
@@ -36,12 +37,12 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
     return () => { current = false; };
   }, [api, base, query, revision]);
 
-  async function save(path: string, body: Choice | Update) {
+  async function save(path: string, body: Choice | Update | generated.PostpaidPolicyUpdate) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await api.request(path === "/payment-choices" ? "PUT" : "PATCH", base + path, body);
+      await api.request(path === "/payment-choices" || path.endsWith("/postpaid") ? "PUT" : "PATCH", base + path, body);
       setCustomer(undefined);
       setNotice("Billing settings saved.");
       refresh(v => v + 1);
@@ -52,7 +53,9 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
   return <section aria-label="Billing customers">
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {customer ? <CustomerEditor key={customerPath(customer)} customer={customer} busy={busy}
+    {customer ? <CustomerEditor key={base + customerPath(customer)} customer={customer} busy={busy}
+      api={api} policyPath={base + customerPath(customer) + "/postpaid"}
+      onPolicy={body => void save(customerPath(customer) + "/postpaid", body)}
       onSave={body => void save(customerPath(customer), body)}
       onClose={() => { setCustomer(undefined); setError(""); refresh(v => v + 1); }} /> : <>
       {policy && <details>
@@ -98,11 +101,24 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
   </section>;
 }
 
-function CustomerEditor({ customer: c, onSave, onClose, busy }: {
+function CustomerEditor({ customer: c, onSave, onClose, busy, api, policyPath, onPolicy }: {
+  api: Platform93Client; policyPath: string; onPolicy: (body: generated.PostpaidPolicyUpdate) => void;
   customer: Customer; onSave: (body: Update) => void; onClose: () => void; busy: boolean;
 }) {
   const [kind, setKind] = useState(c.customer_type || "individual");
-  const [strategy, setStrategy] = useState<string>(c.default_strategy);
+  const [strategy, setStrategy] = useState(c.default_strategy);
+  const [approval, setApproval] = useState<generated.PostpaidPolicy>();
+  const [approvalError, setApprovalError] = useState("");
+  const eligible = c.customer_type === "business" && !!c.merchant_id;
+  const hasPostpaid = c.permitted_strategies.includes("postpaid");
+  useEffect(() => {
+    if (!eligible) return;
+    let active = true;
+    api.request<generated.PostpaidPolicy>("GET", policyPath)
+      .then(value => { if (active) setApproval(value); })
+      .catch(error => { if (active) setApprovalError(errorText(error)); });
+    return () => { active = false; };
+  }, [api, policyPath, eligible]);
   const [country, setCountry] = useState(c.address?.country_code || "");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -123,11 +139,14 @@ function CustomerEditor({ customer: c, onSave, onClose, busy }: {
           region: get("region"), postal_code: get("postal_code"), country_code: country } });
         break;
       case "payment":
-        onSave({ version, default_strategy: strategy === "direct" ? "direct" : "prepaid",
-          permitted_strategies: get("both") ? ["direct", "prepaid"] : [strategy === "direct" ? "direct" : "prepaid"] });
+        onSave({ version, default_strategy: strategy,
+          permitted_strategies: approval?.approved
+            ? strategies.filter(value => value === strategy || get(value))
+            : get("both") ? ["direct", "prepaid"] : [strategy] });
     }
   }
 
+  const strategies: generated.PaymentStrategy[] = ["direct", "prepaid", "postpaid"];
   return <>
     <button disabled={busy} onClick={onClose}>Back to customers</button>
     <h3>{c.name || c.email || c.subject_id}</h3>
@@ -159,14 +178,20 @@ function CustomerEditor({ customer: c, onSave, onClose, busy }: {
       <label><span>Accounting reference</span><input name="accounting_reference" defaultValue={c.accounting_reference || ""} /></label>
       <button disabled={busy}>Save accounting</button>
     </form>
+    {approvalError && <p role="alert">{approvalError}</p>}
+    {approval && <PostpaidPolicyEditor policy={approval} busy={busy} onSave={onPolicy} />}
     <form className="detail-form" name="payment" onSubmit={submit}>
       <strong>Payment options</strong>
-      <label><span>Account default</span><SelectControl label="Account default" value={strategy} onValueChange={setStrategy}>
+      <label><span>Account default</span><SelectControl label="Account default" value={strategy}
+        onValueChange={value => setStrategy(value as generated.PaymentStrategy)}>
         <option value="direct">Direct</option><option value="prepaid">Prepaid</option>
+        {(approval?.approved || strategy === "postpaid") && <option value="postpaid" disabled={!approval?.approved}>Postpaid</option>}
       </SelectControl></label>
-      <label className="checkbox-field"><Toggle name="both" defaultChecked={c.permitted_strategies.length > 1} />Permit both direct and prepaid</label>
-      <p className="full-field">Prepaid blocks legacy checkout until order routing is available. Postpaid requires separate approval.</p>
-      <button disabled={busy}>Save payment options</button>
+      {approval?.approved ? strategies.filter(value => value !== strategy).map(value =>
+        <label key={value} className="checkbox-field"><Toggle name={value} defaultChecked={c.permitted_strategies.includes(value)} />Also permit {value}</label>
+      ) : <label className="checkbox-field"><Toggle name="both" defaultChecked={c.permitted_strategies.includes("direct") && c.permitted_strategies.includes("prepaid")} />Permit both direct and prepaid</label>}
+      <p className="full-field">Prepaid and postpaid defaults block legacy checkout. Postpaid requires a seller-bound business and separate approval.</p>
+      <button disabled={busy || (hasPostpaid && eligible && !approval) || (strategy === "postpaid" && !approval?.approved)}>Save payment options</button>
     </form>
   </>;
 }

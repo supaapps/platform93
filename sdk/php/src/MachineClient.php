@@ -18,6 +18,17 @@ use RuntimeException;
  * @phpstan-type EntitlementGrant array{id:string,subject_type:'user'|'workspace',subject_id:string,source_type:string,feature_values:array<string,mixed>,configuration:array<string,mixed>,starts_at:string,expires_at:?string,external_reference:?string}
  * @phpstan-type Subscription array{id:string,subject_type:'user'|'workspace',subject_id:string,price_id:string,provider_id:string,provider_subscription_id:string,status:string,current_period_start:?string,current_period_end:?string,past_due_since:?string,cancel_at:?string,canceled_at:?string,trial_end:?string,cancel_at_period_end:bool,external_reference:?string}
  * @phpstan-type BillingSummary array{subject_type:'user'|'workspace',subject_id:string,billing_profile:?array{id:string,subject_type:'user'|'workspace',subject_id:string,name:?string,email:?string,tax_id:?string,version:int,payment_options?:array{default_strategy:string,choices:list<string>,checkout_available:bool}},subscriptions:list<Subscription>}
+ * @phpstan-type BillingOrderItem array{unit:string,quantity:int,product_id?:string,price_id?:string,description?:string,unit_amount_minor?:int,currency_exponent?:int,tax_behavior?:'inclusive'|'exclusive'|'unspecified',reference?:string,invoice_line_reference?:string,service_start?:string,service_end?:string}
+ * @phpstan-type BillingOrderCreate array{merchant_id:string,subject_type:'user'|'workspace',subject_id:string,currency:string,total_minor:int,external_reference?:string,lines:list<BillingOrderItem>}
+ * @phpstan-type BillingOrderLine array{id:string,unit:string,quantity:int,description:string,unit_amount_minor:int,currency:string,currency_exponent:int,tax_behavior:'inclusive'|'exclusive'|'unspecified',product_id?:string,price_id?:string,reference?:string,invoice_line_reference?:string,service_start?:string,service_end?:string,product_name?:string,product_key?:string,price_key?:string,mode?:string,interval_unit?:string,interval_count?:int,validity_seconds?:int,grace_seconds?:int}
+ * @phpstan-type BillingOrderAttempt array{id:string,status:string,payment_ids:list<string>}
+ * @phpstan-type BillingOrder array{id:string,snapshot_id:string,created_at:string,merchant_id?:string,subject_type:'user'|'workspace',subject_id:string,currency:string,total_minor:int,external_reference?:string,strategy:'direct',status:'open'|'completed',settlement_status:'pending'|'settled',fulfillment_status:'pending'|'fulfilled',settled_attempt_id?:string,fulfillment_source_id?:string,lines:list<BillingOrderLine>,attempts:list<BillingOrderAttempt>}
+ * @phpstan-type BillingOrderPage array{items:list<BillingOrder>,next_cursor:?string}
+ * @phpstan-type StepRule array{strength:'mfa'|'passkey',max_age_seconds:int}
+ * @phpstan-type StepAction array{operation_id:string,action:string,target:string,requirement:StepRule,workspace_id?:string}
+ * @phpstan-type StepOperation array{operation_id:string,action:string,target:string,requirement:StepRule,workspace_id?:string,payload_sha256:string}
+ * @phpstan-type StepChallenge array{challenge_id:string,nonce:string,expires_at:string,methods:list<'passkey_uv'|'totp'>,requirement:StepRule}
+ * @phpstan-type StepReceipt array{application_id:string,user_id:string,session_id:string,operation:StepOperation,auth_time:int,factor:'passkey_uv'|'totp'}
  * @phpstan-type CustomEventInput array{type:string,subject:string,data:array<string,mixed>,correlation_id?:string,causation_id?:string}
  * @phpstan-type PublishedEvent array{id:string,specversion:string,source:string,type:string,subject:string,schema_version:string,data:array<string,mixed>}
  * @phpstan-type ResourceCapability array{key:string,name:string,context:'personal'|'workspace',permissions:list<string>}
@@ -108,6 +119,94 @@ final class MachineClient
         return $this->request('POST', '/service/resource-access/check', $input);
     }
 
+    /**
+     * @param StepAction $action
+     * @return StepOperation
+     */
+    private function stepOperation(array $action, string $payload): array
+    {
+        $rule = $action['requirement'] ?? [];
+        $age = $rule['max_age_seconds'] ?? null;
+        if (!is_int($age) || $age < 1 || $age > 300 || !in_array($rule['strength'] ?? null, ['mfa', 'passkey'], true)) {
+            throw new RuntimeException('Invalid step-up requirement.');
+        }
+        $action['payload_sha256'] = hash('sha256', $payload);
+        return $action;
+    }
+
+    private function stepPost(string $path, string $userToken, array $body, int $status): array
+    {
+        if (trim($userToken) === '' || strpbrk($userToken, "\r\n") !== false || ($machine = $this->token()) === '') {
+            throw new RuntimeException('Invalid step-up credentials.');
+        }
+        return $this->http('POST', '/v1/applications/' . rawurlencode($this->applicationId) . '/service/step-up/' . $path,
+            ['Accept: application/json', 'Content-Type: application/json', 'Authorization: Bearer ' . $machine,
+             'Step-Up-User: ' . $userToken], json_encode($body, JSON_THROW_ON_ERROR), $status);
+    }
+
+    /**
+     * @param StepAction $action
+     * @return StepChallenge
+     */
+    public function startStepUp(string $userToken, array $action, string $payload): array
+    {
+        $operation = $this->stepOperation($action, $payload);
+        $result = $this->stepPost('challenges', $userToken, $operation, 201);
+        $rule = $result['requirement'] ?? [];
+        $age = $rule['max_age_seconds'] ?? null;
+        $methods = $result['methods'] ?? [];
+        $expires = $result['expires_at'] ?? '';
+        if (!is_string($result['challenge_id'] ?? null) || $result['challenge_id'] === ''
+            || !is_string($result['nonce'] ?? null) || $result['nonce'] === ''
+            || !is_string($expires) || !preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/D', $expires)
+            || strtotime($expires) <= time() || !is_array($methods) || !array_is_list($methods) || !$methods
+            || !is_int($age) || $age < 1 || $age > $operation['requirement']['max_age_seconds']
+            || !in_array($rule['strength'] ?? null, [$operation['requirement']['strength'], 'passkey'], true)) {
+            throw new RuntimeException('Invalid step-up challenge.');
+        }
+        foreach ($methods as $method) {
+            if ($method !== 'passkey_uv' && !($method === 'totp' && $rule['strength'] === 'mfa')) {
+                throw new RuntimeException('Invalid step-up method.');
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Never cache receipts. Persist the operation ID with the application's side effect.
+     * @param StepAction $action
+     * @return StepReceipt
+     */
+    public function consumeStepUp(string $userToken, string $assertion, array $action, string $payload): array
+    {
+        if (!str_starts_with($assertion, 'p93_step_')) {
+            throw new RuntimeException('Invalid step-up assertion.');
+        }
+        $operation = $this->stepOperation($action, $payload);
+        $receipt = $this->stepPost('consume', $userToken, ['operation' => $operation, 'assertion' => $assertion], 200);
+        $bound = $receipt['operation'] ?? null;
+        if (!is_array($bound) || !is_array($bound['requirement'] ?? null)) {
+            throw new RuntimeException('Missing step-up operation.');
+        }
+        // JSON object order is insignificant, but scalar types must match exactly.
+        ksort($bound);
+        ksort($bound['requirement']);
+        ksort($operation);
+        ksort($operation['requirement']);
+        $rule = $operation['requirement'];
+        $factor = $receipt['factor'] ?? null;
+        $now = time();
+        if ($bound !== $operation || ($receipt['application_id'] ?? null) !== $this->applicationId
+            || !is_string($receipt['user_id'] ?? null) || $receipt['user_id'] === ''
+            || !is_string($receipt['session_id'] ?? null) || $receipt['session_id'] === ''
+            || !is_int($receipt['auth_time'] ?? null) || $receipt['auth_time'] > $now
+            || $now - $receipt['auth_time'] >= $rule['max_age_seconds']
+            || !($factor === 'passkey_uv' || ($factor === 'totp' && $rule['strength'] === 'mfa'))) {
+            throw new RuntimeException('Invalid step-up receipt.');
+        }
+        return $receipt;
+    }
+
     /** @return User */
     public function getUser(string $id): array
     {
@@ -142,6 +241,32 @@ final class MachineClient
     public function getBilling(string $subjectType, string $subjectId): array
     {
         return $this->request('GET', '/subjects/' . $this->subject($subjectType, $subjectId) . '/billing');
+    }
+
+    /** @return BillingOrderPage */
+    public function listBillingOrders(?string $cursor = null, ?int $limit = null): array
+    {
+        $query = http_build_query(['cursor' => $cursor, 'limit' => $limit], '', '&', PHP_QUERY_RFC3986);
+        return $this->request('GET', '/billing/orders' . ($query === '' ? '' : '?' . $query));
+    }
+
+    /** @return BillingOrder */
+    public function getBillingOrder(string $orderId): array
+    {
+        return $this->request('GET', '/billing/orders/' . rawurlencode($orderId));
+    }
+
+    /**
+     * @param BillingOrderCreate $order
+     * @return BillingOrder
+     */
+    public function createBillingOrder(array $order, string $idempotencyKey): array
+    {
+        $length = strlen(trim($idempotencyKey));
+        if ($length < 8 || $length > 255 || strpbrk($idempotencyKey, "\r\n") !== false) {
+            throw new RuntimeException('Invalid billing order idempotency key.');
+        }
+        return $this->request('POST', '/billing/orders', $order, $idempotencyKey);
     }
 
     public function cancelWorkspaceBilling(string $workspaceId, string $idempotencyKey, bool $atPeriodEnd = true): void
@@ -225,7 +350,7 @@ final class MachineClient
     }
 
     /** @param list<string> $headers @return array<string,mixed> */
-    private function http(string $method, string $path, array $headers, ?string $content): array
+    private function http(string $method, string $path, array $headers, ?string $content, ?int $expectedStatus = null): array
     {
         if ($this->transport !== null) {
             return ($this->transport)($method, rtrim($this->baseUrl, '/') . $path, $headers, $content);
@@ -242,7 +367,7 @@ final class MachineClient
         $statusLine = $http_response_header[0] ?? 'HTTP/1.1 500';
         preg_match('/\s(\d{3})\s/', $statusLine, $matches);
         $status = (int) ($matches[1] ?? 500);
-        if ($response === false || $status < 200 || $status >= 300) {
+        if ($response === false || $status < 200 || $status >= 300 || ($expectedStatus !== null && $status !== $expectedStatus)) {
             $problem = json_decode(substr((string) $response, 0, 4096), true);
             $code = $problem['code'] ?? null;
             throw new Platform93HttpException($status, is_string($code) ? $code : null);

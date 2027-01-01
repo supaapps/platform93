@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/supaapps/platform93/internal/kernel"
 	"golang.org/x/text/language"
@@ -61,24 +62,38 @@ func (s *Server) canManageWorkspaceBillingFor(r *http.Request, workspaceID strin
 	// Checkout supplies its subject in the body, so workspace_id is not always
 	// present in the route. Check ownership against the explicit subject.
 	var owner bool
-	_ = s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspaces
+	q := s.tokenQueryer(r.Context())
+	_ = q.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspaces
 WHERE id=$1 AND application_id=$2 AND owner_user_id=$3 AND deleted_at IS NULL)`, workspaceID, chi.URLParam(r, "application_id"), actor(r).ID).Scan(&owner)
 	if owner {
 		return true
 	}
 	var member bool
-	_ = s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspace_memberships
-WHERE workspace_id=$1 AND application_id=$2 AND user_id=$3)`, workspaceID, chi.URLParam(r, "application_id"), actor(r).ID).Scan(&member)
+	_ = q.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspace_memberships m
+JOIN workspaces w ON w.id=m.workspace_id AND w.application_id=m.application_id
+WHERE m.workspace_id=$1 AND m.application_id=$2 AND m.user_id=$3 AND w.deleted_at IS NULL)`, workspaceID, chi.URLParam(r, "application_id"), actor(r).ID).Scan(&member)
 	if !member {
 		return false
 	}
-	wanted := "/applications/" + chi.URLParam(r, "application_id") + "/workspaces/" + workspaceID + "/billing/manage"
+	app := chi.URLParam(r, "application_id")
+	prefix := "/applications/" + app + "/workspaces/" + workspaceID
+	ownerScope := prefix + "/*"
 	for _, granted := range actor(r).Permissions {
-		if permissionMatches(granted, wanted) {
+		if granted != ownerScope && permissionMatches(granted, prefix+"/billing/manage") {
 			return true
 		}
 	}
-	return false
+	// A legacy bearer may still contain the former owner's wildcard. Only
+	// honor it for a member if it is independently granted today.
+	if !containsString(actor(r).Permissions, ownerScope) {
+		return false
+	}
+	id, err := uuid.Parse(app)
+	if err != nil {
+		return false
+	}
+	live, err := s.userEffectiveAccess(r, id, actor(r).ID)
+	return err == nil && containsString(live.Scopes, ownerScope)
 }
 
 func (s *Server) getBillingProfile(w http.ResponseWriter, r *http.Request) {

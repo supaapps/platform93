@@ -132,7 +132,7 @@ func (s Service) applyHold(ctx context.Context, db interface {
 		return err
 	})
 	if err != nil {
-		return HoldResult{}, err
+		return HoldResult{}, prepaidError(err)
 	}
 	result.ExpiresAt = result.ExpiresAt.UTC()
 	return result, nil

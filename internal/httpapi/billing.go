@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/supaapps/platform93/internal/billingorder"
 	"github.com/supaapps/platform93/internal/billingsnapshot"
 	"github.com/supaapps/platform93/internal/kernel"
 )
@@ -179,6 +180,9 @@ func (s *Server) createCheckoutSession(w http.ResponseWriter, r *http.Request) {
 			kernel.WriteProblem(w, r, http.StatusForbidden, "workspace_billing_required", "Workspace billing permission is required.")
 			return
 		}
+		if !s.workspacePaymentOpen(w, r, request.SubjectID, nil) {
+			return
+		}
 	}
 	if request.SubjectType != "user" && request.SubjectType != "workspace" {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_subject", "Subject type must be user or workspace.")
@@ -237,24 +241,35 @@ WHERE pr.id=$1 AND pr.application_id=$3 AND pr.mode IN ('recurring','one_time') 
 		return
 	}
 	defer tx.Rollback(context.Background())
+	if request.SubjectType == "workspace" && !s.workspacePaymentOpen(w, r, request.SubjectID, tx) {
+		return
+	}
 	policyJSON, _ := json.Marshal(policy)
 	sessionID := kernel.NewID()
-	_, err = tx.Exec(r.Context(), `INSERT INTO checkout_sessions (id,application_id,subject_type,subject_id,price_id,provider_connection_id,payment_methods,policy_snapshot,success_uri,cancel_uri,external_reference,request_key,request_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13)`, sessionID, chi.URLParam(r, "application_id"), request.SubjectType, request.SubjectID, request.PriceID, providerConnectionID, request.PaymentMethods, policyJSON, request.SuccessURI, request.CancelURI, request.ExternalReference, requestKey, requestHash)
-	var snapshot billingsnapshot.Snapshot
 	appID := chi.URLParam(r, "application_id")
+	_, err = s.ensureBillingProfile(r.Context(), tx, appID, request.SubjectType, request.SubjectID)
+	var order billingorder.Result
 	if err == nil {
-		_, err = s.ensureBillingProfile(r.Context(), tx, appID, request.SubjectType, request.SubjectID)
+		order, err = billingorder.Create(r.Context(), tx, billingorder.Command{
+			Key: requestKey, Hash: requestHash, Policy: policyJSON,
+			Terms: billingsnapshot.Obligation{
+				ApplicationID: appID, SubjectType: request.SubjectType, SubjectID: request.SubjectID,
+				SourceType: "checkout", SourceID: sessionID.String(), ExternalReference: request.ExternalReference,
+				Currency: currency, TotalMinor: amount,
+				Lines: []billingsnapshot.Line{{ProductID: productID, PriceID: request.PriceID, Quantity: 1, Unit: "item", Reference: request.ExternalReference}},
+			},
+		})
+	}
+	snapshot := order.Snapshot
+	if err == billingorder.ErrConflict {
+		kernel.WriteProblem(w, r, 409, "order_conflict", "The existing order cannot start a new checkout.")
+		return
+	}
+	if err == nil && snapshot.Lines[0].Mode != mode {
+		err = fmt.Errorf("checkout mode changed")
 	}
 	if err == nil {
-		snapshot, err = billingsnapshot.Capture(r.Context(), tx, billingsnapshot.Obligation{
-			ApplicationID: appID, SubjectType: request.SubjectType, SubjectID: request.SubjectID,
-			SourceType: "checkout", SourceID: sessionID.String(), ExternalReference: request.ExternalReference,
-			Currency: currency, TotalMinor: amount,
-			Lines: []billingsnapshot.Line{{ProductID: productID, PriceID: request.PriceID, Quantity: 1, Unit: "item", Reference: request.ExternalReference}},
-		})
-		if err == nil && snapshot.Lines[0].Mode != mode {
-			err = fmt.Errorf("checkout mode changed")
-		}
+		_, err = tx.Exec(r.Context(), `INSERT INTO checkout_sessions (id,application_id,subject_type,subject_id,price_id,provider_connection_id,payment_methods,policy_snapshot,success_uri,cancel_uri,external_reference,request_key,request_hash,order_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14)`, sessionID, appID, request.SubjectType, request.SubjectID, request.PriceID, providerConnectionID, request.PaymentMethods, policyJSON, request.SuccessURI, request.CancelURI, request.ExternalReference, requestKey, requestHash, order.ID)
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())

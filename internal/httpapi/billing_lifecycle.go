@@ -142,6 +142,9 @@ func (s *Server) createPortalSession(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusForbidden, "billing_subject_forbidden", "The billing subject is not available to this user.")
 		return
 	}
+	if request.SubjectType == "workspace" && !s.workspacePaymentOpen(w, r, request.SubjectID, nil) {
+		return
+	}
 	if !s.billingRedirectAllowed(r, request.ReturnURI) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "redirect_not_allowed", "The portal return URI must exactly match an enabled client redirect URI.")
 		return

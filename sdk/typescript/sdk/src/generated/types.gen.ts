@@ -111,6 +111,17 @@ export type AuthenticationContinuation = {
     mfa_required?: boolean;
 };
 
+export type WorkspaceBillingReview = {
+    version: number;
+    review_required: boolean;
+};
+
+export type WorkspaceBillingDecision = {
+    version: number;
+    decision: 'different_customer' | 'same_customer';
+    reason: string;
+};
+
 export type ApplicationManagedSession = {
     id: Uuid;
     user_agent: string | null;
@@ -1069,6 +1080,90 @@ export type LedgerPage = {
     next_cursor: string | null;
 };
 
+/**
+ * Records approved terms for one seller and subject. Creation does not reserve funds, collect payment or grant access.
+ */
+export type BillingOrderCreate = {
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    currency: string;
+    total_minor: number;
+    external_reference?: string;
+    merchant_id: Uuid;
+    lines: Array<BillingOrderItem>;
+};
+
+export type BillingOrderItem = {
+    product_id?: Uuid;
+    price_id?: Uuid;
+    description?: string;
+    quantity: number;
+    unit: string;
+    unit_amount_minor?: number;
+    currency_exponent?: number;
+    tax_behavior?: 'inclusive' | 'exclusive' | 'unspecified';
+    reference?: string;
+    invoice_line_reference?: string;
+    service_start?: string;
+    service_end?: string;
+};
+
+export type BillingOrderLine = {
+    product_id?: Uuid;
+    price_id?: Uuid;
+    description: string;
+    quantity: number;
+    unit: string;
+    unit_amount_minor: number;
+    currency_exponent: number;
+    tax_behavior: 'inclusive' | 'exclusive' | 'unspecified';
+    reference?: string;
+    invoice_line_reference?: string;
+    service_start?: string;
+    service_end?: string;
+    id: Uuid;
+    currency: string;
+    product_name?: string;
+    product_key?: string;
+    price_key?: string;
+    mode?: string;
+    interval_unit?: string;
+    interval_count?: number;
+    validity_seconds?: number;
+    grace_seconds?: number;
+};
+
+export type BillingOrderAttempt = {
+    id: Uuid;
+    status: string;
+    payment_ids: Array<Uuid>;
+};
+
+export type BillingOrder = {
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    currency: string;
+    total_minor: number;
+    external_reference?: string;
+    id: Uuid;
+    snapshot_id: Uuid;
+    merchant_id?: Uuid;
+    created_at: string;
+    strategy: 'direct';
+    status: 'open' | 'completed';
+    settlement_status: 'pending' | 'settled';
+    fulfillment_status: 'pending' | 'fulfilled';
+    settled_attempt_id?: Uuid;
+    fulfillment_source_id?: Uuid;
+    lines: Array<BillingOrderLine>;
+    attempts: Array<BillingOrderAttempt>;
+};
+
+export type BillingOrderPage = {
+    items: Array<BillingOrder>;
+    next_cursor: string | null;
+};
+
 export type SubjectBillingSummary = {
     subject_type: 'user' | 'workspace';
     subject_id: Uuid;
@@ -1210,8 +1305,43 @@ export type BindBillingMerchant = {
     accounting_reference?: string;
 };
 
+export type PostpaidTerms = {
+    /**
+     * Uppercase ISO 4217 currency.
+     */
+    currency: string;
+    limit_mode: 'limited' | 'unlimited';
+    /**
+     * Required for limited credit. Zero blocks new spend. Omit for unlimited credit.
+     */
+    credit_limit_minor?: number;
+    invoice_cycle: 'weekly' | 'monthly';
+    payment_terms_days: number;
+    suspension_enabled?: boolean;
+    /**
+     * Required only when suspension is enabled. Zero means no grace.
+     */
+    grace_period_days?: number;
+};
+
+export type PostpaidPolicy = {
+    version: number;
+    approved: boolean;
+    terms?: PostpaidTerms;
+};
+
 /**
- * Postpaid requires independent active approval and is currently rejected.
+ * Supply complete terms when approving or updating. Omit terms when revoking.
+ */
+export type PostpaidPolicyUpdate = {
+    version: number;
+    approved: boolean;
+    reason: string;
+    terms?: PostpaidTerms;
+};
+
+/**
+ * Postpaid account configuration requires independent active business approval. Customer choice does not yet support postpaid.
  */
 export type PaymentStrategy = 'direct' | 'prepaid' | 'postpaid';
 
@@ -7378,6 +7508,74 @@ export type UpdateWorkspaceResponses = {
 
 export type UpdateWorkspaceResponse = UpdateWorkspaceResponses[keyof UpdateWorkspaceResponses];
 
+export type GetWorkspaceBillingReviewData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        workspace_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/workspaces/{workspace_id}/billing-review';
+};
+
+export type GetWorkspaceBillingReviewErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+};
+
+export type GetWorkspaceBillingReviewError = GetWorkspaceBillingReviewErrors[keyof GetWorkspaceBillingReviewErrors];
+
+export type GetWorkspaceBillingReviewResponses = {
+    /**
+     * Current review hold and workspace version
+     */
+    200: WorkspaceBillingReview;
+};
+
+export type GetWorkspaceBillingReviewResponse = GetWorkspaceBillingReviewResponses[keyof GetWorkspaceBillingReviewResponses];
+
+export type ReviewWorkspaceBillingCustomerData = {
+    body: WorkspaceBillingDecision;
+    path: {
+        application_id: Uuid;
+        workspace_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/workspaces/{workspace_id}/billing-review';
+};
+
+export type ReviewWorkspaceBillingCustomerErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type ReviewWorkspaceBillingCustomerError = ReviewWorkspaceBillingCustomerErrors[keyof ReviewWorkspaceBillingCustomerErrors];
+
+export type ReviewWorkspaceBillingCustomerResponses = {
+    /**
+     * Decision recorded and audited
+     */
+    204: void;
+};
+
+export type ReviewWorkspaceBillingCustomerResponse = ReviewWorkspaceBillingCustomerResponses[keyof ReviewWorkspaceBillingCustomerResponses];
+
 export type RecoverWorkspaceOwnershipData = {
     body: OwnershipTransfer2;
     path: {
@@ -7387,6 +7585,15 @@ export type RecoverWorkspaceOwnershipData = {
     query?: never;
     url: '/v1/control/applications/{application_id}/workspaces/{workspace_id}/owner-transfer';
 };
+
+export type RecoverWorkspaceOwnershipErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+};
+
+export type RecoverWorkspaceOwnershipError = RecoverWorkspaceOwnershipErrors[keyof RecoverWorkspaceOwnershipErrors];
 
 export type RecoverWorkspaceOwnershipResponses = {
     /**
@@ -8396,6 +8603,80 @@ export type UpdateBillingCustomerResponses = {
 
 export type UpdateBillingCustomerResponse = UpdateBillingCustomerResponses[keyof UpdateBillingCustomerResponses];
 
+export type GetPostpaidPolicyData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}/postpaid';
+};
+
+export type GetPostpaidPolicyErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+};
+
+export type GetPostpaidPolicyError = GetPostpaidPolicyErrors[keyof GetPostpaidPolicyErrors];
+
+export type GetPostpaidPolicyResponses = {
+    /**
+     * Current decision and last configured terms
+     */
+    200: PostpaidPolicy;
+};
+
+export type GetPostpaidPolicyResponse = GetPostpaidPolicyResponses[keyof GetPostpaidPolicyResponses];
+
+export type UpdatePostpaidPolicyData = {
+    body: PostpaidPolicyUpdate;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}/postpaid';
+};
+
+export type UpdatePostpaidPolicyErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type UpdatePostpaidPolicyError = UpdatePostpaidPolicyErrors[keyof UpdatePostpaidPolicyErrors];
+
+export type UpdatePostpaidPolicyResponses = {
+    /**
+     * Decision and audit committed
+     */
+    204: void;
+};
+
+export type UpdatePostpaidPolicyResponse = UpdatePostpaidPolicyResponses[keyof UpdatePostpaidPolicyResponses];
+
 export type GetBillingChoicePolicyData = {
     body?: never;
     path: {
@@ -8590,6 +8871,246 @@ export type ServiceListLedgerEntriesResponses = {
 };
 
 export type ServiceListLedgerEntriesResponse = ServiceListLedgerEntriesResponses[keyof ServiceListLedgerEntriesResponses];
+
+export type ServiceListBillingOrdersData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: {
+        cursor?: Uuid;
+        limit?: number;
+    };
+    url: '/v1/applications/{application_id}/billing/orders';
+};
+
+export type ServiceListBillingOrdersErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceListBillingOrdersError = ServiceListBillingOrdersErrors[keyof ServiceListBillingOrdersErrors];
+
+export type ServiceListBillingOrdersResponses = {
+    /**
+     * BillingOrderPage
+     */
+    200: BillingOrderPage;
+};
+
+export type ServiceListBillingOrdersResponse = ServiceListBillingOrdersResponses[keyof ServiceListBillingOrdersResponses];
+
+export type ServiceCreateBillingOrderData = {
+    body: BillingOrderCreate;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/orders';
+};
+
+export type ServiceCreateBillingOrderErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceCreateBillingOrderError = ServiceCreateBillingOrderErrors[keyof ServiceCreateBillingOrderErrors];
+
+export type ServiceCreateBillingOrderResponses = {
+    /**
+     * BillingOrder
+     */
+    201: BillingOrder;
+};
+
+export type ServiceCreateBillingOrderResponse = ServiceCreateBillingOrderResponses[keyof ServiceCreateBillingOrderResponses];
+
+export type ServiceGetBillingOrderData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        order_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/orders/{order_id}';
+};
+
+export type ServiceGetBillingOrderErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceGetBillingOrderError = ServiceGetBillingOrderErrors[keyof ServiceGetBillingOrderErrors];
+
+export type ServiceGetBillingOrderResponses = {
+    /**
+     * BillingOrder
+     */
+    200: BillingOrder;
+};
+
+export type ServiceGetBillingOrderResponse = ServiceGetBillingOrderResponses[keyof ServiceGetBillingOrderResponses];
+
+export type ControlListBillingOrdersData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: {
+        cursor?: Uuid;
+        limit?: number;
+    };
+    url: '/v1/control/applications/{application_id}/billing/orders';
+};
+
+export type ControlListBillingOrdersErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ControlListBillingOrdersError = ControlListBillingOrdersErrors[keyof ControlListBillingOrdersErrors];
+
+export type ControlListBillingOrdersResponses = {
+    /**
+     * BillingOrderPage
+     */
+    200: BillingOrderPage;
+};
+
+export type ControlListBillingOrdersResponse = ControlListBillingOrdersResponses[keyof ControlListBillingOrdersResponses];
+
+export type ControlCreateBillingOrderData = {
+    body: BillingOrderCreate;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/orders';
+};
+
+export type ControlCreateBillingOrderErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ControlCreateBillingOrderError = ControlCreateBillingOrderErrors[keyof ControlCreateBillingOrderErrors];
+
+export type ControlCreateBillingOrderResponses = {
+    /**
+     * BillingOrder
+     */
+    201: BillingOrder;
+};
+
+export type ControlCreateBillingOrderResponse = ControlCreateBillingOrderResponses[keyof ControlCreateBillingOrderResponses];
+
+export type ControlGetBillingOrderData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        order_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/orders/{order_id}';
+};
+
+export type ControlGetBillingOrderErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ControlGetBillingOrderError = ControlGetBillingOrderErrors[keyof ControlGetBillingOrderErrors];
+
+export type ControlGetBillingOrderResponses = {
+    /**
+     * BillingOrder
+     */
+    200: BillingOrder;
+};
+
+export type ControlGetBillingOrderResponse = ControlGetBillingOrderResponses[keyof ControlGetBillingOrderResponses];
 
 export type ServiceGetSubjectBillingData = {
     body?: never;
@@ -10633,6 +11154,10 @@ export type CreateCheckoutSessionErrors = {
     /**
      * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
      */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
     422: Problem;
     /**
      * An unexpected database, event, or transaction failure prevented creation. Details are redacted; correlate the request ID with server diagnostics.
@@ -10685,6 +11210,15 @@ export type CreateBillingPortalSessionData = {
     query?: never;
     url: '/v1/applications/{application_id}/billing/portal-sessions';
 };
+
+export type CreateBillingPortalSessionErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+};
+
+export type CreateBillingPortalSessionError = CreateBillingPortalSessionErrors[keyof CreateBillingPortalSessionErrors];
 
 export type CreateBillingPortalSessionResponses = {
     /**
@@ -12196,6 +12730,15 @@ export type TransferMyWorkspaceOwnershipData = {
     query?: never;
     url: '/v1/applications/{application_id}/workspaces/{workspace_id}/owner-transfer';
 };
+
+export type TransferMyWorkspaceOwnershipErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+};
+
+export type TransferMyWorkspaceOwnershipError = TransferMyWorkspaceOwnershipErrors[keyof TransferMyWorkspaceOwnershipErrors];
 
 export type TransferMyWorkspaceOwnershipResponses = {
     /**

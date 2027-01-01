@@ -24,26 +24,28 @@ type Obligation struct {
 // Line is either catalog-backed (both IDs, resolved at capture) or backend-priced
 // (neither ID). Amounts are in minor units, before any provider-calculated tax.
 type Line struct {
-	ProductID        string     `json:"product_id,omitempty"`
-	PriceID          string     `json:"price_id,omitempty"`
-	ProductName      string     `json:"product_name,omitempty"`
-	ProductKey       string     `json:"product_key,omitempty"`
-	PriceKey         string     `json:"price_key,omitempty"`
-	Description      string     `json:"description"`
-	Quantity         int64      `json:"quantity"`
-	Unit             string     `json:"unit"`
-	UnitAmountMinor  int64      `json:"unit_amount_minor"`
-	Currency         string     `json:"currency"`
-	CurrencyExponent int        `json:"currency_exponent"`
-	TaxBehavior      string     `json:"tax_behavior"`
-	Reference        *string    `json:"reference,omitempty"`
-	ServiceStart     *time.Time `json:"service_start,omitempty"`
-	ServiceEnd       *time.Time `json:"service_end,omitempty"`
-	Mode             string     `json:"mode,omitempty"`
-	Interval         *string    `json:"interval_unit,omitempty"`
-	IntervalCount    *int       `json:"interval_count,omitempty"`
-	ValiditySeconds  *int64     `json:"validity_seconds,omitempty"`
-	GraceSeconds     int64      `json:"grace_seconds"`
+	ID                   string     `json:"id,omitempty"`
+	InvoiceLineReference string     `json:"invoice_line_reference,omitempty"`
+	ProductID            string     `json:"product_id,omitempty"`
+	PriceID              string     `json:"price_id,omitempty"`
+	ProductName          string     `json:"product_name,omitempty"`
+	ProductKey           string     `json:"product_key,omitempty"`
+	PriceKey             string     `json:"price_key,omitempty"`
+	Description          string     `json:"description"`
+	Quantity             int64      `json:"quantity"`
+	Unit                 string     `json:"unit"`
+	UnitAmountMinor      int64      `json:"unit_amount_minor"`
+	Currency             string     `json:"currency"`
+	CurrencyExponent     int        `json:"currency_exponent"`
+	TaxBehavior          string     `json:"tax_behavior"`
+	Reference            *string    `json:"reference,omitempty"`
+	ServiceStart         *time.Time `json:"service_start,omitempty"`
+	ServiceEnd           *time.Time `json:"service_end,omitempty"`
+	Mode                 string     `json:"mode,omitempty"`
+	Interval             *string    `json:"interval_unit,omitempty"`
+	IntervalCount        *int       `json:"interval_count,omitempty"`
+	ValiditySeconds      *int64     `json:"validity_seconds,omitempty"`
+	GraceSeconds         int64      `json:"grace_seconds"`
 }
 
 type Customer struct {
@@ -57,35 +59,35 @@ type Snapshot struct {
 	Lines    []Line
 }
 
-var errInvalid = errors.New("invalid billing obligation")
+var ErrInvalid = errors.New("invalid billing obligation")
 
 func validate(currency string, total int64, lines []Line) error {
 	if len(lines) == 0 || len(currency) != 3 || total < 0 {
-		return errInvalid
+		return ErrInvalid
 	}
 	for _, l := range lines {
 		if l.Currency != currency || l.CurrencyExponent != lines[0].CurrencyExponent || l.CurrencyExponent < 0 {
-			return errInvalid
+			return ErrInvalid
 		}
 		// Check against the remaining approved amount before multiplying.
 		if strings.TrimSpace(l.Unit) == "" || l.Quantity <= 0 || l.UnitAmountMinor < 0 || l.UnitAmountMinor > total/l.Quantity {
-			return errInvalid
+			return ErrInvalid
 		}
 		if (l.ProductID == "") != (l.PriceID == "") || (l.PriceID == "" && strings.TrimSpace(l.Description) == "") {
-			return errInvalid
+			return ErrInvalid
 		}
 		if (l.ServiceStart == nil) != (l.ServiceEnd == nil) || (l.ServiceStart != nil && !l.ServiceStart.Before(*l.ServiceEnd)) {
-			return errInvalid
+			return ErrInvalid
 		}
 		switch l.TaxBehavior {
 		case "inclusive", "exclusive", "unspecified":
 		default:
-			return errInvalid
+			return ErrInvalid
 		}
 		total -= l.Quantity * l.UnitAmountMinor
 	}
 	if total != 0 {
-		return errInvalid
+		return ErrInvalid
 	}
 	return nil
 }

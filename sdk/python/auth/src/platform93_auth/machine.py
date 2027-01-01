@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
-from typing import NotRequired, TypedDict, cast
-from urllib.parse import quote
+from datetime import datetime
+from typing import Literal, NotRequired, TypedDict, cast
+from urllib.parse import quote, urlencode
 
 import httpx
 from .resource_models import ResourceAccessCheckRequest, ResourceAccessCheckResponse
@@ -179,6 +181,120 @@ class BillingSummary(TypedDict):
     subscriptions: list[Subscription]
 
 
+class _OrderItem(TypedDict):
+    unit: str
+    quantity: int
+    product_id: NotRequired[str]
+    price_id: NotRequired[str]
+    reference: NotRequired[str]
+    invoice_line_reference: NotRequired[str]
+    service_start: NotRequired[str]
+    service_end: NotRequired[str]
+
+
+TaxBehavior = Literal["inclusive", "exclusive", "unspecified"]
+
+
+class BillingOrderItem(_OrderItem, total=False):
+    description: str
+    unit_amount_minor: int
+    currency_exponent: int
+    tax_behavior: TaxBehavior
+
+
+class BillingOrderLine(_OrderItem):
+    id: str
+    description: str
+    currency: str
+    unit_amount_minor: int
+    currency_exponent: int
+    tax_behavior: TaxBehavior
+    product_name: NotRequired[str]
+    product_key: NotRequired[str]
+    price_key: NotRequired[str]
+    mode: NotRequired[str]
+    interval_unit: NotRequired[str]
+    interval_count: NotRequired[int]
+    validity_seconds: NotRequired[int]
+    grace_seconds: NotRequired[int]
+
+
+class BillingOrderAttempt(TypedDict):
+    id: str
+    status: str
+    payment_ids: list[str]
+
+
+class _OrderTerms(TypedDict):
+    subject_type: Literal["user", "workspace"]
+    subject_id: str
+    currency: str
+    total_minor: int
+    external_reference: NotRequired[str]
+
+
+class BillingOrderCreate(_OrderTerms):
+    merchant_id: str
+    lines: list[BillingOrderItem]
+
+
+class BillingOrder(_OrderTerms):
+    id: str
+    snapshot_id: str
+    merchant_id: NotRequired[str]
+    created_at: str
+    strategy: Literal["direct"]
+    status: Literal["open", "completed"]
+    settlement_status: Literal["pending", "settled"]
+    fulfillment_status: Literal["pending", "fulfilled"]
+    settled_attempt_id: NotRequired[str]
+    fulfillment_source_id: NotRequired[str]
+    lines: list[BillingOrderLine]
+    attempts: list[BillingOrderAttempt]
+
+
+class BillingOrderPage(TypedDict):
+    items: list[BillingOrder]
+    next_cursor: str | None
+
+
+class StepRule(TypedDict):
+    strength: Literal["mfa", "passkey"]
+    max_age_seconds: int
+
+
+class StepAction(TypedDict):
+    operation_id: str
+    action: str
+    target: str
+    workspace_id: NotRequired[str]
+    requirement: StepRule
+
+
+class StepOperation(StepAction):
+    payload_sha256: str
+
+
+StepFactor = Literal["passkey_uv", "totp"]
+
+
+class StepChallenge(TypedDict):
+    challenge_id: str
+    nonce: str
+    expires_at: str
+    methods: list[StepFactor]
+    requirement: StepRule
+
+
+class StepReceipt(TypedDict):
+    application_id: str
+    user_id: str
+    session_id: str
+    operation: StepOperation
+    auth_time: int
+    factor: StepFactor
+
+
 class CustomEventInput(TypedDict):
     type: str
     subject: str
@@ -195,6 +311,14 @@ class PublishedEvent(TypedDict):
     subject: str
     schema_version: str
     data: dict[str, JsonValue]
+
+
+def _step_operation(action: StepAction, payload: bytes) -> StepOperation:
+    rule = action["requirement"].copy()
+    age = rule["max_age_seconds"]
+    if type(age) is not int or not 1 <= age <= 300 or rule["strength"] not in ("mfa", "passkey"):
+        raise ValueError("Invalid step-up requirement")
+    return {**action, "requirement": rule, "payload_sha256": hashlib.sha256(payload).hexdigest()}
 
 
 def _stale_response(response: httpx.Response) -> bool:
@@ -268,6 +392,54 @@ class MachineClient:
     def check_resource_access(self, request: ResourceAccessCheckRequest) -> ResourceAccessCheckResponse:
         return cast(ResourceAccessCheckResponse, self._request("POST", "/service/resource-access/check", dict(request)))
 
+    def _step_post(self, path: str, user_token: str, body: object, status: int) -> dict:
+        if not user_token.strip() or "\r" in user_token or "\n" in user_token:
+            raise ValueError("Invalid step-up user token")
+        url = f"{self.base_url}/v1/applications/{quote(self.application_id, safe='')}/service/step-up/{path}"
+        response = self.client.post(url, json=body, follow_redirects=False, headers={
+            "Authorization": f"Bearer {self._access_token()}", "Step-Up-User": user_token,
+            "Accept": "application/json",
+        })
+        response.raise_for_status()
+        if response.status_code != status or not isinstance(result := response.json(), dict):
+            raise ValueError("Invalid step-up response")
+        return result
+
+    def start_step_up(self, user_token: str, action: StepAction, payload: bytes) -> StepChallenge:
+        operation = _step_operation(action, payload)
+        result = self._step_post("challenges", user_token, operation, 201)
+        methods = result.get("methods")
+        rule = result.get("requirement")
+        requested = operation["requirement"]
+        if (not all(isinstance(result.get(k), str) and result[k] for k in ("challenge_id", "nonce", "expires_at"))
+                or not isinstance(rule, dict) or rule.get("strength") not in (requested["strength"], "passkey")
+                or type(rule.get("max_age_seconds")) is not int
+                or not 1 <= rule["max_age_seconds"] <= requested["max_age_seconds"]
+                or not isinstance(methods, list) or not methods
+                or any(m != "passkey_uv" and not (m == "totp" and rule["strength"] == "mfa") for m in methods)):
+            raise ValueError("Invalid step-up challenge")
+        expires = datetime.fromisoformat(result["expires_at"])
+        if expires.tzinfo is None or expires.timestamp() <= time.time():
+            raise ValueError("Invalid step-up expiry")
+        return cast(StepChallenge, result)
+
+    def consume_step_up(self, user_token: str, assertion: str, action: StepAction, payload: bytes) -> StepReceipt:
+        """Never cache receipts. Persist the operation ID with the application's side effect."""
+        if not assertion.startswith("p93_step_"):
+            raise ValueError("Invalid step-up assertion")
+        operation = _step_operation(action, payload)
+        receipt = self._step_post("consume", user_token, {"operation": operation, "assertion": assertion}, 200)
+        rule = operation["requirement"]
+        auth_time = receipt.get("auth_time")
+        factor = receipt.get("factor")
+        if (receipt.get("application_id") != self.application_id or receipt.get("operation") != operation
+                or type(receipt["operation"]["requirement"]["max_age_seconds"]) is not int
+                or not all(isinstance(receipt.get(k), str) and receipt[k] for k in ("user_id", "session_id"))
+                or type(auth_time) is not int or not 0 <= int(time.time()) - auth_time < rule["max_age_seconds"]
+                or not (factor == "passkey_uv" or (factor == "totp" and rule["strength"] == "mfa"))):
+            raise ValueError("Invalid step-up receipt")
+        return cast(StepReceipt, receipt)
+
     def get_user(self, user_id: str) -> User:
         return cast(User, self._request("GET", f"/users/{quote(user_id, safe='')}"))
 
@@ -285,6 +457,19 @@ class MachineClient:
 
     def get_billing(self, subject_type: str, subject_id: str) -> BillingSummary:
         return cast(BillingSummary, self._request("GET", f"/subjects/{self._subject(subject_type, subject_id)}/billing"))
+
+    def list_billing_orders(self, cursor: str | None = None, limit: int | None = None) -> BillingOrderPage:
+        query = urlencode({k: v for k, v in (("cursor", cursor), ("limit", limit)) if v is not None})
+        path = "/billing/orders" + ("?" + query if query else "")
+        return cast(BillingOrderPage, self._request("GET", path))
+
+    def get_billing_order(self, order_id: str) -> BillingOrder:
+        return cast(BillingOrder, self._request("GET", f"/billing/orders/{quote(order_id, safe='')}"))
+
+    def create_billing_order(self, order: BillingOrderCreate, idempotency_key: str) -> BillingOrder:
+        if not 8 <= len(idempotency_key.strip()) <= 255 or "\r" in idempotency_key or "\n" in idempotency_key:
+            raise ValueError("Invalid billing order idempotency key")
+        return cast(BillingOrder, self._request("POST", "/billing/orders", dict(order), idempotency_key))
 
     def cancel_workspace_billing(self, workspace_id: str, idempotency_key: str, *, at_period_end: bool = True) -> None:
         self._request("POST", f"/subjects/{self._subject('workspace', workspace_id)}/billing/cancel", {"at_period_end": at_period_end}, idempotency_key)

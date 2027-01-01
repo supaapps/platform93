@@ -60,11 +60,11 @@ func directCheckoutAllowed(w http.ResponseWriter, r *http.Request, q billingProf
 
 func validStrategies(w http.ResponseWriter, r *http.Request, options []string) bool {
 	for i, v := range options {
-		if v == "postpaid" {
+		if v == "postpaid" && chi.URLParam(r, "subject_id") == "" {
 			kernel.WriteProblem(w, r, 403, "postpaid_approval_required", "An active independent approval is required.")
 			return false
 		}
-		if (v != "direct" && v != "prepaid") || slices.Contains(options[:i], v) {
+		if (v != "direct" && v != "prepaid" && v != "postpaid") || slices.Contains(options[:i], v) {
 			kernel.WriteProblem(w, r, 422, "invalid_payment_options", "Use distinct supported payment strategies.")
 			return false
 		}
@@ -307,6 +307,24 @@ func (s *Server) updateBillingCustomer(w http.ResponseWriter, r *http.Request) {
 	if !created && version != *in.Version {
 		conflict()
 		return
+	}
+	if slices.Contains(in.Permitted, "postpaid") || in.CustomerType != nil && *in.CustomerType != "business" {
+		var approved bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM billing_postpaid_policies a JOIN billing_profiles p
+ ON p.application_id=a.application_id AND p.id=a.profile_id WHERE a.application_id=$1 AND a.profile_id=$2
+ AND a.approved AND p.customer_type='business' AND p.merchant_id IS NOT NULL)`, app, profile).Scan(&approved)
+		if err != nil {
+			billingUnavailable(w, r)
+			return
+		}
+		if !approved && slices.Contains(in.Permitted, "postpaid") {
+			kernel.WriteProblem(w, r, 403, "postpaid_approval_required", "An active independent approval is required.")
+			return
+		}
+		if approved && in.CustomerType != nil && *in.CustomerType != "business" {
+			kernel.WriteProblem(w, r, 409, "postpaid_revocation_required", "Revoke postpaid approval before changing customer type.")
+			return
+		}
 	}
 	if in.Default != nil && *in.Default != previous {
 		var pending bool

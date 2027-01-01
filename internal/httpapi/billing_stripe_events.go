@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/supaapps/platform93/internal/billingorder"
 	"github.com/supaapps/platform93/internal/kernel"
 )
 
@@ -41,10 +42,18 @@ AND (provider_session_id=$3 OR id::text=$4) ORDER BY (provider_session_id=$3) DE
 	var mode, subjectType, subjectID, productID, priceID string
 	var externalReference *string
 	var validity *int64
-	err = tx.QueryRow(ctx, `UPDATE checkout_sessions c SET status=$1,provider_session_id=COALESCE(NULLIF($2,''),provider_session_id),updated_at=now()
-FROM prices pr WHERE c.id=$3 AND c.application_id=$4 AND pr.id=c.price_id AND c.provider_connection_id=$5
+	err = tx.QueryRow(ctx, `WITH changed AS (
+UPDATE checkout_sessions c SET status=$1,provider_session_id=COALESCE(NULLIF($2,''),provider_session_id),updated_at=now()
+WHERE c.id=$3 AND c.application_id=$4 AND c.provider_connection_id=$5
+AND (c.order_id IS NULL OR c.provider_session_id IS NULL OR c.provider_session_id=NULLIF($2,'') OR $2='')
 AND (c.status<>'completed' OR $1='completed')
-RETURNING pr.mode,c.subject_type,c.subject_id,pr.product_id,pr.id,pr.validity_seconds,c.external_reference`, status, stringValue(object["id"]), checkoutID, applicationID, connectionID).
+RETURNING c.application_id,c.order_id,c.subject_type,c.subject_id,c.price_id,c.external_reference)
+SELECT CASE WHEN c.order_id IS NULL THEN pr.mode ELSE s.lines#>>'{0,mode}' END,c.subject_type,c.subject_id,
+ CASE WHEN c.order_id IS NULL THEN pr.product_id ELSE (s.lines#>>'{0,product_id}')::uuid END,c.price_id,
+ CASE WHEN c.order_id IS NULL THEN pr.validity_seconds ELSE (s.lines#>>'{0,validity_seconds}')::bigint END,c.external_reference
+FROM changed c JOIN prices pr ON pr.application_id=c.application_id AND pr.id=c.price_id
+LEFT JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id
+LEFT JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id`, status, stringValue(object["id"]), checkoutID, applicationID, connectionID).
 		Scan(&mode, &subjectType, &subjectID, &productID, &priceID, &validity, &externalReference)
 	if err == pgx.ErrNoRows {
 		return nil
@@ -52,9 +61,18 @@ RETURNING pr.mode,c.subject_type,c.subject_id,pr.product_id,pr.id,pr.validity_se
 	if err != nil {
 		return fmt.Errorf("resolve checkout %s: %w", checkoutID, err)
 	}
-	if completed && mode == "one_time" {
-		paymentStatus := stringValue(object["payment_status"])
-		if paymentStatus == "paid" || paymentStatus == "no_payment_required" {
+	paymentStatus := stringValue(object["payment_status"])
+	paid := completed && (paymentStatus == "paid" || paymentStatus == "no_payment_required")
+	if paid {
+		fulfillment := ""
+		if mode == "one_time" {
+			fulfillment = checkoutID
+		}
+		first, err := billingorder.Observe(ctx, tx, applicationID, connectionID, checkoutID, true, stripeObjectID(object["payment_intent"]), fulfillment)
+		if err != nil {
+			return err
+		}
+		if first && mode == "one_time" {
 			var expires *time.Time
 			if validity != nil {
 				value := s.app.Now().Add(time.Duration(*validity) * time.Second)
@@ -149,6 +167,11 @@ WHERE subscriptions.application_id=EXCLUDED.application_id AND (subscriptions.pr
 		return err
 	}
 	active := status == "active" || status == "trialing" || status == "past_due"
+	if active && checkoutID != "" {
+		if _, err = billingorder.Observe(ctx, tx, applicationID, connectionID, checkoutID, false, "", subscriptionID); err != nil {
+			return err
+		}
+	}
 	if err = s.upsertProviderGrant(ctx, tx, applicationID, subjectType, subjectID, productID, priceID, "subscription", subscriptionID, externalReference, periodEnd, !active); err != nil {
 		return err
 	}
@@ -252,6 +275,18 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	if err != nil {
 		return err
 	}
+	// Checkout completion may carry the only correlation for an intent.
+	var winner string
+	err = tx.QueryRow(ctx, `SELECT settled_attempt_id FROM billing_orders WHERE application_id=$1
+ AND settled_connection_id=$2 AND provider_intent_id=$3`, applicationID, connectionID, providerPaymentID).Scan(&winner)
+	if err == nil {
+		if checkoutID != nil && *checkoutID != winner {
+			return errStripeAssociation
+		}
+		checkoutID = &winner
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	providerInvoiceID := stripeObjectID(object["invoice"])
 	invoiceID, err := stripeRelatedID(ctx, tx, applicationID, connectionID, "invoices", "provider_invoice_id", providerInvoiceID)
 	if err != nil {
@@ -288,9 +323,28 @@ checkout_session_id=COALESCE(EXCLUDED.checkout_session_id,payments.checkout_sess
 status=EXCLUDED.status,amount_minor=EXCLUDED.amount_minor,amount_received_minor=EXCLUDED.amount_received_minor,external_reference=COALESCE(EXCLUDED.external_reference,payments.external_reference),
 currency=EXCLUDED.currency,payment_method_type=EXCLUDED.payment_method_type,failure_code=EXCLUDED.failure_code,
 failure_message=EXCLUDED.failure_message,updated_at=now()
-WHERE payments.application_id=EXCLUDED.application_id RETURNING id`, kernel.NewID(), applicationID, connectionID, providerPaymentID,
+WHERE payments.application_id=EXCLUDED.application_id
+AND (payments.checkout_session_id IS NULL OR EXCLUDED.checkout_session_id IS NULL OR payments.checkout_session_id=EXCLUDED.checkout_session_id)
+AND NOT (payments.status='succeeded' AND EXCLUDED.status<>'succeeded' AND EXISTS (
+ SELECT FROM checkout_sessions a WHERE a.id=coalesce(payments.checkout_session_id,EXCLUDED.checkout_session_id)
+ AND a.application_id=payments.application_id AND a.order_id IS NOT NULL))
+RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, providerPaymentID,
 		providerCustomerID, providerInvoiceID, billingCustomerID, checkoutID, invoiceID, stringValue(object["status"]),
-		int64Number(object["amount"]), int64Number(object["amount_received"]), normalizedCurrency(object["currency"]), method, failureCode, failureMessage, externalReference).Scan(&paymentID)
+		int64Number(object["amount"]), int64Number(object["amount_received"]), normalizedCurrency(object["currency"]), method, failureCode, failureMessage, externalReference).Scan(&paymentID, &checkoutID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var stale bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM payments WHERE application_id=$1 AND provider_connection_id=$2
+ AND provider_payment_id=$3 AND status='succeeded' AND ($4::uuid IS NULL OR checkout_session_id IS NULL OR checkout_session_id=$4))`, applicationID, connectionID, providerPaymentID, checkoutID).Scan(&stale); err != nil {
+			return err
+		}
+		if stale {
+			return nil
+		}
+		return errStripeAssociation
+	}
+	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
+		_, err = billingorder.Observe(ctx, tx, applicationID, connectionID, *checkoutID, true, providerPaymentID, "")
+	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `UPDATE refunds r SET payment_id=p.id,updated_at=now() FROM payments p
 WHERE p.provider_connection_id=$1 AND p.provider_payment_id=$2 AND r.provider_connection_id=p.provider_connection_id
