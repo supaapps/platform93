@@ -132,6 +132,11 @@ operation ID even after challenge cleanup.
 
 ## Failure boundaries
 
+When a protected account change returns 202, the proof is spent even if the
+response is lost. Replaying it returns 403. Inspect `GET /me/account-changes`
+under the application first. If a new operation is necessary, obtain a new
+challenge and proof rather than resubmitting the old one.
+
 A backend receipt authorizes one attempt, not a reusable session upgrade.
 Keep an independent unique operation ID and outcome in the backend's own
 transaction with the side effect, or use an outbox and a downstream
