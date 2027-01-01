@@ -46,6 +46,9 @@ try {
 
   const callback = "https://client.example.test/callback";
   const input = { price_id: f.Price, success_uri: callback, cancel_uri: callback };
+  assert.equal((await call("checkout", 422, { ...input, price_id: f.OtherPrice }, "foreign-price")).code, "checkout_unavailable");
+  assert.equal((await call("localCheckout", 422, { price_id: f.OtherLocal }, "foreign-local")).code, "local_price_unavailable");
+  pass("browser foreign prices rejected");
   assert.equal((await other("getBillingProfile", 401)).code, "invalid_access_token");
   assert.equal((await other("updateBillingProfile", 401, { name: "Denied", version: 1 })).code, "invalid_access_token");
   for (const [method, body] of [["checkout", input], ["localCheckout", { price_id: f.Local }]]) {

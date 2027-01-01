@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"testing"
@@ -39,5 +40,25 @@ func TestMigratedBilling(t *testing.T) {
 		t.Fatal("restricted runtime required")
 	}
 	app := platform.New(runtime, vault, "https://platform93.test")
+	// Use row IDs alone: only the runtime's application scope should filter them.
+	for _, scope := range []string{f.App, f.OtherApp} {
+		ctx := database.Application(t.Context(), scope)
+		var own, recurring, local, profile, grant bool
+		if err := app.DB.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM prices WHERE id=$1),
+ EXISTS(SELECT FROM prices WHERE id=$2),
+ EXISTS(SELECT FROM prices WHERE id=$3),
+ EXISTS(SELECT FROM billing_profiles WHERE subject_id=$4),
+ EXISTS(SELECT FROM entitlement_grants WHERE subject_id=$4)`,
+			f.Price, f.OtherPrice, f.OtherLocal, f.OtherUser).Scan(&own, &recurring, &local, &profile, &grant); err != nil {
+			t.Fatal(err)
+		}
+		other := scope == f.OtherApp
+		if own == other || recurring != other || local != other || profile != other || grant != other {
+			t.Fatalf("unexpected RLS visibility (other scope=%t): primary price=%t other prices=%t/%t profile=%t grant=%t",
+				other, own, recurring, local, profile, grant)
+		}
+	}
+	fmt.Println("PASS", os.Getenv("RELEASE"), "after", f.Mode, "application-scoped RLS")
 	exercise(t, New(app, ""), owner, f, "after")
 }

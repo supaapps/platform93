@@ -15,7 +15,7 @@ import (
 
 type fixture struct {
 	DB, App, User, Client, Token, Control, Price, Local, Mode, URL, Event string
-	OtherApp, OtherUser                                                   string
+	OtherApp, OtherUser, OtherPrice, OtherLocal                           string
 }
 
 func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture, phase string) {
@@ -104,6 +104,7 @@ func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture,
 	count("subscriptions", 1)
 	if f.Mode == "single" {
 		count("checkout_sessions", 0)
+		count("local_entitlement_requests", 0)
 		count("entitlement_grants", 1) // Only the foreign seed.
 		count("domain_events", 0)
 		fmt.Println("PASS", label, "zero provider calls")
@@ -122,7 +123,8 @@ func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture,
 	if err := owner.QueryRow(t.Context(), `SELECT json_build_object('specversion','1.0','source','platform93://applications/'||application_id,
  'id',id,'application_id',application_id,'type',event_type,'contract_source',contract_source,'schema_version',schema_version,
  'time',occurred_at,'subject',subject,'actor',actor,'correlation_id',correlation_id,'causation_id',causation_id,'data',data)::text
- FROM domain_events WHERE event_type='entitlement.granted' ORDER BY occurred_at DESC LIMIT 1`).Scan(&f.Event); err != nil {
+ FROM domain_events WHERE application_id=$1 AND event_type='entitlement.granted'
+ ORDER BY occurred_at DESC,id DESC LIMIT 1`, f.App).Scan(&f.Event); err != nil {
 		t.Fatal(err)
 	}
 	consumer("node", "machine.mjs")
