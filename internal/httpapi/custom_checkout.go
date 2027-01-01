@@ -134,29 +134,64 @@ func (s *Server) customOrder(w http.ResponseWriter, r *http.Request, saved bool)
 		return
 	}
 	r.Header.Set("Idempotency-Key", key)
-	var in generated.CustomCheckoutCreate
 	var request generated.CustomChargeRequest
 	if saved {
 		if !kernel.DecodeJSON(w, r, &request) {
 			return
 		}
-		in = request.Order
-	} else if !kernel.DecodeJSON(w, r, &in) {
+	} else if !kernel.DecodeJSON(w, r, &request.Order) {
 		return
 	}
+	in := request.Order
 	terms, err := customTerms(app, in)
 	if err != nil || saved && (request.PaymentMethodId == uuid.Nil || customManual(in)) || !s.billingRedirectAllowed(r, in.SuccessUri) || !s.billingRedirectAllowed(r, in.CancelUri) {
 		kernel.WriteProblem(w, r, 422, "invalid_custom_checkout", "Check the approved lines, amount, payment method and redirects.")
 		return
 	}
+	order, err := s.reserveCustomOrder(r, terms, request, saved)
+	var result generated.CustomCheckout
+	if err == nil && saved {
+		s.syncCustomCharge(w, r, terms, request, order)
+		return
+	}
+	if err == nil {
+		result, err = s.dispatchCustom(ctx, a, terms, in, order.ID)
+	}
+	switch {
+	case err == nil:
+		kernel.WriteJSON(w, 201, result)
+	case paymentDenied(w, r, err):
+		return
+	case errors.Is(err, errCustomDenied):
+		kernel.WriteProblem(w, r, 403, "custom_checkout_forbidden", "Custom checkout is disabled or outside the approved policy.")
+	case errors.Is(err, errCustomTax):
+		kernel.WriteProblem(w, r, 409, "custom_approval_changed", "Approve the current location, taxes and total as a new order.")
+	case errors.Is(err, billingorder.ErrConflict):
+		kernel.WriteProblem(w, r, 409, "custom_checkout_conflict", "Check the key, external reference and order status.")
+	case errors.Is(err, billingsnapshot.ErrInvalid), errors.Is(err, pgx.ErrNoRows):
+		kernel.WriteProblem(w, r, 422, "invalid_custom_checkout", "Check the active subject, seller, address and exact total.")
+	case errors.Is(err, errCustomProvider):
+		kernel.WriteProblem(w, r, 502, "custom_provider_unavailable", "Retry only with the same key and terms.")
+	default:
+		kernel.WriteProblem(w, r, 503, "custom_checkout_unavailable", "Checkout is unavailable.")
+	}
+}
+
+func (s *Server) reserveCustomOrder(r *http.Request, terms billingsnapshot.Obligation, request generated.CustomChargeRequest, saved bool) (billingorder.Result, error) {
+	app, a, ctx := terms.ApplicationID, actor(r), r.Context()
+	in := request.Order
 	raw, _ := json.Marshal(in)
 	prefix := "custom:"
 	if saved {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, customChargeLockBudget)
+		defer cancel()
+		r = r.WithContext(ctx)
 		raw, _ = json.Marshal(request)
 		prefix = "custom-saved:"
 	}
 	var order billingorder.Result
-	err = pgx.BeginFunc(ctx, s.app.DB, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.app.DB, func(tx pgx.Tx) error {
 		provider, policy, e := customPolicy(ctx, tx, a, terms, in)
 		if e != nil {
 			return e
@@ -199,30 +234,5 @@ func (s *Server) customOrder(w http.ResponseWriter, r *http.Request, saved bool)
  VALUES($1,$2,$3,$7,'billing_order',$4,$5,$6)`, app, a.Type, a.ID, order.ID, in.Reason, changes, action)
 		return e
 	})
-	var result generated.CustomCheckout
-	if err == nil && saved {
-		s.syncCustomCharge(w, r, terms, request, order)
-		return
-	}
-	if err == nil {
-		result, err = s.dispatchCustom(ctx, a, terms, in, order.ID)
-	}
-	switch {
-	case err == nil:
-		kernel.WriteJSON(w, 201, result)
-	case paymentDenied(w, r, err):
-		return
-	case errors.Is(err, errCustomDenied):
-		kernel.WriteProblem(w, r, 403, "custom_checkout_forbidden", "Custom checkout is disabled or outside the approved policy.")
-	case errors.Is(err, errCustomTax):
-		kernel.WriteProblem(w, r, 409, "custom_approval_changed", "Approve the current location, taxes and total as a new order.")
-	case errors.Is(err, billingorder.ErrConflict):
-		kernel.WriteProblem(w, r, 409, "custom_checkout_conflict", "Check the key, external reference and order status.")
-	case errors.Is(err, billingsnapshot.ErrInvalid), errors.Is(err, pgx.ErrNoRows):
-		kernel.WriteProblem(w, r, 422, "invalid_custom_checkout", "Check the active subject, seller, address and exact total.")
-	case errors.Is(err, errCustomProvider):
-		kernel.WriteProblem(w, r, 502, "custom_provider_unavailable", "Retry only with the same key and terms.")
-	default:
-		kernel.WriteProblem(w, r, 503, "custom_checkout_unavailable", "Checkout is unavailable.")
-	}
+	return order, err
 }

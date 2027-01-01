@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,9 @@ import (
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/platform"
 )
+
+// Bound each saved-order transaction, including lock acquisition and provider I/O.
+const customChargeLockBudget = 5 * time.Second
 
 // A method is not itself authority. Lock the original payer, profile, seller,
 // provider generation and exact single-use agreement through dispatch.
@@ -108,6 +112,9 @@ func (s *Server) syncCustomCharge(w http.ResponseWriter, r *http.Request, terms 
 	if order.Replay {
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
+	respond := func() {
+		kernel.WriteJSON(w, 200, map[string]any{"order_id": order.ID, "attempt_id": id, "status": status, "amount_minor": terms.TotalMinor, "currency": terms.Currency})
+	}
 	if status == "pending" || status == "action_required" {
 		p, e := s.methodProvider(ctx, uuid.MustParse(app), req.PaymentMethodId, connection)
 		if e == nil {
@@ -117,9 +124,11 @@ func (s *Server) syncCustomCharge(w http.ResponseWriter, r *http.Request, terms 
 			} else if !p.closed && intent == "" {
 				// The reservation is already durable. Never dispatch on replay, even
 				// after a timeout, lost response, or failed local reconciliation.
+				ctx, cancel := context.WithTimeout(ctx, customChargeLockBudget)
+				submitted := false
 				e = pgx.BeginFunc(ctx, s.app.DB, func(tx pgx.Tx) error {
 					provider, _, err := customPolicy(ctx, tx, actor(r), terms, req.Order)
-					if err != nil || provider != connection.String() || !liveCatalogGrant(r, tx) {
+					if err != nil || provider != connection.String() || !liveCatalogGrant(r.WithContext(ctx), tx) {
 						return errCustomDenied
 					}
 					if err = lockCustomConsent(ctx, tx, app, provider, req, order.ID); err != nil {
@@ -137,14 +146,27 @@ func (s *Server) syncCustomCharge(w http.ResponseWriter, r *http.Request, terms 
 					} else {
 						form.Set("capture_method", "automatic")
 					}
+					submitted = true
 					body, err := stripeResponse(ctx, "POST", "https://api.stripe.com/v1/payment_intents", p.secret, p.version, "custom-saved-"+id.String(), form, true)
 					if err == nil && json.Unmarshal(body, &obj) != nil {
 						obj = nil
 					}
 					return nil
 				})
-				if e != nil {
+				expired := ctx.Err() != nil
+				cancel()
+				if e != nil && !submitted {
+					if expired {
+						billingUnavailable(w, r)
+						return
+					}
 					kernel.WriteProblem(w, r, 409, "custom_approval_changed", "Recheck consent and payment terms with the payer.")
+					return
+				}
+				if submitted && (e != nil || obj == nil) {
+					// A failed commit cannot undo a provider submission. Reconcile
+					// by webhook or read-only replay, not a second approval.
+					respond()
 					return
 				}
 			}
@@ -157,7 +179,7 @@ func (s *Server) syncCustomCharge(w http.ResponseWriter, r *http.Request, terms 
 			return
 		}
 	}
-	kernel.WriteJSON(w, 200, map[string]any{"order_id": order.ID, "attempt_id": id, "status": status, "amount_minor": terms.TotalMinor, "currency": terms.Currency})
+	respond()
 }
 
 func matchesCustomIntent(obj map[string]any, app, attempt, customer, method, kind, reference string, amount int64, currency string) bool {

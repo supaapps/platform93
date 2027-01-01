@@ -26,6 +26,14 @@ billing administrator named by the policy's `control_user_id` can use the
 control endpoint in Billing > Customers > Manage > Payment-only Checkout.
 Select **Use one-time saved agreement** and enter its local ID.
 
+**Compatibility note:** Both hosted `custom-checkouts` and saved
+`custom-charges` require a live application-level custom amount assignment
+for machine clients. A role assigned to a workspace no longer authorizes
+hosted custom Checkout, even for that workspace. The policy returns HTTP
+403; after an assignment change, stale tokens may first receive HTTP 401.
+Review the broader authority before granting application access;
+do not automatically promote workspace assignments.
+
 ## Payer approval
 
 Show the payer the seller, account, billing location, reference, ordered
@@ -102,6 +110,30 @@ pending. There is no background redispatch or time-based release. Escalate
 unresolved attempts, including a failed tax transaction or loss of provider
 access, for provider reconciliation. Withdrawal prevents future use but
 does not cancel a payment already submitted.
+
+The saved reservation and dispatch transactions each have a five-second
+budget, including lock waits and provider calls inside that transaction.
+Revocation that wins before the final consent check prevents submission.
+Revocation queued behind dispatch cannot retract it. A timeout or failed
+commit after submission can return HTTP 200 `pending`, not evidence of
+rejection. Do not start a replacement payment.
+
+### Operator review of a stranded reservation
+
+A crash after reservation but before submission looks like a lost response.
+The attempt can remain pending indefinitely and its single-use agreement
+stays consumed. Replay the original request first. If still unresolved:
+
+1. Check the original provider account, customer, signed events and request
+   history for key `custom-saved-<attempt_id>`. Verify application, attempt
+   and external reference metadata, method, amount and currency.
+2. For a matching intent, reconcile through verified event redelivery or
+   same-key replay. Escalate incomplete or conflicting evidence to the
+   provider. Neither elapsed time nor an empty search proves non-submission.
+3. Only after authoritative confirmation that no payment can settle, record
+   that evidence in the operator case before seeking fresh payer approval
+   with a new reference and key. The original reservation remains pending;
+   there is no administrative reset or reuse of its agreement.
 
 ## Opt-in acceptance checks
 
