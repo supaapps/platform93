@@ -211,7 +211,11 @@ func (s *Server) fulfillCapturedCard(ctx context.Context, tx pgx.Tx, app, connec
 	err := tx.QueryRow(ctx, `SELECT c.subject_type,c.subject_id,s.lines#>>'{0,product_id}',c.price_id,s.external_reference,
  (s.lines#>>'{0,validity_seconds}')::bigint FROM checkout_sessions c
  JOIN payments p ON p.application_id=c.application_id AND p.checkout_session_id=c.id AND p.provider_connection_id=c.provider_connection_id
+ JOIN payment_operations op ON op.application_id=p.application_id AND op.payment_id=p.id
+ AND op.completed_at IS NOT NULL AND op.fulfill_entitlement AND op.action='capture'
+ AND op.amount_minor=p.captured_minor AND op.snapshot_id=p.authorization_snapshot_id
  JOIN billing_snapshots s ON s.application_id=p.application_id AND s.id=p.authorization_snapshot_id
+ AND (s.subject_type,s.subject_id)=(c.subject_type,c.subject_id)
  WHERE c.application_id=$1 AND c.provider_connection_id=$2 AND c.id=$3 AND c.status='completed'
  AND p.provider_payment_id=$4 AND p.status='succeeded' AND p.captured_minor>0`, app, connection, checkout, intent).Scan(&subjectType, &subjectID, &product, &price, &reference, &validity)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -288,6 +288,7 @@ func TestCustomCheckoutDenied(t *testing.T) {
 	p := customProvider{tax: 81, method: "card"}
 	p.install(t)
 	check(in, token, "changed-tax", 409)
+	check(in, token, "same-reference-new-key", 409)
 	in.AddressVersion++
 	in.ExternalReference = "different"
 	check(in, token, "changed-address", 409)

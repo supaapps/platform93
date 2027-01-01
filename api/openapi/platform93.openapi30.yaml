@@ -4870,6 +4870,206 @@ paths:
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/payments:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: before
+        in: query
+        description: Last UUID from the previous page
+        schema:
+          $ref: '#/components/schemas/UUID'
+    get:
+      operationId: serviceListPaymentAuthorizations
+      tags:
+        - Billing
+      summary: List up to 50 manual card authorizations by descending ID
+      description: Requires a machine with billing/read.
+      responses:
+        '200':
+          description: Authorization data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentAuthorizationList'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/payments/{payment_id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/PaymentID'
+    get:
+      operationId: serviceGetPaymentAuthorization
+      tags:
+        - Billing
+      summary: Get a manual card authorization
+      description: Requires a machine with billing/read.
+      responses:
+        '200':
+          description: Authorization data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentAuthorization'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/payments/{payment_id}/capture:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/PaymentID'
+      - $ref: '#/components/parameters/RequiredIdempotencyKey'
+    post:
+      operationId: serviceCapturePaymentAuthorization
+      tags:
+        - Billing
+      summary: Capture a manual card authorization
+      description: >-
+        Requires exact machine billing/payments/capture scope. Entitlement fulfillment also requires billing/payments/fulfill. Partial capture releases the
+        remainder.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CapturePaymentRequest'
+      responses:
+        '200':
+          description: Confirmed final result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentDecisionResult'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/payments/{payment_id}/release:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/PaymentID'
+      - $ref: '#/components/parameters/RequiredIdempotencyKey'
+    post:
+      operationId: serviceReleasePaymentAuthorization
+      tags:
+        - Billing
+      summary: Release a manual card authorization
+      description: Requires exact machine billing/payments/release scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleasePaymentRequest'
+      responses:
+        '200':
+          description: Confirmed final result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentDecisionResult'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/payments/{payment_id}/capture:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/PaymentID'
+      - $ref: '#/components/parameters/RequiredIdempotencyKey'
+    post:
+      operationId: controlCapturePaymentAuthorization
+      tags:
+        - Billing
+      summary: Capture a manual card authorization
+      description: >-
+        Requires an administrator authenticated within ten minutes. Entitlement fulfillment also requires owner authority. Partial capture releases the
+        remainder.
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CapturePaymentRequest'
+      responses:
+        '200':
+          description: Confirmed final result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentDecisionResult'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/payments/{payment_id}/release:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - $ref: '#/components/parameters/PaymentID'
+      - $ref: '#/components/parameters/RequiredIdempotencyKey'
+    post:
+      operationId: controlReleasePaymentAuthorization
+      tags:
+        - Billing
+      summary: Release a manual card authorization
+      description: Requires an administrator authenticated within ten minutes.
+      security:
+        - controlBearer: []
+        - controlCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleasePaymentRequest'
+      responses:
+        '200':
+          description: Confirmed final result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentDecisionResult'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/billing/orders:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -17279,6 +17479,143 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+    CapturePaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Defaults to the full authorization
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        fulfillEntitlement:
+          type: boolean
+          default: false
+    ReleasePaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    PaymentDecisionResult:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_id
+        - operation_id
+        - action
+        - status
+        - currency
+        - captured_minor
+        - released_minor
+        - fulfillEntitlement
+      properties:
+        payment_id:
+          $ref: '#/components/schemas/UUID'
+        operation_id:
+          $ref: '#/components/schemas/UUID'
+        action:
+          type: string
+          enum:
+            - capture
+            - release
+        status:
+          type: string
+          enum:
+            - succeeded
+        currency:
+          type: string
+        captured_minor:
+          type: integer
+          format: int64
+        released_minor:
+          type: integer
+          format: int64
+        fulfillEntitlement:
+          type: boolean
+    PaymentAuthorizationList:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentAuthorization'
+    PaymentAuthorization:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - subject_type
+        - subject_id
+        - currency
+        - status
+        - authorized_minor
+        - capturable_minor
+        - captured_minor
+        - released_minor
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        currency:
+          type: string
+        status:
+          type: string
+        authorized_minor:
+          type: integer
+          format: int64
+        capturable_minor:
+          type: integer
+          format: int64
+        captured_minor:
+          type: integer
+          format: int64
+        released_minor:
+          type: integer
+          format: int64
+        capture_before:
+          type: string
+          format: date-time
+          nullable: true
+        external_reference:
+          type: string
+          nullable: true
+        action:
+          type: string
+          nullable: true
+        operation_id:
+          type: string
+          format: uuid
+          nullable: true
+        fulfillEntitlement:
+          type: boolean
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
     Payment:
       type: object
       required:

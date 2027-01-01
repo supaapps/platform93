@@ -1561,6 +1561,53 @@ export type Invoice = {
     created_at?: string;
 };
 
+export type CapturePaymentRequest = {
+    reason: string;
+    /**
+     * Defaults to the full authorization
+     */
+    amount_minor?: number;
+    currency?: string;
+    fulfillEntitlement?: boolean;
+};
+
+export type ReleasePaymentRequest = {
+    reason: string;
+};
+
+export type PaymentDecisionResult = {
+    payment_id: Uuid;
+    operation_id: Uuid;
+    action: 'capture' | 'release';
+    status: 'succeeded';
+    currency: string;
+    captured_minor: number;
+    released_minor: number;
+    fulfillEntitlement: boolean;
+};
+
+export type PaymentAuthorizationList = {
+    items: Array<PaymentAuthorization>;
+};
+
+export type PaymentAuthorization = {
+    id: Uuid;
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    currency: string;
+    status: string;
+    authorized_minor: number;
+    capturable_minor: number;
+    captured_minor: number;
+    released_minor: number;
+    capture_before?: string | null;
+    external_reference?: string | null;
+    action?: string | null;
+    operation_id?: string | null;
+    fulfillEntitlement?: boolean | null;
+    completed_at?: string | null;
+};
+
 export type Payment = {
     id: Uuid;
     subject_type: 'user' | 'workspace';
@@ -9996,6 +10043,278 @@ export type AdminGetCreditHistoryResponses = {
 };
 
 export type AdminGetCreditHistoryResponse = AdminGetCreditHistoryResponses[keyof AdminGetCreditHistoryResponses];
+
+export type ServiceListPaymentAuthorizationsData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: {
+        /**
+         * Last UUID from the previous page
+         */
+        before?: Uuid;
+    };
+    url: '/v1/applications/{application_id}/billing/payments';
+};
+
+export type ServiceListPaymentAuthorizationsErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceListPaymentAuthorizationsError = ServiceListPaymentAuthorizationsErrors[keyof ServiceListPaymentAuthorizationsErrors];
+
+export type ServiceListPaymentAuthorizationsResponses = {
+    /**
+     * Authorization data
+     */
+    200: PaymentAuthorizationList;
+};
+
+export type ServiceListPaymentAuthorizationsResponse = ServiceListPaymentAuthorizationsResponses[keyof ServiceListPaymentAuthorizationsResponses];
+
+export type ServiceGetPaymentAuthorizationData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        payment_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/payments/{payment_id}';
+};
+
+export type ServiceGetPaymentAuthorizationErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceGetPaymentAuthorizationError = ServiceGetPaymentAuthorizationErrors[keyof ServiceGetPaymentAuthorizationErrors];
+
+export type ServiceGetPaymentAuthorizationResponses = {
+    /**
+     * Authorization data
+     */
+    200: PaymentAuthorization;
+};
+
+export type ServiceGetPaymentAuthorizationResponse = ServiceGetPaymentAuthorizationResponses[keyof ServiceGetPaymentAuthorizationResponses];
+
+export type ServiceCapturePaymentAuthorizationData = {
+    body: CapturePaymentRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+        payment_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/payments/{payment_id}/capture';
+};
+
+export type ServiceCapturePaymentAuthorizationErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceCapturePaymentAuthorizationError = ServiceCapturePaymentAuthorizationErrors[keyof ServiceCapturePaymentAuthorizationErrors];
+
+export type ServiceCapturePaymentAuthorizationResponses = {
+    /**
+     * Confirmed final result
+     */
+    200: PaymentDecisionResult;
+};
+
+export type ServiceCapturePaymentAuthorizationResponse = ServiceCapturePaymentAuthorizationResponses[keyof ServiceCapturePaymentAuthorizationResponses];
+
+export type ServiceReleasePaymentAuthorizationData = {
+    body: ReleasePaymentRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+        payment_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/payments/{payment_id}/release';
+};
+
+export type ServiceReleasePaymentAuthorizationErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ServiceReleasePaymentAuthorizationError = ServiceReleasePaymentAuthorizationErrors[keyof ServiceReleasePaymentAuthorizationErrors];
+
+export type ServiceReleasePaymentAuthorizationResponses = {
+    /**
+     * Confirmed final result
+     */
+    200: PaymentDecisionResult;
+};
+
+export type ServiceReleasePaymentAuthorizationResponse = ServiceReleasePaymentAuthorizationResponses[keyof ServiceReleasePaymentAuthorizationResponses];
+
+export type ControlCapturePaymentAuthorizationData = {
+    body: CapturePaymentRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+        payment_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/payments/{payment_id}/capture';
+};
+
+export type ControlCapturePaymentAuthorizationErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ControlCapturePaymentAuthorizationError = ControlCapturePaymentAuthorizationErrors[keyof ControlCapturePaymentAuthorizationErrors];
+
+export type ControlCapturePaymentAuthorizationResponses = {
+    /**
+     * Confirmed final result
+     */
+    200: PaymentDecisionResult;
+};
+
+export type ControlCapturePaymentAuthorizationResponse = ControlCapturePaymentAuthorizationResponses[keyof ControlCapturePaymentAuthorizationResponses];
+
+export type ControlReleasePaymentAuthorizationData = {
+    body: ReleasePaymentRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+        payment_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/payments/{payment_id}/release';
+};
+
+export type ControlReleasePaymentAuthorizationErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    404: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    503: Problem;
+};
+
+export type ControlReleasePaymentAuthorizationError = ControlReleasePaymentAuthorizationErrors[keyof ControlReleasePaymentAuthorizationErrors];
+
+export type ControlReleasePaymentAuthorizationResponses = {
+    /**
+     * Confirmed final result
+     */
+    200: PaymentDecisionResult;
+};
+
+export type ControlReleasePaymentAuthorizationResponse = ControlReleasePaymentAuthorizationResponses[keyof ControlReleasePaymentAuthorizationResponses];
 
 export type ServiceListBillingOrdersData = {
     body?: never;
