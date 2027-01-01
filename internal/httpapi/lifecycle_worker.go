@@ -65,7 +65,7 @@ UPDATE user_sessions s SET refresh_result_ciphertext=NULL FROM expired e WHERE s
 			break
 		}
 	}
-	return nil
+	return (&Server{app: app}).sweepChanges(ctx)
 }
 
 func expireInvitation(ctx context.Context, app *platform.App) (bool, error) {

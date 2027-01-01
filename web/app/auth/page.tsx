@@ -12,6 +12,7 @@ type Branding = {
   copy: Record<string, { heading?: string; help?: string }>;
 };
 type View = {
+  notice?: string | null;
   interaction_id: string; csrf_token: string; client_name: string; branding: Branding;
   passkey_login?: boolean;
   stage: "enroll" | "login" | "email_code" | "mfa" | "external_email" | "consent" | "invitation" | "recovery";
@@ -117,7 +118,7 @@ export default function HostedAuthentication() {
     if (result && !('redirect_url' in result)) {
       form.reset();
       if (operation === "reset_start") setNotice("If the account is available, a recovery code has been sent.");
-      if (operation === "reset_verify") { setMethod("password"); setNotice("Password updated. Continue to complete sign-in."); }
+      if (operation === "reset_verify") { setMethod("password"); setNotice(result.notice ?? "Password updated. Continue to complete sign-in."); }
       if (operation === "external_email_start") setNotice("Enter the code sent to your email address.");
     }
   }

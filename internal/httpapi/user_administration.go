@@ -185,6 +185,9 @@ FROM users WHERE id=$2 AND application_id=$1 AND status='active' FOR UPDATE`, ch
 		return
 	}
 	identityID := chi.URLParam(r, "identity_id")
+	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "unlink", Target: identityID}) {
+		return
+	}
 	if err = queueAppleRevocationsForIdentity(r.Context(), tx, actor(r).ID, chi.URLParam(r, "application_id"), &identityID); err != nil {
 		if err.Error() == "apple_reauthentication_required" {
 			kernel.WriteProblem(w, r, http.StatusForbidden, "apple_reauthentication_required", "Sign in with Apple again, then retry unlinking.")

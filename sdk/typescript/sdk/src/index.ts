@@ -1,4 +1,6 @@
 export * as generated from "./generated/index.js";
+export type { AccountChange, AccountChanges } from "./generated/types.gen.js";
+import type { AccountChange, AccountChanges, PasswordChange, PasswordResetVerifyWritable, AccountChallengeWritable } from "./generated/types.gen.js";
 export * from "./administration.js";
 import { ApplicationAdministrationClient } from "./administration.js";
 export type * from "./resources.js";
@@ -157,6 +159,13 @@ export class ApplicationClient {
   listCatalog() { return this.client.request<Page<Product>>("GET", this.path("/catalog/products")); }
   signUp(input: PasswordSignUp) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/password/sign-up"), input); }
   signIn(input: PasswordSignIn) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/password/sign-in"), input); }
+  listAccountChanges() { return this.client.request<AccountChanges>("GET", this.path("/me/account-changes")); }
+  cancelAccountChange(id: string) { return this.client.request<void>("POST", this.path(`/me/account-changes/${encodeURIComponent(id)}/cancel`)); }
+  changePassword(input: PasswordChange) { return this.client.request<void | AccountChange>("POST", this.path("/me/password/change"), input); }
+  verifyPasswordReset(input: PasswordResetVerifyWritable) { return this.client.request<AuthenticationResult | AccountChange>("POST", this.path("/auth/password/reset/verify"), input); }
+  verifyEmailChange(input: AccountChallengeWritable) { return this.client.request<void | AccountChange>("POST", this.path("/me/email-change/verify"), input); }
+  disableMFAMethod(id: string) { return this.client.request<void | AccountChange>("DELETE", this.path(`/me/mfa/methods/${encodeURIComponent(id)}`)); }
+  unlinkIdentity(id: string) { return this.client.request<void | AccountChange>("DELETE", this.path(`/me/auth/identities/${encodeURIComponent(id)}`)); }
   refresh(refreshToken: string, attemptId?: string) { return this.client.request<TokenResponse>("POST", this.path("/auth/token/refresh"), { refresh_token: refreshToken, ...(attemptId ? { attempt_id: attemptId } : {}) }, { skipRenewal: true }); }
   startEmail(input: EmailStart) { return this.client.request<{ challenge_id: string; expires_in: number }>("POST", this.path("/auth/email/start"), input); }
   verifyEmail(input: EmailVerify) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/email/verify"), input); }

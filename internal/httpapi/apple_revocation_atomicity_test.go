@@ -169,11 +169,13 @@ func TestAppleUnlinkQueuesRevocation(t *testing.T) {
 	runtimeApp.DB = &database.Pool{Pool: testdb.Runtime(t, server.app.DB.Pool)}
 	runtime := &Server{app: &runtimeApp}
 	user, identity, google := kernel.NewID().String(), kernel.NewID().String(), kernel.NewID().String()
+	session := kernel.NewID().String()
 	for _, q := range []struct {
 		sql  string
 		args []any
 	}{
 		{`INSERT INTO users(id,application_id,email,normalized_email,password_hash) VALUES($1,$2,'unlink@example.test','unlink@example.test','fixture-hash')`, []any{user, application}},
+		{`INSERT INTO user_sessions(id,application_id,user_id,refresh_digest,expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour')`, []any{session, application, user, server.app.Vault.Digest(session)}},
 		{`INSERT INTO user_identities(id,application_id,user_id,provider,provider_subject) VALUES($1,$2,$3,'apple','unlink-apple'),($4,$2,$3,'google','unlink-google')`, []any{identity, application, user, google}},
 	} {
 		if _, err := server.app.DB.Exec(t.Context(), q.sql, q.args...); err != nil {
@@ -181,7 +183,7 @@ func TestAppleUnlinkQueuesRevocation(t *testing.T) {
 		}
 	}
 	unlink := func(id string) *httptest.ResponseRecorder {
-		request := requestWithRoute(t, http.MethodDelete, "/", nil, map[string]string{"application_id": application, "identity_id": id}, kernel.Actor{Type: "user", ID: user})
+		request := requestWithRoute(t, http.MethodDelete, "/", nil, map[string]string{"application_id": application, "identity_id": id}, kernel.Actor{Type: "user", ID: user, SessionID: session})
 		response := httptest.NewRecorder()
 		runtime.unlinkMyIdentity(response, request)
 		return response

@@ -256,6 +256,9 @@ func (s *Server) disableMFAMethod(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 409, "factor_required", "Removal would violate authentication requirements or the method is unavailable.")
 		return
 	}
+	if s.holdChange(w, r, tx, actor(r).ID, changeEvidence{Action: "mfa_removal", Target: chi.URLParam(r, "method_id")}) {
+		return
+	}
 	result, err := tx.Exec(r.Context(), `UPDATE user_authentication_methods SET status='disabled',disabled_at=now()
 WHERE id=$1 AND application_id=$2 AND user_id=$3 AND status<>'disabled'`, chi.URLParam(r, "method_id"),
 		chi.URLParam(r, "application_id"), actor(r).ID)

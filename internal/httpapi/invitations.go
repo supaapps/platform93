@@ -652,6 +652,17 @@ VALUES($1,$2,$3,$3,now())`, userID, applicationID, email)
 		}
 	} else if err == nil && status == "active" {
 		if recoverCredentials {
+			// Invitation recovery has no previously established contact that
+			// can safely veto a replacement credential.
+			delay, delayErr := changeDelay(r.Context(), tx, applicationID, userID, "recovery")
+			if delayErr != nil {
+				changeFailure(w, r)
+				return
+			}
+			if delay > 0 {
+				kernel.WriteProblem(w, r, 409, "account_recovery_required", "Complete account recovery before accepting this invitation.")
+				return
+			}
 			err = s.recoverInvitationCredentials(r, tx, userID, invitationID)
 			if err != nil {
 				kernel.WriteProblem(w, r, http.StatusServiceUnavailable, "invitation_recovery_failed", "Account recovery could not be committed. Retry with the same invitation and mailbox proof.")
