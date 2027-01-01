@@ -92,7 +92,7 @@ func (s Service) History(ctx context.Context, q HistoryQuery) (Page, error) {
 		}
 		rows, err := tx.Query(ctx, `SELECT id,created_at,kind,unit,from_account,to_account,amount::text,original_id,order_id,attempt_id,
  external_reference,actor_type,actor_id,reason,event_id FROM billing_ledger_entries`+scope+`
- AND ($6='' OR kind=$6) AND ($7='' OR external_reference=$7)
+ AND kind<>'invoice_transfer' AND ($6='' OR kind=$6) AND ($7='' OR external_reference=$7)
  AND ($8::uuid IS NULL OR order_id=$8) AND ($9::uuid IS NULL OR attempt_id=$9)
  AND ($10::uuid IS NULL OR id=$10)
  AND ($11::timestamptz IS NULL OR (created_at,id)<($11,$12::uuid))

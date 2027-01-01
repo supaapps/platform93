@@ -200,8 +200,25 @@ func Finalize(ctx context.Context, app *platform.App, tenant, id uuid.UUID, f Fi
 }
 
 func Download(ctx context.Context, app *platform.App, tenant, id uuid.UUID, format string) ([]byte, error) {
+	return download(ctx, app, app.DB, tenant, id, format)
+}
+
+// ReadTx uses the same immutable, authenticated bytes as the admin download.
+func ReadTx(ctx context.Context, app *platform.App, tx pgx.Tx, tenant, id uuid.UUID) (Report, error) {
+	var report Report
+	raw, err := download(ctx, app, tx, tenant, id, "json")
+	if err != nil {
+		return report, err
+	}
+	err = json.Unmarshal(raw, &report)
+	return report, err
+}
+
+func download(ctx context.Context, app *platform.App, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, tenant, id uuid.UUID, format string) ([]byte, error) {
 	var cipher string
-	err := app.DB.QueryRow(ctx, `SELECT CASE WHEN $3='csv' THEN csv_ciphertext ELSE json_ciphertext END
+	err := q.QueryRow(ctx, `SELECT CASE WHEN $3='csv' THEN csv_ciphertext ELSE json_ciphertext END
  FROM billing_runs WHERE application_id=$1 AND id=$2 AND json_ciphertext IS NOT NULL`, tenant, id, format).Scan(&cipher)
 	if err != nil {
 		return nil, err
