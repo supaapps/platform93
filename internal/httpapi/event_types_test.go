@@ -48,16 +48,17 @@ func TestEventContractValidationAndVersionOrdering(t *testing.T) {
 	}
 }
 
-type resourceAuthorizationEventFixture struct {
+type eventCatalogFixture struct {
 	schema  map[string]any
 	example map[string]any
 }
 
-func resourceAuthorizationEventCatalogFixtures(t *testing.T) map[string]resourceAuthorizationEventFixture {
+func eventCatalogFixtures(t *testing.T) map[string]eventCatalogFixture {
 	t.Helper()
-	fixtures := make(map[string]resourceAuthorizationEventFixture)
+	fixtures := make(map[string]eventCatalogFixture)
 	for name, kind := range map[string]string{
-		"resource.created": "resource", "resource.updated": "resource",
+		"billing.ledger.posted": "billing-ledger-posted",
+		"resource.created":      "resource", "resource.updated": "resource",
 		"connection.approved": "connection", "connection.revoked": "connection",
 	} {
 		readJSON := func(path string) map[string]any {
@@ -81,13 +82,13 @@ func resourceAuthorizationEventCatalogFixtures(t *testing.T) map[string]resource
 		if example["type"] != name || example["schema_version"] != "1.0" || example["contract_source"] != "platform93" {
 			t.Fatalf("%s fixture does not identify the expected platform contract: %v", name, example)
 		}
-		fixtures[name] = resourceAuthorizationEventFixture{schema: schema, example: example}
+		fixtures[name] = eventCatalogFixture{schema: schema, example: example}
 	}
 	return fixtures
 }
 
-func TestResourceAuthorizationEventCatalogFixtures(t *testing.T) {
-	for name, fixture := range resourceAuthorizationEventCatalogFixtures(t) {
+func TestEventCatalogFixtures(t *testing.T) {
+	for name, fixture := range eventCatalogFixtures(t) {
 		t.Run(name, func(t *testing.T) {
 			data, ok := fixture.example["data"].(map[string]any)
 			if !ok {
@@ -114,7 +115,7 @@ func TestPlatformEventCatalogExamplesMatchContracts(t *testing.T) {
 	}
 	defer db.Close()
 
-	fixtures := resourceAuthorizationEventCatalogFixtures(t)
+	fixtures := eventCatalogFixtures(t)
 	seen := make(map[string]bool)
 	rows, err := db.Query(context.Background(), `SELECT name,schema_version,data_schema,example_data
 FROM event_type_definitions WHERE application_id IS NULL AND source='platform93' ORDER BY name`)
