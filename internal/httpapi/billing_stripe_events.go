@@ -318,6 +318,9 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 		return err
 	}
 	authorization, stale, err := s.readAuthorization(ctx, tx, applicationID, connectionID, checkoutID, object)
+	if err == nil && stale && (object["status"] == "requires_payment_method" || object["status"] == "requires_action") {
+		return s.cardAttention(ctx, tx, applicationID, connectionID, object)
+	}
 	if err != nil || stale {
 		return err
 	}
@@ -389,7 +392,8 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 	if err == nil && authorization != nil {
 		a := authorization
 		_, err = tx.Exec(ctx, `UPDATE payments SET authorization_snapshot_id=$3,authorized_minor=$4,capturable_minor=$5,captured_minor=$6,
- capture_before=$7,external_reference=$8 WHERE application_id=$1 AND id=$2`, applicationID, paymentID, a.snapshot, a.authorized, a.capturable, a.captured, a.deadline, a.reference)
+ capture_before=$7,external_reference=$8,authorization_observed_at=greatest(authorization_observed_at,$9)
+ WHERE application_id=$1 AND id=$2`, applicationID, paymentID, a.snapshot, a.authorized, a.capturable, a.captured, a.deadline, a.reference, ctx.Value(stripeObservationTime{}))
 		err = authorizationWriteError(err)
 	}
 	if err == nil && metadataString(object, "platform93_custom_attempt") != "" {
@@ -400,6 +404,9 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 	}
 	if err == nil && authorization != nil {
 		err = completePaymentOperation(ctx, tx, applicationID, paymentID)
+		if err == nil {
+			err = s.observeCard(ctx, tx, applicationID, paymentID, authorization, object)
+		}
 	}
 	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
 		err = s.settlePayment(ctx, tx, applicationID, connectionID, *checkoutID, paymentID, providerPaymentID, object)

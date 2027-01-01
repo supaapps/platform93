@@ -46,6 +46,16 @@ type EntitlementLifecycleData struct {
 	Reason            string  `json:"reason,omitempty"`
 }
 
+type PaymentLifecycleData struct {
+	PaymentID       string  `json:"payment_id"`
+	MerchantID      string  `json:"merchant_id"`
+	Currency        string  `json:"currency"`
+	AuthorizedMinor int64   `json:"authorized_minor"`
+	CapturedMinor   int64   `json:"captured_minor"`
+	CaptureBefore   *string `json:"capture_before"`
+	Reason          string  `json:"reason"`
+}
+
 type BillingLifecycleData struct {
 	SubscriptionID    string  `json:"subscription_id,omitempty"`
 	InvoiceID         string  `json:"invoice_id,omitempty"`
@@ -108,7 +118,14 @@ var PlatformEventVersions = map[string]string{
 	"workspace.created":         "1.0", "workspace.updated": "1.0", "workspace.archived": "1.0", "workspace.member_added": "1.0",
 	"workspace.member_updated": "1.0", "workspace.member_removed": "1.0", "entitlement.adjusted": "1.0",
 	"entitlement.revoked": "1.0", "entitlement.restored": "1.0", "entitlement.expired": "1.0", "entitlement.effective_changed": "1.0",
-	"billing.subscription.updated": "1.0", "billing.invoice.updated": "1.0", "billing.payment.updated": "1.0",
+	"payment.authorized":             "1.0",
+	"payment.authorization_expiring": "1.0",
+	"payment.authorization_expired":  "1.0",
+	"payment.authorization_released": "1.0",
+	"payment.captured":               "1.0",
+	"payment.capture_failed":         "1.0",
+	"payment.action_required":        "1.0",
+	"billing.subscription.updated":   "1.0", "billing.invoice.updated": "1.0", "billing.payment.updated": "1.0",
 	"billing.refund.updated": "1.0", "billing.dispute.updated": "1.0",
 }
 

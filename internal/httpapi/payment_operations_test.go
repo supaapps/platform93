@@ -176,7 +176,7 @@ func TestPaymentOperationRecovery(t *testing.T) {
 		}
 		var ok bool
 		if err := b.app.DB.QueryRow(t.Context(), `SELECT captured_minor=1000 AND capturable_minor=0 AND NOT EXISTS(SELECT FROM entitlement_grants)
- AND NOT EXISTS(SELECT FROM billing_ledger_entries) FROM payments`).Scan(&ok); err != nil || !ok || reads != 2 || posts != 1 {
+ AND (SELECT count(*) FROM billing_ledger_entries WHERE kind='payment' AND amount=1000)=1 FROM payments`).Scan(&ok); err != nil || !ok || reads != 2 || posts != 1 {
 			t.Fatal(ok, reads, posts, err)
 		}
 	})

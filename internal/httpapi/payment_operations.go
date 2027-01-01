@@ -156,6 +156,12 @@ func (s *Server) decidePayment(w http.ResponseWriter, r *http.Request, action st
 		if err = s.executePayment(r.Context(), op); err != nil {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 			defer cancel()
+			result := "unconfirmed"
+			var provider stripeHTTPError
+			if action == "capture" && errors.As(err, &provider) && provider.StatusCode == 402 {
+				result = "capture_failed"
+			}
+			_ = s.recordCardCheck(ctx, cardPoll{paymentOperation: op}, result, true)
 			_, _ = s.app.DB.Exec(ctx, `UPDATE payment_operations SET lease_until=now()
  WHERE application_id=$1 AND id=$2 AND lease_until=$3 AND completed_at IS NULL`, op.app, op.id, op.lease)
 			kernel.WriteProblem(w, r, 503, "payment_unconfirmed", "Retry the same request and key to reconcile the provider outcome.")

@@ -1,0 +1,20 @@
+{
+  "specversion": "1.0",
+  "id": "01900000-0000-7000-8000-000000000011",
+  "source": "https://platform93.example",
+  "type": "payment.authorization_expired",
+  "contract_source": "platform93",
+  "subject": "payment/01900000-0000-7000-8000-000000000033",
+  "time": "2026-10-18T10:00:00Z",
+  "application_id": "01900000-0000-7000-8000-000000000002",
+  "schema_version": "1.0",
+  "data": {
+    "payment_id": "01900000-0000-7000-8000-000000000033",
+    "merchant_id": "01900000-0000-7000-8000-000000000034",
+    "currency": "EUR",
+    "authorized_minor": 1000,
+    "captured_minor": 0,
+    "capture_before": "2026-10-19T10:00:00Z",
+    "reason": "authorization_expired"
+  }
+}

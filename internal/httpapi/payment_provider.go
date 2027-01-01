@@ -14,6 +14,10 @@ import (
 // Always read first, including after a lost response. Never replay a mutation
 // outside the provider's idempotency window, even if the hold still looks open.
 func (s *Server) executePayment(ctx context.Context, op paymentOperation) error {
+	return s.performPayment(ctx, op, nil)
+}
+
+func (s *Server) performPayment(ctx context.Context, op paymentOperation, scheduledCutoff *time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	secret, err := s.app.Vault.Decrypt(op.cipher, "billing-provider:"+op.connection+":secret")
@@ -21,7 +25,11 @@ func (s *Server) executePayment(ctx context.Context, op paymentOperation) error 
 		return err
 	}
 	endpoint := "https://api.stripe.com/v1/payment_intents/" + op.intent
-	raw, err := stripeRequest(ctx, http.MethodGet, endpoint, string(secret), op.version, "", nil)
+	var query url.Values
+	if scheduledCutoff != nil {
+		query = expandCharge()
+	}
+	raw, err := stripeRequest(ctx, http.MethodGet, endpoint, string(secret), op.version, "", query)
 	if err != nil {
 		return err
 	}
@@ -30,6 +38,9 @@ func (s *Server) executePayment(ctx context.Context, op paymentOperation) error 
 		return err
 	}
 	if intent["status"] == "requires_capture" {
+		if scheduledCutoff != nil && !matchesCutoff(raw, op.intent, *scheduledCutoff) {
+			return errStripeAssociation
+		}
 		if int64Number(intent["amount_received"]) != 0 || int64Number(intent["amount_capturable"]) != op.available {
 			return errStripeAssociation
 		}
@@ -43,6 +54,22 @@ func (s *Server) executePayment(ctx context.Context, op paymentOperation) error 
 			}
 			if current != op || !checks.ready || op.fulfill && !checks.eligible || op.amount > op.available {
 				return errDecisionConflict
+			}
+			if scheduledCutoff != nil {
+				var safe bool
+				err := tx.QueryRow(ctx, `SELECT p.capture_before=$3 AND p.capture_before>clock_timestamp()+interval '30 seconds'
+ AND p.capture_before<=clock_timestamp()+interval '10 minutes'
+ AND c.status='completed' AND c.manual_intent_id=p.provider_payment_id
+ AND ($4='release' OR (c.expiry_capture_actor IS NOT NULL AND c.policy_snapshot @> '{"expiry_action":"capture","expiry_capture_agreed":true}'
+ AND p.capturable_minor=p.authorized_minor)) FROM payments p JOIN checkout_sessions c
+ ON c.application_id=p.application_id AND c.id=p.checkout_session_id WHERE p.application_id=$1 AND p.id=$2`,
+					op.app, op.payment, *scheduledCutoff, op.action).Scan(&safe)
+				if err != nil {
+					return err
+				}
+				if !safe {
+					return errDecisionConflict
+				}
 			}
 			tag, err := tx.Exec(ctx, `UPDATE payment_operations d SET dispatched_at=coalesce(d.dispatched_at,clock_timestamp())
  WHERE d.application_id=$1 AND d.id=$2 AND d.completed_at IS NULL

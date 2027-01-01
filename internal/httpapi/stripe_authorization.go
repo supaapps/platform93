@@ -126,12 +126,16 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 	}
 	var old string
 	var previous *int64
-	err = tx.QueryRow(ctx, `SELECT status,authorized_minor,capture_before FROM payments
- WHERE application_id=$1 AND provider_connection_id=$2 AND provider_payment_id=$3 FOR UPDATE`, app, connection, intent["id"]).Scan(&old, &previous, &a.deadline)
+	var observed *time.Time
+	err = tx.QueryRow(ctx, `SELECT status,authorized_minor,capture_before,authorization_observed_at FROM payments
+ WHERE application_id=$1 AND provider_connection_id=$2 AND provider_payment_id=$3 FOR UPDATE`, app, connection, intent["id"]).Scan(&old, &previous, &a.deadline, &observed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, err
 	}
 	status := stringValue(intent["status"])
+	if at, ok := ctx.Value(stripeObservationTime{}).(time.Time); ok && observed != nil && at.Before(*observed) && status != "succeeded" && status != "canceled" {
+		return nil, true, nil
+	}
 	if old == "succeeded" || old == "canceled" || old == "requires_capture" && status != "requires_capture" && status != "succeeded" && status != "canceled" {
 		return nil, true, nil
 	}
@@ -140,6 +144,19 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 	}
 	if methods, ok := intent["payment_method_types"].([]any); ok && (len(methods) != 1 || methods[0] != "card") {
 		return nil, false, errStripeAssociation
+	}
+	if status == "succeeded" || status == "canceled" && previous != nil {
+		methods, _ := intent["payment_method_types"].([]any)
+		if intent["capture_method"] != "manual" || len(methods) != 1 || methods[0] != "card" {
+			return nil, false, errStripeAssociation
+		}
+		// Missing or fractional terminal amounts are not evidence of zero.
+		for _, key := range []string{"amount", "amount_received", "amount_capturable"} {
+			n, ok := intent[key].(float64)
+			if !ok || n != float64(int64Number(n)) {
+				return nil, false, errStripeAssociation
+			}
+		}
 	}
 	a.authorized = int64Number(intent["amount"])
 	a.captured = int64Number(intent["amount_received"])
@@ -167,6 +184,13 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 		if a.capturable == 0 || a.captured != 0 {
 			return nil, false, errStripeAssociation
 		}
+		if ctx.Value(blockedCardRecovery{}) == stringValue(intent["id"]) {
+			if previous != nil {
+				return nil, true, nil
+			}
+			a.capturable = 0
+			break
+		}
 		a.deadline, err = cardDeadline(ctx, connection, intent, a.deadline)
 		if err != nil {
 			return nil, false, err
@@ -181,7 +205,9 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 			// Keep correlation so later metadata-free events stay terminal.
 			return nil, false, bindManualIntent(ctx, tx, app, connection, *checkout, stringValue(intent["id"]))
 		}
-		a.capturable = 0
+		if a.capturable != 0 || a.captured != 0 {
+			return nil, false, errStripeAssociation
+		}
 	default:
 		if a.captured != 0 || a.capturable != 0 {
 			return nil, false, errStripeAssociation

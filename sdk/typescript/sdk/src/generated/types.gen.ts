@@ -3689,6 +3689,10 @@ export type CreateBillingProvider = {
 };
 
 export type CreateCheckout = {
+    /**
+     * Only a direct, non-delegated payer session can agree to scheduled collection when the manual capture policy permits it. Without agreement the hold defaults to release. This flag does not authorize fulfillment.
+     */
+    agree_to_expiry_capture?: boolean;
     price_id: Uuid;
     /**
      * Optional provider pin; omission resolves the effective application

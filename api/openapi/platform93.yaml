@@ -20608,6 +20608,10 @@ components:
         - success_uri
         - cancel_uri
       properties:
+        agree_to_expiry_capture:
+          type: boolean
+          default: false
+          description: Only a direct, non-delegated payer session can agree to scheduled collection when the manual capture policy permits it. Without agreement the hold defaults to release. This flag does not authorize fulfillment.
         price_id:
           $ref: '#/components/schemas/UUID'
         provider_id:
