@@ -1,0 +1,32 @@
+name: Published billing compatibility
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  billing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - uses: shivammathur/setup-php@v2
+        with: { php-version: "8.2", tools: "composer:v2" }
+      - name: Locate PostgreSQL server tools
+        run: |
+          pg_config --bindir >> "$GITHUB_PATH"
+          test -x "$(pg_config --bindir)/initdb"
+      - name: Test released SDKs before and after migration
+        run: python3 -B scripts/billing-compat/run.py
