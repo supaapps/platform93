@@ -12,6 +12,7 @@ import (
 	"github.com/supaapps/platform93/internal/database"
 	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/internal/ledger"
+	"github.com/supaapps/platform93/migrations"
 )
 
 // Keep both applications in one database, with the same authorized control
@@ -112,39 +113,41 @@ func TestInvoiceSettlementReversalApplicationBoundary(t *testing.T) {
 }
 
 func TestInvoiceSettlementDowngrade(t *testing.T) {
-	for _, mode := range []string{"empty", "posted"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newSettlement(t)
-			var original uuid.UUID
-			if mode == "posted" {
-				original = *f.settle(payment("bank", 1100), 200).Entry
-			}
-			db, err := sql.Open("pgx", f.app.DB.Config().ConnString())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			if err := goose.DownTo(db, ".", 42); err != nil {
-				t.Fatal(err)
-			}
-			err = goose.Down(db, ".")
-			want := int64(41)
-			if mode == "posted" {
-				want = 42
-				if err == nil || !strings.Contains(err.Error(), "cannot discard settlement journal") {
-					t.Fatal("expected settlement journal guard", err)
-				}
-				if replay := f.settle(payment("bank", 1100), 200); replay.Entry == nil || *replay.Entry != original {
-					t.Fatal("settlement changed after failed downgrade")
-				}
-				f.expect("partially_paid", 1100, 1100, 0, 0)
-				f.invoiceBalance(3000, 1000, 1)
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if version, err := goose.GetDBVersion(db); err != nil || version != want {
-				t.Fatal(version, err)
-			}
-		})
-	}
+	t.Run("empty", func(t *testing.T) {
+		f := newOAuthSecurityFixture(t)
+		db, err := sql.Open("pgx", f.app.DB.Config().ConnString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := goose.DownTo(db, ".", 41); err != nil {
+			t.Fatal(err)
+		}
+		if version, err := goose.GetDBVersion(db); err != nil || version != 41 {
+			t.Fatal(version, err)
+		}
+	})
+	t.Run("posted", func(t *testing.T) {
+		f := newSettlement(t)
+		original := *f.settle(payment("bank", 1100), 200).Entry
+		db, err := sql.Open("pgx", f.app.DB.Config().ConnString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		// A full downgrade stops at the newer frozen fulfillment terms guard.
+		provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.ApplyVersion(t.Context(), 42, false)
+		if err == nil || !strings.Contains(err.Error(), "cannot discard settlement journal") {
+			t.Fatal("expected settlement journal guard", err)
+		}
+		if replay := f.settle(payment("bank", 1100), 200); replay.Entry == nil || *replay.Entry != original {
+			t.Fatal("settlement changed after failed downgrade")
+		}
+		f.expect("partially_paid", 1100, 1100, 0, 0)
+		f.invoiceBalance(3000, 1000, 1)
+	})
 }
