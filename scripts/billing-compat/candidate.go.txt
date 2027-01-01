@@ -1,0 +1,64 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"testing"
+
+	"github.com/supaapps/platform93/internal/database"
+	"github.com/supaapps/platform93/internal/platform"
+	"github.com/supaapps/platform93/internal/secure"
+	"github.com/supaapps/platform93/internal/testdb"
+)
+
+func TestMigratedBilling(t *testing.T) {
+	var f fixture
+	if err := json.Unmarshal([]byte(os.Getenv("SEED")), &f); err != nil {
+		t.Fatal(err)
+	}
+	uri, err := url.Parse(os.Getenv("PLATFORM93_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri.Path = "/" + f.DB
+	if err = database.Migrate(uri.String()); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := database.Open(t.Context(), uri.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	vault, err := secure.NewVault(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := testdb.Runtime(t, owner)
+	if runtime == owner {
+		t.Fatal("restricted runtime required")
+	}
+	app := platform.New(runtime, vault, "https://platform93.test")
+	// Use row IDs alone: only the runtime's application scope should filter them.
+	for _, scope := range []string{f.App, f.OtherApp} {
+		ctx := database.Application(t.Context(), scope)
+		var own, recurring, local, profile, grant bool
+		if err := app.DB.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM prices WHERE id=$1),
+ EXISTS(SELECT FROM prices WHERE id=$2),
+ EXISTS(SELECT FROM prices WHERE id=$3),
+ EXISTS(SELECT FROM billing_profiles WHERE subject_id=$4),
+ EXISTS(SELECT FROM entitlement_grants WHERE subject_id=$4)`,
+			f.Price, f.OtherPrice, f.OtherLocal, f.OtherUser).Scan(&own, &recurring, &local, &profile, &grant); err != nil {
+			t.Fatal(err)
+		}
+		other := scope == f.OtherApp
+		if own == other || recurring != other || local != other || profile != other || grant != other {
+			t.Fatalf("unexpected RLS visibility (other scope=%t): primary price=%t other prices=%t/%t profile=%t grant=%t",
+				other, own, recurring, local, profile, grant)
+		}
+	}
+	fmt.Println("PASS", os.Getenv("RELEASE"), "after", f.Mode, "application-scoped RLS")
+	exercise(t, New(app, ""), owner, f, "after")
+}
