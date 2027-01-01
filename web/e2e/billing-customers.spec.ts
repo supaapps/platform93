@@ -13,7 +13,12 @@ test("billing customers separate contact edits, application choice and account p
   const writes: unknown[] = [];
   const base = "/v1/control/applications/" + app;
   const application = { id: app, name: "Example", organization_id: org, slug: "example", version: 1 };
-  await page.route("**/v1/setup/status", r => r.fulfill({ json: { available: false } }));
+  await page.route("**/v1/setup/status", r => r.fulfill({ json: {
+    available: false, control_auth_methods: { email_code: true, magic_link: true, password: true, providers: [] },
+  } }));
+  await page.route("**/v1/control/daily-statistics*", r => r.fulfill({ json: {
+    tracking_started_at: "2026-01-01T00:00:00Z", items: [],
+  } }));
   await page.route("**/v1/control/organizations?*", r => r.fulfill({ json: {
     items: [{ id: org, name: "Organization", role: "admin" }],
   } }));
