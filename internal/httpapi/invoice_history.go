@@ -134,11 +134,9 @@ func (s *Server) readInvoices(w http.ResponseWriter, r *http.Request, admin bool
 	if !ok {
 		return
 	}
-	rows, err := tx.Query(ctx, `SELECT i.id,i.metadata_ciphertext,
- CASE WHEN i.status='review' THEN 'review' WHEN i.kind='credit_note' THEN 'credited' ELSE coalesce(st.status,'review') END,
- st.open_minor::text,st.paid_minor::text,st.credited_minor::text,st.waived_minor::text
+	rows, err := tx.Query(ctx, `SELECT i.id,i.metadata_ciphertext,i.kind,i.status,
+ NOT EXISTS (SELECT FROM billing_settlement_lines l WHERE l.application_id=i.application_id AND l.invoice_id=i.id)
  FROM billing_profiles p JOIN billing_external_invoices i ON i.application_id=p.application_id AND i.profile_id=p.id AND i.merchant_id=p.merchant_id
- LEFT JOIN invoice_settlement_status st ON st.application_id=i.application_id AND st.invoice_id=i.id
  WHERE p.application_id=$1 AND p.subject_type=$2 AND p.subject_id=$3 AND i.metadata_ciphertext IS NOT NULL
  AND ($4 OR (`+invoiceBelongsToCustomer+`)) AND ($5::uuid IS NULL OR i.id<$5)
  ORDER BY i.id DESC LIMIT 26 FOR SHARE OF p,i`, scope.app, scope.kind, scope.subject, scope.admin, cursor)
@@ -148,6 +146,7 @@ func (s *Server) readInvoices(w http.ResponseWriter, r *http.Request, admin bool
 	}
 	defer rows.Close()
 	items := make([]generated.InvoiceSummary, 0, 25)
+	var missing []externalinvoice.Record
 	var last, next *uuid.UUID
 	for rows.Next() {
 		if len(items) == 25 {
@@ -155,33 +154,89 @@ func (s *Server) readInvoices(w http.ResponseWriter, r *http.Request, admin bool
 			break
 		}
 		var id uuid.UUID
-		var cipher, status string
-		var open, paid, credited, waived *string
-		if rows.Scan(&id, &cipher, &status, &open, &paid, &credited, &waived) != nil {
+		var cipher, kind, status string
+		var empty bool
+		if rows.Scan(&id, &cipher, &kind, &status, &empty) != nil {
 			billingUnavailable(w, r)
 			return
 		}
 		rec, err := externalinvoice.Metadata(s.app, scope.app, id, cipher)
-		if err != nil {
+		d := rec.Document
+		if err != nil || rec.ID != id || rec.Status != status || d.Kind != kind || d.Net == nil || d.Tax == nil || d.Gross == nil {
 			billingUnavailable(w, r)
 			return
 		}
-		d := rec.Document
+		if status == "matched" {
+			if kind == "credit_note" {
+				status = "credited"
+			} else if empty {
+				missing = append(missing, rec)
+			}
+		}
 		items = append(items, generated.InvoiceSummary{
 			Id: id, Kind: generated.InvoiceSummaryKind(d.Kind), Source: d.Source, ExternalId: d.External,
 			Number: d.Number, Currency: d.Currency, IssuedOn: d.Issued, DueOn: d.Due,
 			NetMinor: strconv.FormatInt(*d.Net, 10), TaxMinor: strconv.FormatInt(*d.Tax, 10), GrossMinor: strconv.FormatInt(*d.Gross, 10),
-			Status: generated.InvoiceSummaryStatus(status), OpenMinor: open, PaidMinor: paid, CreditedMinor: credited, WaivedMinor: waived,
+			Status: generated.InvoiceSummaryStatus(status),
 			Format: generated.InvoiceSummaryFormat(rec.Format), Downloadable: rec.Format != "reference" && rec.Status == "matched",
 		})
 		last = &id
 	}
 	rows.Close()
-	if rows.Err() != nil || tx.Commit(ctx) != nil {
+	if rows.Err() != nil || invoiceBalances(ctx, tx, scope.app, items, missing) != nil || tx.Commit(ctx) != nil {
 		billingUnavailable(w, r)
 		return
 	}
 	kernel.WriteJSON(w, 200, generated.InvoiceHistoryPage{Items: items, NextCursor: next})
+}
+
+// Read the projection in a fresh statement after restoring only this page.
+// The shared profile locks exclude concurrent settlements and profile erasure.
+func invoiceBalances(ctx context.Context, tx pgx.Tx, tenant uuid.UUID, items []generated.InvoiceSummary, missing []externalinvoice.Record) error {
+	for _, rec := range missing {
+		if err := externalinvoice.RegisterLines(ctx, tx, tenant, rec); err != nil {
+			return err
+		}
+	}
+	var ids []uuid.UUID
+	byID := make(map[uuid.UUID]*generated.InvoiceSummary)
+	for i := range items {
+		if items[i].Kind == "invoice" {
+			ids = append(ids, items[i].Id)
+			byID[items[i].Id] = &items[i]
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT invoice_id,status,open_minor::text,paid_minor::text,credited_minor::text,waived_minor::text,
+ (open_minor+paid_minor+credited_minor+waived_minor)::text
+ FROM invoice_settlement_status WHERE application_id=$1 AND invoice_id=ANY($2::uuid[])`, tenant, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var state, open, paid, credited, waived, total string
+		if err := rows.Scan(&id, &state, &open, &paid, &credited, &waived, &total); err != nil {
+			return err
+		}
+		item := byID[id]
+		if item == nil || (item.Status == "matched" && total != item.GrossMinor) {
+			return externalinvoice.ErrInvalid
+		}
+		item.Status = generated.InvoiceSummaryStatus(state)
+		item.OpenMinor, item.PaidMinor, item.CreditedMinor, item.WaivedMinor = &open, &paid, &credited, &waived
+		delete(byID, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(byID) != 0 {
+		return externalinvoice.ErrInvalid
+	}
+	return nil
 }
 
 func (s *Server) invoiceFile(w http.ResponseWriter, r *http.Request, download bool) {

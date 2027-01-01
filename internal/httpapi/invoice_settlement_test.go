@@ -110,8 +110,8 @@ func (f *settlementFixture) note(ref string, net int64) externalinvoice.Import {
 	return in
 }
 
-func TestInvoiceSettlementUpgrade(t *testing.T) {
-	f := newSettlement(t)
+func (f *settlementFixture) upgrade(t *testing.T) {
+	t.Helper()
 	db, err := sql.Open("pgx", f.app.DB.Config().ConnString())
 	if err != nil {
 		t.Fatal(err)
@@ -136,10 +136,113 @@ func TestInvoiceSettlementUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestInvoiceSettlementUpgrade(t *testing.T) {
+	f := newSettlement(t)
+	queued := func() uuid.UUID {
+		t.Helper()
+		var id uuid.UUID
+		err := f.app.DB.QueryRow(f.ctx, `SELECT (SELECT e.id FROM domain_events e JOIN outbox o ON o.event_id=e.id
+ WHERE e.application_id=$1 AND e.event_type='billing.invoice.status_changed' AND e.data->>'invoice_id'=$2)`,
+			f.application, f.id.String()).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	before := queued()
+	f.upgrade(t)
+	path := invoicePath + "?workspace_id=" + f.workspace
+	token := f.accessToken(false)
+	for range 2 {
+		page := f.profileCall("GET", path, token, nil, 200)
+		item := page["items"].([]any)[0].(map[string]any)
+		if item["status"] != "open" || item["open_minor"] != "2200" || item["paid_minor"] != "0" {
+			t.Fatal(item)
+		}
+	}
 	f.expect("open", 2200, 0, 0, 0)
+	if queued() != before {
+		t.Fatal("upgrade or read replaced the import event")
+	}
 	f.settle(payment("backfilled", 2200), 200)
 	f.expect("paid", 0, 2200, 0, 0)
 	f.invoiceBalance(3000, 0, 1)
+}
+
+func TestInvoiceUpgradeSettlementFirst(t *testing.T) {
+	f := newSettlement(t)
+	f.upgrade(t)
+	f.profileCall("GET", invoicePath+"?workspace_id="+f.workspace, f.accessToken(true), nil, 403)
+	var empty bool
+	if err := f.app.DB.QueryRow(f.ctx, "SELECT NOT EXISTS(SELECT FROM billing_settlement_lines WHERE application_id=$1)", f.application).Scan(&empty); err != nil || !empty {
+		t.Fatal(empty, err)
+	}
+	f.expect("open", 2200, 0, 0, 0)
+}
+
+func TestInvoiceUpgradeIncompleteProjection(t *testing.T) {
+	f := newSettlement(t)
+	f.upgrade(t)
+	f.exec(`INSERT INTO billing_settlement_lines(application_id,invoice_id,order_line_id,gross_minor)
+ SELECT application_id,invoice_id,order_line_id,1 FROM billing_invoice_allocations WHERE application_id=$1 AND invoice_id=$2`,
+		f.application, f.id)
+	f.profileCall("GET", invoicePath+"?workspace_id="+f.workspace, f.accessToken(false), nil, 503)
+}
+
+func TestInvoiceUpgradeHistoryPage(t *testing.T) {
+	f := newSettlement(t)
+	for range 24 {
+		doc := invoiceBody(f.report, 1, uuid.NewString())
+		doc.Currency = "USD"
+		f.ingest(doc, 200)
+	}
+	doc := invoiceBody(f.report, 1, "second")
+	doc.Issued, doc.Due = "2000-01-01", "2000-02-01"
+	second := f.ingest(doc, 200)
+	f.upgrade(t)
+	path := f.path + "/invoices"
+	page := f.customerAdmin("GET", path, nil, 200)
+	items := page["items"].([]any)
+	first := items[0].(map[string]any)
+	if len(items) != 25 || first["id"] != second.ID.String() || first["status"] != "overdue" || first["open_minor"] != "3300" {
+		t.Fatal(first)
+	}
+	var count int
+	if err := f.app.DB.QueryRow(f.ctx, "SELECT count(*) FROM billing_settlement_lines WHERE application_id=$1", f.application).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	page = f.customerAdmin("GET", path+"?cursor="+page["next_cursor"].(string), nil, 200)
+	last := page["items"].([]any)[0].(map[string]any)
+	if last["id"] != f.id.String() || last["status"] != "open" || last["open_minor"] != "2200" {
+		t.Fatal(last)
+	}
+}
+
+func TestInvoiceUpgradeConcurrentHistory(t *testing.T) {
+	f := newSettlement(t)
+	f.correct(f.report.Lines[0].Charge, ledger.PostpaidWaiver)
+	f.upgrade(t)
+	token := f.accessToken(false)
+	path := "/v1/applications/" + f.application + invoicePath + "?workspace_id=" + f.workspace
+	responses := make(chan *httptest.ResponseRecorder, 4)
+	for range cap(responses) {
+		go func() {
+			r := httptest.NewRequest("GET", path, nil)
+			r.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			f.billingReviewFixture.router.ServeHTTP(w, r)
+			responses <- w
+		}()
+	}
+	for range cap(responses) {
+		w := <-responses
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"waived"`) || !strings.Contains(w.Body.String(), `"waived_minor":"2200"`) {
+			t.Error(w.Code, w.Body)
+		}
+	}
+	f.expect("waived", 0, 0, 0, 2200)
 }
 
 func TestInvoiceSettlementOverdueAndReview(t *testing.T) {
@@ -233,6 +336,20 @@ func TestInvoiceSettlementPayment(t *testing.T) {
 	if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*)=4 AND bool_and(e.data=jsonb_build_object('invoice_id',$2::text,'status',e.data->>'status'))
  FROM domain_events e JOIN outbox o ON o.event_id=e.id WHERE e.application_id=$1 AND e.event_type='billing.invoice.status_changed'`, f.application, f.id.String()).Scan(&ok); err != nil || !ok {
 		t.Fatal(ok, err)
+	}
+}
+
+func TestInvoiceStatusSnapshots(t *testing.T) {
+	f := newSettlement(t)
+	f.settle(payment("first", 100), 200)
+	f.settle(payment("second", 100), 200)
+	f.settle(payment("second", 100), 200)
+	f.expect("partially_paid", 2000, 200, 0, 0)
+	var count int
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*) FROM domain_events WHERE application_id=$1
+ AND event_type='billing.invoice.status_changed' AND data->>'invoice_id'=$2 AND data->>'status'='partially_paid'`,
+		f.application, f.id.String()).Scan(&count); err != nil || count != 2 {
+		t.Fatal(count, err)
 	}
 }
 
