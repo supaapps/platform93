@@ -128,13 +128,18 @@ func (s *Server) creditHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor := r.URL.Query().Get("cursor")
+	app, appErr := uuid.Parse(chi.URLParam(r, "application_id"))
 	_, cursorErr := uuid.Parse(cursor)
-	if _, err := uuid.Parse(subject); err != nil || (kind != "workspace" && kind != "user") || (cursor != "" && cursorErr != nil) {
+	if _, err := uuid.Parse(subject); appErr != nil || err != nil || (kind != "workspace" && kind != "user") || (cursor != "" && cursorErr != nil) {
 		kernel.WriteProblem(w, r, 422, "invalid_credit_query", "Check the subject and cursor.")
 		return
 	}
 	var body json.RawMessage
-	err := s.app.DB.QueryRow(r.Context(), creditHistorySQL, chi.URLParam(r, "application_id"), kind, subject, cursor).Scan(&body)
+	err := s.app.DB.QueryRow(r.Context(), creditHistorySQL, app, kind, subject, cursor).Scan(&body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		kernel.WriteProblem(w, r, 422, "invalid_credit_query", "Check the subject and cursor.")
+		return
+	}
 	if err != nil {
 		kernel.WriteProblem(w, r, 503, "credit_unavailable", "Credit history could not be loaded.")
 		return
@@ -157,14 +162,17 @@ const creditHistorySQL = `WITH accounts AS (
  coalesce(max(b.balance) FILTER(WHERE b.account='revenue'),0)::text AS consumed
  FROM accounts a LEFT JOIN billing_ledger_balances b USING(application_id,merchant_id,subject_type,subject_id,unit)
  GROUP BY a.application_id,a.merchant_id,a.subject_type,a.subject_id,a.unit,a.precision_digits
+), boundary AS (
+ SELECT c.created_at,c.id FROM billing_ledger_entries c JOIN accounts
+ USING(application_id,merchant_id,subject_type,subject_id,unit) WHERE c.id=nullif($4,'')::uuid
 ), page AS (
  SELECT e.id,e.created_at,e.unit,e.kind,e.amount::text,h.status AS hold_status,coalesce(e.prepaid_expires_at,h.expires_at) AS expires_at
  FROM accounts a JOIN billing_ledger_entries e USING(application_id,merchant_id,subject_type,subject_id,unit)
  LEFT JOIN billing_holds h ON h.application_id=e.application_id AND h.entry_id=e.id
- WHERE $4='' OR (e.created_at,e.id)<(SELECT c.created_at,c.id FROM billing_ledger_entries c JOIN accounts
- USING(application_id,merchant_id,subject_type,subject_id,unit) WHERE c.id=nullif($4,'')::uuid)
+ WHERE $4='' OR (e.created_at,e.id)<(SELECT created_at,id FROM boundary)
  ORDER BY e.created_at DESC,e.id DESC LIMIT 51
 )
 SELECT jsonb_strip_nulls(jsonb_build_object('totals',coalesce((SELECT jsonb_agg(t ORDER BY unit) FROM totals t),'[]'),
  'items',coalesce((SELECT jsonb_agg(i ORDER BY created_at DESC,id DESC) FROM (SELECT * FROM page ORDER BY created_at DESC,id DESC LIMIT 50)i),'[]'),
- 'next_cursor',CASE WHEN (SELECT count(*) FROM page)>50 THEN (SELECT id FROM page ORDER BY created_at DESC,id DESC OFFSET 49 LIMIT 1) END))`
+ 'next_cursor',CASE WHEN (SELECT count(*) FROM page)>50 THEN (SELECT id FROM page ORDER BY created_at DESC,id DESC OFFSET 49 LIMIT 1) END))
+ WHERE $4='' OR EXISTS(SELECT FROM boundary)`

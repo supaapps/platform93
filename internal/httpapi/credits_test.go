@@ -102,7 +102,19 @@ func TestCreditOperations(t *testing.T) {
 			t.Fatal(totals)
 		}
 	}
-	check(f.customerAdmin("GET", f.path+"/credits", nil, 200))
+	history := f.customerAdmin("GET", f.path+"/credits", nil, 200)
+	check(history)
+	cursor := history["items"].([]any)[0].(map[string]any)["id"].(string)
+	check(f.customerAdmin("GET", f.path+"/credits?cursor="+cursor, nil, 200))
+	for _, invalid := range []string{"not-an-id", uuid.NewString(), cursor} {
+		r := httptest.NewRequest("GET", "/v1/applications/"+f.application+"/me/billing/credits?cursor="+invalid, nil)
+		r.Header.Set("Authorization", "Bearer "+user)
+		w := httptest.NewRecorder()
+		f.billingReviewFixture.router.ServeHTTP(w, r)
+		if w.Code != 422 || !strings.Contains(w.Body.String(), "invalid_credit_query") {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
 	for path, auth := range map[string]string{"/subjects/workspace/" + f.workspace + "/billing/credits": token, "/workspaces/" + f.workspace + "/billing/credits": user, "/me/billing/credits": user} {
 		r := httptest.NewRequest("GET", "/v1/applications/"+f.application+path, nil)
 		r.Header.Set("Authorization", "Bearer "+auth)
