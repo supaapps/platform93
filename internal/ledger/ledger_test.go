@@ -118,6 +118,87 @@ func compensation(c Command, id uuid.UUID, k Kind) Command {
 	return Command{Partition: c.Partition, OriginalID: id, Kind: k, IdempotencyKey: "undo-" + c.IdempotencyKey, Reason: "correction", ActorType: "client", ActorID: "reviewer", ExternalReference: "undo-ref"}
 }
 
+func TestInvoiceTransferValidation(t *testing.T) {
+	c := Command{
+		Partition: Partition{ApplicationID: uuid.New(), MerchantID: uuid.New(), SubjectType: "user", SubjectID: uuid.New(), Unit: "EUR"},
+		Kind:      invoiceTransfer, OrderID: uuid.New(), Amount: 100, IdempotencyKey: "invoice:line",
+		ActorType: "client", ActorID: "fixture", Reason: "Classify service", ExternalReference: "line",
+		From: "postpaid_receivable", To: "postpaid_invoiced",
+	}
+	for _, direction := range []string{"invoice", "correction"} {
+		if !c.valid() {
+			t.Fatalf("rejected valid %s", direction)
+		}
+		for name, change := range map[string]func(*Command){
+			"wrong source":      func(x *Command) { x.From = "cash" },
+			"wrong destination": func(x *Command) { x.To = "revenue" },
+			"same account":      func(x *Command) { x.To = x.From },
+			"missing order":     func(x *Command) { x.OrderID = uuid.Nil },
+			"missing prefix":    func(x *Command) { x.IdempotencyKey = "other:line" },
+			"original entry":    func(x *Command) { x.OriginalID = uuid.New() },
+			"zero amount":       func(x *Command) { x.Amount = 0 },
+			"negative amount":   func(x *Command) { x.Amount = -1 },
+		} {
+			bad := c
+			change(&bad)
+			if bad.valid() {
+				t.Errorf("%s accepted %s", direction, name)
+			}
+		}
+		c.From, c.To = c.To, c.From
+	}
+}
+
+func TestInvoiceTransferHistory(t *testing.T) {
+	f := setup(t)
+	c := f.cmd
+	c.OrderID = uuid.New()
+	c.Kind, c.From, c.To, c.Amount = Charge, "postpaid_available", "postpaid_receivable", 5000
+	charge := f.post(t, c)
+	c.Kind, c.From, c.To, c.Amount = invoiceTransfer, "postpaid_receivable", "postpaid_invoiced", 2000
+	c.IdempotencyKey = "invoice:line"
+	transfer := f.post(t, c)
+	if f.post(t, c) != transfer {
+		t.Fatal("duplicate invoice transfer")
+	}
+	for _, kind := range []Kind{Reversal, PostpaidWaiver, OriginalPaymentRefund} {
+		if _, err := f.Post(f.ctx, compensation(c, transfer, kind)); !errors.Is(err, ErrOriginal) {
+			t.Fatalf("%s of invoice transfer: %v", kind, err)
+		}
+	}
+	f.verify(t, 2)
+	var redacted bool
+	must(t, f.owner.QueryRow(f.ctx, `SELECT d.event_type='billing.ledger.posted' AND d.schema_version='1.0'
+ AND d.data=jsonb_build_object('entry_id',e.id)
+ FROM billing_ledger_entries e JOIN domain_events d ON d.id=e.event_id AND d.application_id=e.application_id
+ WHERE e.id=$1`, transfer).Scan(&redacted))
+	if !redacted {
+		t.Fatal("transfer event changed its public contract")
+	}
+
+	q := HistoryQuery{Partition: c.Partition, Limit: 1}
+	page, err := f.History(f.ctx, q)
+	must(t, err)
+	if len(page.Items) != 1 || page.Items[0].ID != charge || page.Items[0].Amount != "5000" ||
+		page.Items[0].To != "postpaid_receivable" || page.NextCursor != nil {
+		t.Fatal("expected only the original charge", page)
+	}
+	if len(page.Totals) != 1 || page.Totals[0].Accounts["postpaid_receivable"] != "3000" ||
+		page.Totals[0].Accounts["postpaid_invoiced"] != "2000" {
+		t.Fatal("transfer missing from projected balances", page.Totals)
+	}
+	q.EntryID = &transfer
+	filtered, err := f.History(f.ctx, q)
+	must(t, err)
+	if len(filtered.Items) != 0 || filtered.NextCursor != nil {
+		t.Fatal("internal transfer exposed by entry ID lookup", filtered)
+	}
+	must(t, f.Reconcile(f.ctx, c.ApplicationID, func(d Difference) error {
+		t.Errorf("internal transfer caused drift: %+v", d)
+		return nil
+	}))
+}
+
 func TestCompensations(t *testing.T) {
 	f := setup(t)
 	for i, pair := range [][2]Kind{{Payment, OriginalPaymentRefund}, {Charge, PostpaidWaiver}, {Reservation, Reversal}} {

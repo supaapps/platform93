@@ -149,8 +149,12 @@ func TestPaymentOperationRace(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		if err = goose.Down(db, "."); err == nil {
-			t.Fatal("lost replay fence on downgrade")
+		// The lifecycle history must prevent rollback before the decision table is reached.
+		if err = goose.DownTo(db, ".", 41); err != nil {
+			t.Fatal(err)
+		}
+		if err = goose.Down(db, "."); err == nil || !strings.Contains(err.Error(), "ERROR: cannot discard payment lifecycle history (SQLSTATE P0001)") {
+			t.Fatalf("expected payment replay fence on downgrade, got %v", err)
 		}
 	})
 }
