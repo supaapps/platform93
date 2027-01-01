@@ -22,7 +22,7 @@ type Obligation struct {
 }
 
 // Line is either catalog-backed (both IDs, resolved at capture) or backend-priced
-// (neither ID). Amounts are in minor units, before any provider-calculated tax.
+// (neither ID). Only explicitly approved exclusive tax adds to the line amount.
 type Line struct {
 	CreditBalance        json.RawMessage `json:"credit_balance,omitempty"`
 	ID                   string          `json:"id,omitempty"`
@@ -47,6 +47,8 @@ type Line struct {
 	IntervalCount        *int            `json:"interval_count,omitempty"`
 	ValiditySeconds      *int64          `json:"validity_seconds,omitempty"`
 	GraceSeconds         int64           `json:"grace_seconds"`
+	TaxCode              string          `json:"tax_code,omitempty"`
+	TaxMinor             *int64          `json:"tax_minor,omitempty"`
 }
 
 type Customer struct {
@@ -85,7 +87,19 @@ func validate(currency string, total int64, lines []Line) error {
 		default:
 			return ErrInvalid
 		}
-		total -= l.Quantity * l.UnitAmountMinor
+		amount := l.Quantity * l.UnitAmountMinor
+		total -= amount
+		if l.TaxMinor != nil {
+			if l.TaxCode == "" || *l.TaxMinor < 0 || (l.TaxBehavior == "inclusive" && *l.TaxMinor > amount) {
+				return ErrInvalid
+			}
+			if l.TaxBehavior == "exclusive" {
+				if *l.TaxMinor > total {
+					return ErrInvalid
+				}
+				total -= *l.TaxMinor
+			}
+		}
 	}
 	if total != 0 {
 		return ErrInvalid

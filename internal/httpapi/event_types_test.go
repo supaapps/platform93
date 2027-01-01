@@ -58,6 +58,7 @@ func eventCatalogFixtures(t *testing.T) map[string]eventCatalogFixture {
 	fixtures := make(map[string]eventCatalogFixture)
 	for name, kind := range map[string]string{
 		"billing.ledger.posted":      "billing-ledger-posted",
+		"billing.run.ready":          "billing-run-ready",
 		"billing.credit.expired":     "billing-credit",
 		"billing.credit.low_balance": "billing-credit",
 		"resource.created":           "resource", "resource.updated": "resource",

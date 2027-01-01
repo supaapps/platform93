@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platform93.dev/schemas/events/billing-run-ready/1.0",
+  "title": "Billing run ready",
+  "type": "object",
+  "required": [
+    "run_id"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "run_id": "01900000-0000-7000-8000-000000000004"
+    }
+  ]
+}

@@ -224,6 +224,9 @@ export class Platform93MachineClient {
     const query = cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
     return this.request<generated.CreditHistory>("GET", `/subjects/${subjectType}/${encodeURIComponent(subjectId)}/billing/credits` + query);
   }
+  createCustomCheckout(input: generated.CustomCheckoutCreate, idempotencyKey: string) {
+    return this.request<generated.CustomCheckout>("POST", "/billing/custom-checkouts", input, idempotencyKey);
+  }
   createBillingOrder(input: generated.BillingOrderCreate, idempotencyKey: string) {
     return this.request<generated.BillingOrder>("POST", "/billing/orders", input, idempotencyKey);
   }

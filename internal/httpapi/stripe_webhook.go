@@ -52,6 +52,7 @@ var stripeNormalizers = map[string]stripeNormalizer{
 	"payment_method.detached":                  detachedMethodAlert,
 	"checkout.session.completed":               stripeCheckoutCompleted,
 	"checkout.session.async_payment_succeeded": stripeCheckoutCompleted,
+	"checkout.session.async_payment_failed":    stripeCustomFailed,
 	"checkout.session.expired":                 (*Server).normalizeStripeCheckoutExpiredTx,
 	"customer.subscription.created":            (*Server).normalizeStripeSubscriptionTx,
 	"customer.subscription.updated":            (*Server).normalizeStripeSubscriptionTx,
@@ -62,6 +63,7 @@ var stripeNormalizers = map[string]stripeNormalizer{
 	"invoice.payment_failed":                   (*Server).normalizeStripeInvoiceTx,
 	"invoice.voided":                           (*Server).normalizeStripeInvoiceTx,
 	"invoice.marked_uncollectible":             (*Server).normalizeStripeInvoiceTx,
+	"payment_intent.requires_action":           (*Server).normalizeStripePaymentTx,
 	"payment_intent.created":                   (*Server).normalizeStripePaymentTx,
 	"payment_intent.processing":                (*Server).normalizeStripePaymentTx,
 	"payment_intent.succeeded":                 (*Server).normalizeStripePaymentTx,
@@ -125,7 +127,8 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 			return
 		}
 	}
-	if stripeNormalizers[event.Type] == nil {
+	customOnly := event.Type == "payment_intent.requires_action" || event.Type == "checkout.session.async_payment_failed"
+	if stripeNormalizers[event.Type] == nil || (customOnly && metadataString(event.Data.Object, "platform93_custom_attempt") == "") {
 		s.ignoreStripeEvent(w, r, connectionID, event, "unsupported_event")
 		return
 	}

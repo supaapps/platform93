@@ -29,6 +29,10 @@ test("billing customers separate contact edits, application choice and account p
     const path = new URL(r.request().url()).pathname;
     if (r.request().method() !== "GET") {
       writes.push([path, r.request().postDataJSON()]);
+      if (path.endsWith("/custom-checkouts")) {
+        expect(r.request().headers()["idempotency-key"]).toBe("checkout-retry");
+        return r.fulfill({ status: 201, json: { order_id: "order", url: "https://checkout.example.test/" } });
+      }
       if (path.endsWith("/postpaid")) {
         expect(r.request().method()).toBe("PUT");
         approval = { ...r.request().postDataJSON(), version: 1 };
@@ -36,7 +40,16 @@ test("billing customers separate contact edits, application choice and account p
       return r.fulfill({ status: 204 });
     }
     if (path.endsWith("/postpaid")) return r.fulfill({ json: approval });
-    if (path.endsWith("/payment-choices")) return r.fulfill({ json: { version: 1, allowlist: ["postpaid"] } });
+    if (path.endsWith("/payment-choices")) {
+      if (writes.length < 6) return r.fulfill({ json: { version: 1, allowlist: ["postpaid"] } });
+      return r.fulfill({ json: {
+        version: 3, allowlist: ["postpaid"], default_expiry_action: "capture", allow_capture_on_expiry: true,
+        custom_checkout_limits: [{ currency: "EUR", minimum_minor: 50, maximum_minor: 5000 }],
+      } });
+    }
+    if (writes.length >= 6) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "seller",
+      address: { id: "address", version: 2, line1: "Example", city: "Berlin", postal_code: "10115", country_code: "DE" },
+    }] } });
     if (writes.length >= 3) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "01900000-0000-7000-8000-000000000314" }] } });
     return r.fulfill({ json: { items: [customer], next_cursor: null } });
   });
@@ -101,5 +114,31 @@ test("billing customers separate contact edits, application choice and account p
   await page.getByRole("button", { name: "Confirm revocation" }).click();
   await expect.poll(() => writes[5]).toEqual([path + "/postpaid", {
     version: 1, approved: false, reason: "Review ended",
+  }]);
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await page.getByText("Payment-only Checkout", { exact: true }).click();
+  const form = page.locator("details").filter({ hasText: "Payment-only Checkout" });
+  for (const [label, value] of Object.entries({
+    "Order reference": "quote", "Retry key": "checkout-retry", Reason: "Approved quote",
+    "Success URL": "https://example.test/ok", "Cancel URL": "https://example.test/back",
+    Description: "Setup", Quantity: "2", "Unit amount": "125", "Stripe tax code": "txcd_10000000",
+    "Line tax": "0", "Approved total including tax (EUR)": "250",
+  })) await form.getByLabel(label, { exact: true }).fill(value);
+  await form.getByRole("button", { name: "Approve and create Checkout" }).click();
+  await expect(form.getByRole("link", { name: "Open Checkout" })).toHaveAttribute("href", "https://checkout.example.test/");
+  await expect.poll(() => writes[6]).toEqual([base + "/billing/custom-checkouts", {
+    merchant_id: "seller", subject_type: "workspace", subject_id: customer.subject_id, address_id: "address", address_version: 2,
+    reason: "Approved quote", external_reference: "quote", payment_method: "card", total_minor: 250, currency: "EUR",
+    success_uri: "https://example.test/ok", cancel_uri: "https://example.test/back",
+    lines: [{ description: "Setup", quantity: 2, unit_amount_minor: 125, tax_minor: 0, tax_code: "txcd_10000000",
+      currency: "EUR", tax_behavior: "inclusive" }],
+  }]);
+
+  await page.getByRole("button", { name: "Back to customers" }).click();
+  await page.getByText("Application payment choices", { exact: false }).click();
+  await page.getByRole("switch", { name: "Direct" }).check();
+  await page.getByRole("button", { name: "Save application choices" }).click();
+  await expect.poll(() => writes[7]).toEqual([base + "/billing/payment-choices", {
+    version: 3, allowlist: ["direct", "postpaid"], default_expiry_action: "capture", allow_capture_on_expiry: true,
   }]);
 });

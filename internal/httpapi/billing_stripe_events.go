@@ -23,6 +23,9 @@ func (s *Server) normalizeStripeCheckout(ctx context.Context, applicationID, con
 }
 
 func (s *Server) normalizeStripeCheckoutTx(ctx context.Context, tx pgx.Tx, applicationID, connectionID string, object map[string]any, completed bool) error {
+	if metadataString(object, "platform93_custom_attempt") != "" {
+		return s.observeCustom(ctx, tx, applicationID, connectionID, object, true, !completed)
+	}
 	var err error
 	checkoutID := metadataString(object, "platform93_checkout_id")
 	if checkoutID == "" {
@@ -366,6 +369,9 @@ AND (payments.checkout_session_id IS NULL OR EXCLUDED.checkout_session_id IS NUL
 AND NOT (payments.status='succeeded' AND EXCLUDED.status<>'succeeded' AND EXISTS (
  SELECT FROM checkout_sessions a WHERE a.id=coalesce(payments.checkout_session_id,EXCLUDED.checkout_session_id)
  AND a.application_id=payments.application_id AND a.order_id IS NOT NULL))
+AND NOT (payments.status='succeeded' AND EXCLUDED.status<>'succeeded' AND EXISTS (
+ SELECT FROM custom_checkouts x WHERE x.application_id=payments.application_id AND x.provider_connection_id=payments.provider_connection_id
+ AND x.intent_id=payments.provider_payment_id))
 RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, providerPaymentID,
 		providerCustomerID, providerInvoiceID, billingCustomerID, checkoutID, invoiceID, stringValue(object["status"]),
 		int64Number(object["amount"]), int64Number(object["amount_received"]), normalizedCurrency(object["currency"]), method, failureCode, failureMessage, externalReference).Scan(&paymentID, &checkoutID)
@@ -385,6 +391,12 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 		_, err = tx.Exec(ctx, `UPDATE payments SET authorization_snapshot_id=$3,authorized_minor=$4,capturable_minor=$5,captured_minor=$6,
  capture_before=$7,external_reference=$8 WHERE application_id=$1 AND id=$2`, applicationID, paymentID, a.snapshot, a.authorized, a.capturable, a.captured, a.deadline, a.reference)
 		err = authorizationWriteError(err)
+	}
+	if err == nil && metadataString(object, "platform93_custom_attempt") != "" {
+		if checkoutID != nil || invoiceID != nil {
+			return errStripeAssociation
+		}
+		err = s.observeCustom(ctx, tx, applicationID, connectionID, object, false, false)
 	}
 	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
 		err = s.settlePayment(ctx, tx, applicationID, connectionID, *checkoutID, paymentID, providerPaymentID, object)

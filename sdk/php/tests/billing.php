@@ -6,9 +6,22 @@ require __DIR__.'/../src/Platform93HttpException.php';
 
 use Supaapps\Platform93\MachineClient;
 
+$input = ['merchant_id' => 'seller', 'subject_type' => 'user', 'subject_id' => 'user', 'currency' => 'EUR',
+    'total_minor' => 250, 'address_id' => 'address', 'address_version' => 1, 'reason' => 'Approved quote',
+    'payment_method' => 'card', 'external_reference' => 'purchase', 'success_uri' => 'https://example.test/ok',
+    'cancel_uri' => 'https://example.test/back', 'lines' => [['description' => 'Setup', 'quantity' => 2,
+    'unit_amount_minor' => 125, 'currency' => 'EUR', 'tax_code' => 'txcd_10000000', 'tax_behavior' => 'inclusive', 'tax_minor' => 0]]];
 $client = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
-    static function (string $method, string $url, array $headers, ?string $body): array {
+    static function (string $method, string $url, array $headers, ?string $body) use ($input): array {
         if (str_ends_with($url, '/oidc/token')) return ['access_token' => 'machine', 'expires_in' => 300];
+        if (str_ends_with($url, '/v1/applications/app/billing/custom-checkouts')) {
+            if ($method !== 'POST' || !in_array('Idempotency-Key: custom-order', $headers, true)
+                || !in_array('Authorization: Bearer machine', $headers, true)
+                || json_decode((string) $body, true, 32, JSON_THROW_ON_ERROR) !== $input) {
+                throw new RuntimeException('Invalid custom checkout request.');
+            }
+            return ['order_id' => 'order'];
+        }
         if (str_ends_with($url, '/v1/applications/app/billing/orders/order%2Fid/postpaid')) {
             if ($method !== 'POST' || !in_array('Authorization: Bearer machine', $headers, true)
                 || json_decode((string) $body, true, 32, JSON_THROW_ON_ERROR) !== ['action' => 'capture', 'attempt_id' => 'attempt', 'amount_minor' => 750]) {
@@ -30,6 +43,10 @@ if ($summary['subscriptions'][0]['provider_subscription_id'] !== 'sub_fixture') 
     throw new RuntimeException('Billing summary lost its provider identifier.');
 }
 $client->cancelWorkspaceBilling('workspace', 'cancel-key', false);
+if ($client->createCustomCheckout($input, 'custom-order')['order_id'] !== 'order') {
+    throw new RuntimeException('Missing order.');
+}
+
 $requests = [];
 $credits = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
     static function (string $method, string $url, array $headers, ?string $body) use (&$requests): array {

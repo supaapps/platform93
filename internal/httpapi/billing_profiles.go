@@ -132,8 +132,10 @@ SELECT p.id,p.subject_type,p.subject_id,p.name,p.email,p.tax_id,p.version,p.cust
              SELECT FROM billing_prepaid_accounts a WHERE a.application_id=p.application_id AND a.merchant_id=p.merchant_id
              AND a.subject_type=p.subject_type AND a.subject_id=p.subject_id AND left(a.unit,6)='MONEY_')))
            ORDER BY position)) AS payment_options,
-       (SELECT a.id FROM addresses a WHERE a.application_id=p.application_id AND a.billing_profile_id=p.id AND a.is_active LIMIT 1) AS default_address_id
-FROM billing_profiles p WHERE p.application_id=$1 AND p.id=$2) profile`, app, id).Scan(&profile)
+       addr.id AS default_address_id,addr.version AS default_address_version
+FROM billing_profiles p LEFT JOIN LATERAL (
+ SELECT a.id,a.version FROM addresses a WHERE a.application_id=p.application_id AND a.billing_profile_id=p.id AND a.is_active LIMIT 1
+) addr ON true WHERE p.application_id=$1 AND p.id=$2) profile`, app, id).Scan(&profile)
 	return profile, err
 }
 

@@ -146,6 +146,9 @@ class EffectivePaymentOptions(TypedDict):
 
 
 class BillingProfile(TypedDict):
+    default_address_id: NotRequired[str | None]
+    default_address_version: NotRequired[int | None]
+    merchant_id: NotRequired[str | None]
     payment_options: NotRequired[EffectivePaymentOptions]
     id: str
     subject_type: str
@@ -172,6 +175,40 @@ class Subscription(TypedDict):
     trial_end: str | None
     cancel_at_period_end: bool
     external_reference: str | None
+
+
+class CustomCheckoutLine(TypedDict):
+    description: str
+    quantity: int
+    unit_amount_minor: int
+    currency: Literal["EUR", "USD", "GBP", "CHF"]
+    tax_code: str
+    tax_behavior: Literal["inclusive", "exclusive"]
+    tax_minor: int
+    reference: NotRequired[str]
+
+
+class CustomCheckoutCreate(TypedDict):
+    merchant_id: str
+    subject_type: Literal["user", "workspace"]
+    subject_id: str
+    address_id: str
+    address_version: int
+    currency: Literal["EUR", "USD", "GBP", "CHF"]
+    total_minor: int
+    lines: list[CustomCheckoutLine]
+    external_reference: str
+    reason: str
+    payment_method: Literal["card", "sepa_debit"]
+    success_uri: str
+    cancel_uri: str
+
+
+class CustomCheckout(TypedDict):
+    order_id: str
+    attempt_id: str
+    provider_session_id: str
+    url: str
 
 
 class PostpaidOperation(TypedDict):
@@ -218,6 +255,8 @@ class BillingOrderItem(_OrderItem, total=False):
 
 
 class BillingOrderLine(_OrderItem):
+    tax_code: NotRequired[str]
+    tax_minor: NotRequired[int]
     id: str
     description: str
     currency: str
@@ -528,6 +567,9 @@ class MachineClient:
 
     def get_entitlements(self, subject_type: str, subject_id: str) -> EntitlementPage:
         return cast(EntitlementPage, self._request("GET", f"/subjects/{self._subject(subject_type, subject_id)}/entitlements"))
+
+    def create_custom_checkout(self, request: CustomCheckoutCreate, idempotency_key: str) -> CustomCheckout:
+        return cast(CustomCheckout, self._request("POST", "/billing/custom-checkouts", dict(request), idempotency_key))
 
     def get_billing(self, subject_type: str, subject_id: str) -> BillingSummary:
         return cast(BillingSummary, self._request("GET", f"/subjects/{self._subject(subject_type, subject_id)}/billing"))
