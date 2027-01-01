@@ -38,7 +38,7 @@ func parseChangeDelays(raw []byte) (map[string]int, bool) {
 	delays := map[string]int{}
 	for key, value := range input {
 		switch key {
-		case "email", "password", "recovery", "unlink", "mfa_removal":
+		case "email", "password", "recovery", "unlink", "mfa_removal", "security_contact":
 		default:
 			return nil, false
 		}
@@ -99,6 +99,9 @@ func changeDelay(ctx context.Context, tx pgx.Tx, app, user, action string) (int,
 	delay := 0
 	for _, rules := range []map[string]int{cfg.AccountChangeDelays, cfg.AccountChangeTiers[tier]} {
 		delay = max(delay, rules[action])
+		if action == "security_contact" {
+			delay = max(delay, 3600, rules["email"])
+		}
 		if action == "recovery" {
 			delay = max(delay, rules["password"])
 		}
@@ -113,6 +116,10 @@ func (s *Server) recordChange(ctx context.Context, tx pgx.Tx, app, user string, 
  SELECT $1,organization_id,id,$2,$3,'user',$4,$5 FROM applications WHERE id=$6`, kernel.NewID(), source, name, user, data, app)
 	if err != nil {
 		return err
+	}
+	// Contact actions are audited separately from the closed v1 event enum.
+	if c.Action == "security_contact" {
+		return nil
 	}
 	aid := uuid.MustParse(app)
 	_, err = s.app.Emit(ctx, tx, &aid, name, "user/"+user, map[string]string{"type": source}, data)

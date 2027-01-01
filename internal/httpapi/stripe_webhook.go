@@ -32,7 +32,8 @@ type stripeEvent struct {
 	Type       string `json:"type"`
 	APIVersion string `json:"api_version"`
 	Data       struct {
-		Object map[string]any `json:"object"`
+		Object   map[string]any `json:"object"`
+		Previous map[string]any `json:"previous_attributes"`
 	} `json:"data"`
 }
 
@@ -46,6 +47,9 @@ type stripeAcknowledgement struct {
 type stripeNormalizer func(*Server, context.Context, pgx.Tx, string, string, map[string]any) error
 
 var stripeNormalizers = map[string]stripeNormalizer{
+	"payment_method.attached":                  paymentMethodAlert,
+	"payment_method.updated":                   paymentMethodAlert,
+	"payment_method.detached":                  paymentMethodAlert,
 	"checkout.session.completed":               stripeCheckoutCompleted,
 	"checkout.session.async_payment_succeeded": stripeCheckoutCompleted,
 	"checkout.session.expired":                 (*Server).normalizeStripeCheckoutExpiredTx,
@@ -121,7 +125,7 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 		kernel.WriteProblem(w, r, 400, "invalid_webhook_event", "The Stripe event object is missing its identifier.")
 		return
 	}
-	applicationID, err := s.resolveStripeApplication(r.Context(), connectionID, event.Type, event.Data.Object)
+	applicationID, err := s.resolveStripeApplication(r.Context(), connectionID, event.Type, event.securityObject())
 	if errors.Is(err, errStripeAssociation) {
 		kernel.WriteProblem(w, r, 422, "provider_event_application_unavailable", "The Stripe event does not identify an application allowed to use this connection.")
 		return
@@ -251,7 +255,11 @@ WHERE provider_connection_id=$1 AND provider_event_id=$2 FOR UPDATE`, connection
 			if event.Created > 0 {
 				ctx = context.WithValue(ctx, stripeObservationTime{}, time.Unix(event.Created, 0))
 			}
-			if err = normalize(s, ctx, tx, application, connection, event.Data.Object); err != nil {
+			object := event.securityObject()
+			if strings.HasPrefix(eventType, "payment_method.") {
+				object["receipt_id"] = id
+			}
+			if err = normalize(s, ctx, tx, application, connection, object); err != nil {
 				return err
 			}
 		} else {

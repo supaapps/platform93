@@ -23,7 +23,13 @@ import (
 	"github.com/supaapps/platform93/internal/secure"
 )
 
+// SecuritySMS is an optional trusted adapter, never a user-supplied provider URL.
+type SecuritySMS interface {
+	Send(ctx context.Context, application, deliveryID, phone, message string) error
+}
+
 type App struct {
+	SMS       SecuritySMS
 	DB        *database.Pool
 	Vault     *secure.Vault
 	PublicURL string

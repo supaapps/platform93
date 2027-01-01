@@ -135,5 +135,12 @@ func (s *Server) finishChange(ctx context.Context, tx pgx.Tx, app, user string, 
 	if result.RowsAffected() != 1 {
 		return pgx.ErrNoRows
 	}
+	if c.Action == "security_contact" && c.Status == "cancelled" {
+		// At most one verified, held contact can exist for the account.
+		if _, err := tx.Exec(ctx, `UPDATE security_contacts SET removed_at=now(),destination_ciphertext=''
+ WHERE application_id=$1 AND user_id=$2 AND verified_at IS NOT NULL AND active_at IS NULL AND removed_at IS NULL`, app, user); err != nil {
+			return err
+		}
+	}
 	return s.recordChange(ctx, tx, app, user, c, source)
 }

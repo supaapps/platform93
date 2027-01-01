@@ -33,6 +33,25 @@ test("machine orders preserve approved amounts, keys and pagination", async () =
   assert.deepEqual((await client.listBillingOrders({ cursor: order.id, limit: 2 })).items, []);
 });
 
+test("security alerts request an explicit scope and receive no recipient data", async () => {
+  const scope = "/applications/app/security-alerts/send";
+  const alert = { user_id: "user", event_id: "event", template: "suspicious_activity" };
+  const client = new Platform93MachineClient({
+    baseUrl: "https://issuer.example", applicationId: "app", clientId: "client", clientSecret: "fixture",
+    scopes: [scope],
+    fetch: async (url, init) => {
+      if (url.endsWith("/oidc/token")) {
+        assert.equal(new URLSearchParams(init.body).get("scope"), scope);
+        return Response.json({ access_token: "machine-token", expires_in: 300 });
+      }
+      assert.equal(url, "https://issuer.example/v1/applications/app/security-alerts");
+      assert.deepEqual(JSON.parse(init.body), alert);
+      return new Response(null, { status: 204 });
+    },
+  });
+  assert.equal(await client.sendSecurityAlert(alert), undefined);
+});
+
 test("machine client caches tokens and invalidates after secret rotation", async () => {
   let tokenRequests = 0;
   const fetch = async (input, init = {}) => {

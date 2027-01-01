@@ -22,14 +22,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/supaapps/platform93/internal/kernel"
+	"github.com/supaapps/platform93/internal/outbound"
 )
 
 type smtpConfig struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	TLSMode  string `json:"tls_mode"`
+	securityContact bool
+	Host            string `json:"host"`
+	Port            int    `json:"port"`
+	Username        string `json:"username"`
+	Password        string `json:"password"`
+	TLSMode         string `json:"tls_mode"`
 }
 
 func (r *Runner) deliverNotification(ctx context.Context) (bool, error) {
@@ -230,6 +232,16 @@ func loadAttachments(ctx context.Context, tx pgx.Tx, notificationID string) ([]e
 
 func sendSMTP(ctx context.Context, config smtpConfig, from, fromName, to, subject, textBody, htmlBody string, attachments []emailAttachment) error {
 	address := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
+	if config.securityContact {
+		if config.TLSMode != "implicit_tls" && config.TLSMode != "starttls" {
+			return fmt.Errorf("secure SMTP required")
+		}
+		ip, err := outbound.PublicAddress(ctx, config.Host)
+		if err != nil {
+			return err
+		}
+		address = net.JoinHostPort(ip.String(), strconv.Itoa(config.Port))
+	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	var connection net.Conn
 	var err error
@@ -243,6 +255,11 @@ func sendSMTP(ctx context.Context, config smtpConfig, from, fromName, to, subjec
 		return err
 	}
 	defer connection.Close()
+	if config.securityContact {
+		if err := connection.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			return err
+		}
+	}
 	client, err := smtp.NewClient(connection, config.Host)
 	if err != nil {
 		return err
