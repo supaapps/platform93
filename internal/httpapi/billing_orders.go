@@ -190,7 +190,18 @@ const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  (p.checkout_session_id IS NULL AND a.id=o.settled_attempt_id AND p.provider_payment_id=o.provider_intent_id)) ORDER BY p.id))
  ORDER BY a.id) FROM checkout_sessions a WHERE a.application_id=o.application_id AND a.order_id=o.id),
  (SELECT jsonb_agg(jsonb_build_object('id',a.id,'strategy',a.strategy,'status',a.status,'previous_id',a.previous_id,'denial_code',a.denial_code,'payment_ids','[]'::jsonb)
- ORDER BY a.created_at,a.id) FROM billing_route_attempts a WHERE a.application_id=o.application_id AND a.order_id=o.id),'[]')))
+ ORDER BY a.created_at,a.id) FROM (
+   SELECT id,strategy,status,previous_id,denial_code,created_at FROM billing_route_attempts
+   WHERE application_id=o.application_id AND order_id=o.id
+   UNION ALL
+   -- Capture atomically replaces this projection with the charged route
+   -- attempt of the same ID. Reads never create a second collection path.
+   SELECT e.attempt_id,'prepaid',CASE h.status WHEN 'held' THEN 'pending' ELSE h.status END,
+          NULL,NULL,e.created_at
+   FROM billing_ledger_entries e JOIN billing_holds h ON h.application_id=e.application_id AND h.entry_id=e.id
+   WHERE e.application_id=o.application_id AND e.order_id=o.id AND e.attempt_id IS NOT NULL
+     AND e.kind='reservation' AND e.from_account='customer' AND h.status<>'captured'
+ ) a),'[]')))
  FROM billing_orders o JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
  LEFT JOIN billing_route_attempts route ON route.application_id=o.application_id AND route.order_id=o.id
  AND NOT EXISTS(SELECT FROM billing_route_attempts n WHERE n.application_id=o.application_id AND n.order_id=o.id AND n.previous_id=route.id)

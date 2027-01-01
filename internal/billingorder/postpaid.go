@@ -115,6 +115,11 @@ func (r Router) closePostpaid(ctx context.Context, tx pgx.Tx, c PostpaidCommand,
 		return out, ErrConflict
 	}
 	if action == ledger.Capture {
+		// Earlier reservations may predate the order precision check.
+		// They can still be released, but must not become receivables.
+		if err := p.checkPostpaidPrecision(); err != nil {
+			return out, err
+		}
 		var requested ledger.Strategy
 		if decision.Explicit {
 			requested = ledger.Postpaid

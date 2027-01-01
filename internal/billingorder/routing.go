@@ -42,6 +42,14 @@ type purchase struct {
 	Precision int
 }
 
+func (p purchase) checkPostpaidPrecision() error {
+	digits, err := postpaid.CurrencyExponent(p.Unit)
+	if err != nil || digits != p.Precision {
+		return postpaid.ErrCurrency
+	}
+	return nil
+}
+
 func (p purchase) prepaid() ledger.PrepaidAccount {
 	return ledger.PrepaidAccount{Partition: p.Partition, Denomination: ledger.Currency, Precision: p.Precision}
 }
@@ -109,6 +117,9 @@ func (r Router) checkCapacity(ctx context.Context, tx pgx.Tx, p purchase, d Deci
 			return d, ledger.ErrCapacity
 		}
 	case ledger.Postpaid:
+		if err := p.checkPostpaidPrecision(); err != nil {
+			return d, err
+		}
 		check := r.Check
 		if check == nil {
 			// Still surface approval and finite limit denials before readiness.
