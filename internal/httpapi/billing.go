@@ -518,7 +518,8 @@ UNION ALL SELECT application_id,7 FROM disputes WHERE provider_connection_id=$1 
 UNION ALL SELECT application_id,8 FROM checkout_sessions WHERE provider_connection_id=$1 AND id::text=NULLIF($9,'')
 UNION ALL SELECT application_id,9 FROM checkout_sessions WHERE provider_connection_id=$1 AND recharge_intent_id=NULLIF($5,'')
 UNION ALL SELECT application_id,10 FROM payment_method_consents WHERE provider_connection_id=$1 AND payment_method_id=NULLIF($10,'')
-) candidates`, connectionID, checkoutID, subscriptionID, invoiceID, paymentID, customerID, refundID, disputeID, clientReference, methodID)
+UNION ALL SELECT application_id,11 FROM payments WHERE provider_connection_id=$1 AND funding_charge_id=NULLIF($11,'')
+) candidates`, connectionID, checkoutID, subscriptionID, invoiceID, paymentID, customerID, refundID, disputeID, clientReference, methodID, stripeObjectID(object["charge"]))
 	if err != nil {
 		return nil, err
 	}

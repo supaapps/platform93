@@ -15,6 +15,9 @@ test("admin reads customer credits by unit without mixing pages or subjects", as
   const cursor = "01900000-0000-7000-8000-000000000315";
   let fail = true;
   await page.route("**/v1/setup/status", r => r.fulfill({ json: { available: false } }));
+  await page.route("**/v1/control/daily-statistics*", r => r.fulfill({ json: {
+    tracking_started_at: "2026-01-01T00:00:00Z", items: [],
+  } }));
   await page.route("**/v1/control/organizations?*", r => r.fulfill({ json: {
     items: [{ id: org, name: "Organization", role: "admin" }],
   } }));

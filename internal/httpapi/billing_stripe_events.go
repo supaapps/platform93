@@ -282,6 +282,9 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	if providerPaymentID == "" {
 		return fmt.Errorf("Stripe payment intent is missing id")
 	}
+	if err = lockIntent(ctx, tx, connectionID, providerPaymentID); err != nil {
+		return err
+	}
 	checkoutID, err := stripeRelatedID(ctx, tx, applicationID, connectionID, "checkout_sessions", "id", metadataString(object, "platform93_checkout_id"))
 	if err != nil {
 		return err
@@ -390,11 +393,14 @@ func (s *Server) normalizeStripeRefundTx(ctx context.Context, tx pgx.Tx, applica
 	if providerRefundID == "" {
 		return fmt.Errorf("Stripe refund is missing id")
 	}
-	paymentID, err := stripeRelatedID(ctx, tx, applicationID, connectionID, "payments", "provider_payment_id", stripeObjectID(object["payment_intent"]))
+	providerPaymentID, skip, err := s.observeReturn(ctx, tx, applicationID, connectionID, "refund", object)
+	if err != nil || skip {
+		return err
+	}
+	paymentID, err := stripeRelatedID(ctx, tx, applicationID, connectionID, "payments", "provider_payment_id", providerPaymentID)
 	if err != nil {
 		return err
 	}
-	providerPaymentID := stripeObjectID(object["payment_intent"])
 	var refundID string
 	err = tx.QueryRow(ctx, `INSERT INTO refunds
 (id,application_id,provider_connection_id,provider_payment_id,payment_id,provider_refund_id,status,amount_minor,currency,reason)
@@ -431,9 +437,9 @@ func (s *Server) normalizeStripeDisputeTx(ctx context.Context, tx pgx.Tx, applic
 	if providerDisputeID == "" {
 		return fmt.Errorf("Stripe dispute is missing id")
 	}
-	providerPaymentID := stripeObjectID(object["payment_intent"])
-	if providerPaymentID == "" {
-		providerPaymentID = stripeObjectID(nestedValue(object, "charge", "payment_intent"))
+	providerPaymentID, skip, err := s.observeReturn(ctx, tx, applicationID, connectionID, "chargeback", object)
+	if err != nil || skip {
+		return err
 	}
 	paymentID, err := stripeRelatedID(ctx, tx, applicationID, connectionID, "payments", "provider_payment_id", providerPaymentID)
 	if err != nil {

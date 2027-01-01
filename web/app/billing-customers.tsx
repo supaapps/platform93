@@ -70,7 +70,7 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
           <p className="full-field">Customers can choose one permitted strategy for the whole order. Clear all to disable choice. Postpaid requires active business approval and invoice readiness.</p>
           {(["direct", "prepaid", "postpaid"] as const).map(value => <label key={value} className="checkbox-field">
             <Toggle name="strategy" value={value} defaultChecked={policy.allowlist.includes(value)} />
-            {value === "direct" ? "Direct" : value === "postpaid" ? "Postpaid" : "Prepaid (routing unavailable)"}
+            {value === "direct" ? "Direct" : value === "postpaid" ? "Postpaid" : "Prepaid"}
           </label>)}
           <button disabled={busy}>Save application choices</button>
         </form>
