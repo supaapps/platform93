@@ -80,6 +80,10 @@ A 201 response includes `order_id`, `attempt_id`, `provider_session_id` and
 retry identical parameters as the same actor with the same key within 20 hours.
 Do not start a second purchase. An active session is replayed, not recreated.
 For an older or conflicting attempt reconcile with Stripe before taking action.
+Once the order is recorded, its external reference stays reserved within
+the application, even after denial, expiry or failure. A new key cannot
+reuse it. Start a new order only after confirming the prior attempt cannot
+collect and obtaining fresh approval with a different reference.
 
 | Server client | Method |
 | --- | --- |
