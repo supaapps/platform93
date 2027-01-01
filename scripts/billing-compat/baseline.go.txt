@@ -1,0 +1,44 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"testing"
+
+	"github.com/supaapps/platform93/internal/kernel"
+)
+
+// Keep the released fixture alive until the candidate has upgraded its database.
+func TestPublishedBilling(t *testing.T) {
+	for _, mode := range []string{"legacy", "fresh", "single"} {
+		b := newBillingReviewFixture(t)
+		if mode != "single" {
+			b.exec(`UPDATE prices SET checkout_config='{"trial_period_days":7}' WHERE id=$1`, b.price)
+		}
+		local := kernel.NewID().String()
+		b.exec(`INSERT INTO prices(id,application_id,product_id,key,mode,amount_minor,currency)
+   VALUES($1,$2,$3,'local','local',0,'EUR')`, local, b.application, b.product)
+		b.exec(`INSERT INTO subscriptions(application_id,subject_type,subject_id,price_id,provider_connection_id,provider_subscription_id,status,trial_end)
+   VALUES($1,'user',$2,$3,$4,'sub_fixture','trialing',now()+interval '1 day')`, b.application, b.user, b.price, b.provider)
+		b.exec(`UPDATE clients SET allowed_grants=array_append(allowed_grants,'client_credentials'),allowed_scopes=array_append(allowed_scopes,$2) WHERE id=$1`, b.client, b.scope("entitlements/read"))
+		b.exec(`WITH role AS (
+   INSERT INTO roles(application_id,key,name,scope,permissions)
+   VALUES($1,'reader','Reader','application',ARRAY['billing:read','entitlements:read']) RETURNING id)
+   INSERT INTO role_assignments(application_id,role_id,client_id) SELECT $1,id,$2 FROM role`, b.application, b.client)
+		f := fixture{DB: b.app.DB.Config().ConnConfig.Database, App: b.application, User: b.user, Client: b.client, Token: b.accessToken(false), Control: b.controlToken, Price: b.price, Local: local, Mode: mode}
+		if mode != "fresh" {
+			exercise(t, b.router, b.app.DB, f, "before")
+		}
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Getenv("CANDIDATE"), "-test.v", "-test.run=^TestMigratedBilling$")
+		cmd.Env = append(os.Environ(), "SEED="+string(raw))
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err = cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -1,0 +1,111 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type fixture struct {
+	DB, App, User, Client, Token, Control, Price, Local, Mode, URL, Event string
+}
+
+func exercise(t *testing.T, router http.Handler, owner *pgxpool.Pool, f fixture, phase string) {
+	previous := http.DefaultTransport
+	defer func() { http.DefaultTransport = previous }()
+	var calls atomic.Int32
+	http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if err := r.ParseForm(); err != nil {
+			return nil, err
+		}
+		if r.URL.Path != "/v1/checkout/sessions" || r.Form.Get("subscription_data[trial_period_days]") != "7" || r.Form.Get("mode") != "subscription" || r.Header.Get("Idempotency-Key") == "" {
+			t.Error("unexpected provider operation or changed trial defaults")
+		}
+		return billingProviderJSON(map[string]any{"id": "cs_fixture", "url": "https://checkout.stripe.com/fixture", "status": "open"}, 200), nil
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, "<!doctype html>")
+			return
+		}
+		router.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	f.URL = server.URL
+	if _, err := owner.Exec(t.Context(), `INSERT INTO clients(application_id,client_id,name,client_type,redirect_uris)
+ VALUES($1,gen_random_uuid()::text,'Browser','public',ARRAY[$2::text])`, f.App, f.URL+"/callback"); err != nil {
+		t.Fatal(err)
+	}
+	label := os.Getenv("RELEASE") + " " + phase + " " + f.Mode
+	consumer := func(args ...string) {
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = os.Getenv("CONSUMER")
+		cmd.Env = append(os.Environ(), "FIXTURE="+string(raw), "LABEL="+label)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err = cmd.Run(); err != nil {
+			t.Fatalf("%s %v: %v", label, args, err)
+		}
+	}
+	consumer("node", "browser.mjs")
+	count := func(table string, want int) {
+		var got int
+		if err := owner.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("%s %s: got %d want %d", label, table, got, want)
+		}
+	}
+	want := int32(1)
+	if f.Mode == "single" || (phase == "after" && f.Mode == "legacy") {
+		want = 0
+	}
+	if calls.Load() != want {
+		t.Fatalf("%s provider calls %d want %d", label, calls.Load(), want)
+	}
+	count("payments", 0)
+	count("subscriptions", 1)
+	if f.Mode == "single" {
+		count("checkout_sessions", 0)
+		count("entitlement_grants", 0)
+		count("domain_events", 0)
+		fmt.Println("PASS", label, "zero provider calls")
+		return
+	}
+	count("domain_events", 6)
+	count("domain_events WHERE event_type='entitlement.effective_changed'", 2)
+	count("checkout_sessions WHERE subject_type='user' AND status='open'", 1)
+	count("checkout_sessions", 1)
+	count("local_entitlement_requests", 1)
+	count("entitlement_grants", 2)
+	count("domain_events WHERE event_type='entitlement.granted'", 2)
+	count("domain_events WHERE event_type='local_entitlement_request.created'", 1)
+	count("domain_events WHERE event_type='local_entitlement_request.approved'", 1)
+	count(`entitlement_grants g WHERE (SELECT count(*) FROM domain_events e WHERE e.event_type='entitlement.granted' AND e.data->>'grant_id'=g.id::text)=1`, 2)
+	if err := owner.QueryRow(t.Context(), `SELECT json_build_object('specversion','1.0','source','platform93://applications/'||application_id,
+ 'id',id,'application_id',application_id,'type',event_type,'contract_source',contract_source,'schema_version',schema_version,
+ 'time',occurred_at,'subject',subject,'actor',actor,'correlation_id',correlation_id,'causation_id',causation_id,'data',data)::text
+ FROM domain_events WHERE event_type='entitlement.granted' ORDER BY occurred_at DESC LIMIT 1`).Scan(&f.Event); err != nil {
+		t.Fatal(err)
+	}
+	consumer("node", "machine.mjs")
+	if calls.Load() != want {
+		t.Fatal("unexpected provider call from read-only client")
+	}
+	count("payments", 0)
+	count("domain_events", 6)
+	fmt.Println("PASS", label, "provider, trial, grants and event counts")
+}
