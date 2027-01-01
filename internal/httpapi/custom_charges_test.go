@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -16,6 +17,19 @@ import (
 )
 
 const customSavedPath = "/billing/custom-charges"
+
+// Persisted approvals must survive contract regeneration. Version the digest
+// before changing the encoding rather than replacing this fixture.
+func TestCustomApprovalDigest(t *testing.T) {
+	const terms = `{"address_id":"01900000-0000-7000-8000-000000000001","address_version":3,"cancel_uri":"https://example.test/cancel","currency":"EUR","external_reference":"service-1","lines":[{"currency":"EUR","description":"Consulting","quantity":1,"reference":"line-1","tax_behavior":"inclusive","tax_code":"txcd_10000000","tax_minor":19,"unit_amount_minor":119}],"merchant_id":"01900000-0000-7000-8000-000000000002","payment_method":"card","reason":"Approved purchase","subject_id":"01900000-0000-7000-8000-000000000003","subject_type":"user","success_uri":"https://example.test/success","total_minor":119}`
+	var order generated.CustomCheckoutCreate
+	if err := json.Unmarshal([]byte(terms), &order); err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(customDigest(order)); got != "04c174eef0540f3eb7538c9d5799a1afbb4d90a0c75092c2f7682e136c59dc10" {
+		t.Fatalf("stored consent digest changed: %s", got)
+	}
+}
 
 type customSavedFixture struct {
 	*savedFixture
