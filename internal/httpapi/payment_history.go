@@ -96,9 +96,12 @@ func (s *Server) readPayments(w http.ResponseWriter, r *http.Request, control bo
 const paymentHistorySQL = `SELECT jsonb_build_object(
  'id',p.id,'subject_type',customer.kind,'subject_id',customer.id,'currency',p.currency,
  'status',p.status,'external_reference',p.external_reference,'created_at',p.created_at)
- || CASE WHEN s.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+ -- Control detail historically included these columns even without a hold.
+ || CASE WHEN s.id IS NOT NULL OR (@control AND @detail) THEN jsonb_build_object(
  'authorized_minor',p.authorized_minor,'captured_minor',p.captured_minor,'capturable_minor',p.capturable_minor,
- 'capture_before',p.capture_before,'authorization_status',hold.state,
+ 'capture_before',p.capture_before) ELSE '{}'::jsonb END
+ || CASE WHEN s.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+ 'authorization_status',hold.state,
  'released_minor',CASE WHEN p.status IN ('succeeded','canceled') THEN p.authorized_minor-p.captured_minor ELSE 0 END,
  'operation_id',d.id,'action',d.action,'fulfillEntitlement',d.fulfill_entitlement,'completed_at',d.completed_at,
  'allow_partial_capture',coalesce(o.policy_snapshot @> '{"allow_partial_capture":true}',false),
@@ -108,7 +111,11 @@ const paymentHistorySQL = `SELECT jsonb_build_object(
  'fulfillment_mode',hold.mode,'fulfillment_eligible',hold.eligible,
  'price_id',s.lines#>>'{0,price_id}','product_name',s.lines#>>'{0,product_name}')
  END
- || CASE WHEN @control AND @detail THEN jsonb_strip_nulls(to_jsonb(p)) ELSE '{}'::jsonb END
+ || CASE WHEN @control AND @detail THEN jsonb_build_object(
+ 'application_id',p.application_id,'provider_connection_id',p.provider_connection_id,
+ 'provider_customer_id',p.provider_customer_id,'provider_invoice_id',p.provider_invoice_id,
+ 'billing_customer_id',p.billing_customer_id,'funding_charge_id',p.funding_charge_id,
+ 'authorization_observed_at',p.authorization_observed_at) ELSE '{}'::jsonb END
  || CASE WHEN @control THEN jsonb_build_object(
  'amount_minor',p.amount_minor,'amount_received_minor',p.amount_received_minor,'provider_id',p.provider_connection_id,
  'provider_payment_id',p.provider_payment_id,'invoice_id',p.invoice_id,'checkout_session_id',p.checkout_session_id,
@@ -118,7 +125,7 @@ const paymentHistorySQL = `SELECT jsonb_build_object(
  'stripe_url',CASE WHEN p.provider_payment_id ~ '^pi_[A-Za-z0-9_]+$' THEN
  'https://dashboard.stripe.com/' || CASE WHEN c.provider_session_id ~ '^cs_test_' THEN 'test/' ELSE '' END || 'payments/' || p.provider_payment_id END)
  ELSE '{}'::jsonb END
- || CASE WHEN @control AND s.id IS NOT NULL THEN jsonb_build_object('authorization_snapshot_id',s.id) ELSE '{}'::jsonb END
+ || CASE WHEN @control AND (@detail OR s.id IS NOT NULL) THEN jsonb_build_object('authorization_snapshot_id',p.authorization_snapshot_id) ELSE '{}'::jsonb END
  || CASE WHEN @control AND @detail THEN jsonb_build_object(
  'can_capture',@recent AND hold.ready AND hold.collectible,
  'can_capture_and_fulfill',@owner AND hold.ready AND hold.collectible AND hold.eligible,

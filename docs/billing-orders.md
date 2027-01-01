@@ -191,8 +191,12 @@ can list manual authorizations at `GET /v1/applications/{application_id}/billing
 Filter by `subject_type` and `subject_id`, exact `external_reference`, or
 `status` (provider status or `authorized`, `captured`, `released`, `expired`).
 `q` matches a payment or subject ID, or part of the external reference.
-The admin search also matches billing profile names. A missing catalog
-reference does not prevent inspection. Read `expiry_action` from the hold:
+The admin search also matches billing profile names. Both lists validate
+supplied filters and return HTTP 400 for invalid values, including a non-integer
+`limit` or one outside 1-100. Omit `limit` and `before` for the unpaged admin
+list. Paged results use descending payment UUIDs.
+
+A missing catalog reference does not prevent inspection. Read `expiry_action` from the hold:
 `review` means no automatic collection. Never infer the deadline from creation time.
 Use only Platform93 UUIDs. Append `/{payment_id}/capture` or
 `/{payment_id}/release` to the collection and POST JSON with a nonblank reason
