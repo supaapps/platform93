@@ -13839,6 +13839,14 @@ components:
             - inclusive
             - exclusive
             - unspecified
+        capture_method:
+          type: string
+          enum: [automatic, manual]
+        allow_partial_capture:
+          type: boolean
+        expiry_action:
+          type: [string, 'null']
+          enum: [release, capture, null]
         checkout_config:
           type: object
           additionalProperties: true
@@ -14491,6 +14499,21 @@ components:
           format: uuid
         provider_payment_id:
           type: string
+        authorization_snapshot_id:
+          $ref: '#/components/schemas/UUID'
+        authorized_minor:
+          type: integer
+          format: int64
+        capturable_minor:
+          type: integer
+          format: int64
+        captured_minor:
+          type: integer
+          format: int64
+        capture_before:
+          type: string
+          format: date-time
+          description: Card authorization deadline reported by the provider.
         status:
           type: string
         amount_minor:
@@ -14799,6 +14822,13 @@ components:
       additionalProperties: false
       required: [version, allowlist]
       properties:
+        default_expiry_action:
+          type: string
+          enum: [release, capture]
+          description: Defaults to release. Supply both expiry fields together or omit both to preserve policy.
+        allow_capture_on_expiry:
+          type: boolean
+          description: Off by default. Bounds the application, immutable price and authorized order settings.
         version: {type: integer, format: int64, minimum: 0}
         allowlist:
           description: Empty disables customer choice. Does not change any account default.
@@ -19868,6 +19898,19 @@ components:
             - inclusive
             - exclusive
             - unspecified
+        capture_method:
+          type: string
+          enum: [automatic, manual]
+          default: automatic
+          description: Manual authorization is restricted to positive one-time card prices.
+        allow_partial_capture:
+          type: boolean
+          default: false
+          description: May only be enabled for manual capture.
+        expiry_action:
+          type: string
+          enum: [release, capture]
+          description: Optional manual price override within the application expiry policy.
         checkout_config:
           type: [object, 'null']
           description: Omitted or null checkout configuration defaults to an empty object at creation.

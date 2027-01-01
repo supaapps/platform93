@@ -42,7 +42,7 @@ AND (provider_session_id=$3 OR id::text=$4) ORDER BY (provider_session_id=$3) DE
 	var mode, subjectType, subjectID, productID, priceID string
 	var externalReference *string
 	var validity *int64
-	var recharge bool
+	var recharge, manual bool
 	err = tx.QueryRow(ctx, `WITH changed AS (
 UPDATE checkout_sessions c SET status=$1,provider_session_id=COALESCE(NULLIF($2,''),provider_session_id),updated_at=now()
 WHERE c.id=$3 AND c.application_id=$4 AND c.provider_connection_id=$5
@@ -52,11 +52,11 @@ RETURNING c.application_id,c.order_id,c.subject_type,c.subject_id,c.price_id,c.e
 SELECT CASE WHEN c.order_id IS NULL THEN pr.mode ELSE s.lines#>>'{0,mode}' END,c.subject_type,c.subject_id,
  CASE WHEN c.order_id IS NULL THEN pr.product_id ELSE (s.lines#>>'{0,product_id}')::uuid END,c.price_id,
  CASE WHEN c.order_id IS NULL THEN pr.validity_seconds ELSE (s.lines#>>'{0,validity_seconds}')::bigint END,c.external_reference,
- COALESCE(o.purpose='recharge',false)
+ COALESCE(o.purpose='recharge',false),pr.capture_method='manual'
 FROM changed c JOIN prices pr ON pr.application_id=c.application_id AND pr.id=c.price_id
 LEFT JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id
 LEFT JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id`, status, stringValue(object["id"]), checkoutID, applicationID, connectionID).
-		Scan(&mode, &subjectType, &subjectID, &productID, &priceID, &validity, &externalReference, &recharge)
+		Scan(&mode, &subjectType, &subjectID, &productID, &priceID, &validity, &externalReference, &recharge, &manual)
 	if err == pgx.ErrNoRows {
 		return nil
 	}
@@ -73,6 +73,16 @@ LEFT JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.sn
 	}
 	paymentStatus := stringValue(object["payment_status"])
 	paid := completed && (paymentStatus == "paid" || paymentStatus == "no_payment_required")
+	intent := stripeObjectID(object["payment_intent"])
+	if manual && completed {
+		// Completing the hosted form proves neither collection nor fulfillment.
+		if intent != "" {
+			if err := bindManualIntent(ctx, tx, applicationID, connectionID, checkoutID, intent); err != nil {
+				return err
+			}
+		}
+		return s.fulfillCapturedCard(ctx, tx, applicationID, connectionID, checkoutID, intent)
+	}
 	if paid {
 		fulfillment := ""
 		if mode == "one_time" {
@@ -290,13 +300,17 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	var winner string
 	err = tx.QueryRow(ctx, `SELECT settled_attempt_id FROM billing_orders WHERE application_id=$1
  AND settled_connection_id=$2 AND provider_intent_id=$3
- UNION SELECT id FROM checkout_sessions WHERE application_id=$1 AND provider_connection_id=$2 AND recharge_intent_id=$3`, applicationID, connectionID, providerPaymentID).Scan(&winner)
+ UNION SELECT id FROM checkout_sessions WHERE application_id=$1 AND provider_connection_id=$2 AND (recharge_intent_id=$3 OR manual_intent_id=$3)`, applicationID, connectionID, providerPaymentID).Scan(&winner)
 	if err == nil {
 		if checkoutID != nil && *checkoutID != winner {
 			return errStripeAssociation
 		}
 		checkoutID = &winner
 	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	authorization, stale, err := s.readAuthorization(ctx, tx, applicationID, connectionID, checkoutID, object)
+	if err != nil || stale {
 		return err
 	}
 	providerInvoiceID := stripeObjectID(object["invoice"])
@@ -321,6 +335,13 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	}
 	if externalReference == "" && invoiceID != nil {
 		_ = tx.QueryRow(ctx, `SELECT COALESCE(external_reference,'') FROM invoices WHERE id=$1`, *invoiceID).Scan(&externalReference)
+	}
+	if authorization != nil {
+		method = "card"
+		externalReference = ""
+		if authorization.reference != nil {
+			externalReference = *authorization.reference
+		}
 	}
 	var paymentID string
 	err = tx.QueryRow(ctx, `INSERT INTO payments
@@ -354,8 +375,16 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 		}
 		return errStripeAssociation
 	}
+	if err == nil && authorization != nil {
+		a := authorization
+		_, err = tx.Exec(ctx, `UPDATE payments SET authorization_snapshot_id=$3,authorized_minor=$4,capturable_minor=$5,captured_minor=$6,
+ capture_before=$7,external_reference=$8 WHERE application_id=$1 AND id=$2`, applicationID, paymentID, a.snapshot, a.authorized, a.capturable, a.captured, a.deadline, a.reference)
+	}
 	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
 		err = s.settlePayment(ctx, tx, applicationID, connectionID, *checkoutID, paymentID, providerPaymentID, object)
+		if err == nil && authorization != nil {
+			err = s.fulfillCapturedCard(ctx, tx, applicationID, connectionID, *checkoutID, providerPaymentID)
+		}
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `UPDATE refunds r SET payment_id=p.id,updated_at=now() FROM payments p

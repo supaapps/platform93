@@ -64,13 +64,22 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           const allowlist = form.getAll("strategy") as Choice["allowlist"];
-          void save("/payment-choices", { version: policy.version, allowlist });
+          if (policy.allowlist.includes("postpaid")) allowlist.push("postpaid");
+          void save("/payment-choices", { version: policy.version, allowlist,
+            default_expiry_action: field(form, "default_expiry_action") === "capture" ? "capture" : "release",
+            allow_capture_on_expiry: form.has("allow_capture_on_expiry"),
+          });
         }}>
           <p className="full-field">Allow customer choice for a whole order. Clear both to disable. Only available routes permitted on the account can appear at checkout.</p>
           {(["direct", "prepaid"] as const).map(value => <label key={value} className="checkbox-field">
             <Toggle name="strategy" value={value} defaultChecked={policy.allowlist.includes(value)} />
             {value === "direct" ? "Direct" : "Prepaid (routing unavailable)"}
           </label>)}
+          <label><span>Card hold expiry default</span><SelectControl label="Card hold expiry default" name="default_expiry_action" defaultValue={policy.default_expiry_action ?? "release"}>
+            <option value="release">Release</option><option value="capture">Capture</option>
+          </SelectControl></label>
+          <label className="checkbox-field"><Toggle name="allow_capture_on_expiry" defaultChecked={policy.allow_capture_on_expiry ?? false} />Permit capture on expiry</label>
+          <small className="full-field">Applies to new manual card authorizations. Recording this policy does not schedule capture.</small>
           <button disabled={busy}>Save application choices</button>
         </form>
       </details>}
