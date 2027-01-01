@@ -11,6 +11,10 @@ import (
 
 // The caller inserts its pending reservation and commits before provider I/O.
 func (s *Server) guardRecurringCheckout(w http.ResponseWriter, r *http.Request, subjectType, subjectID, productID, priceID string, policy map[string]any) (pgx.Tx, bool) {
+	return s.guardCheckout(w, r, subjectType, subjectID, productID, policy, false)
+}
+
+func (s *Server) guardCheckout(w http.ResponseWriter, r *http.Request, subjectType, subjectID, productID string, policy map[string]any, recharge bool) (pgx.Tx, bool) {
 	tx, err := s.app.DB.Begin(r.Context())
 	if err != nil {
 		kernel.WriteProblem(w, r, 503, "checkout_unavailable", "Checkout is temporarily unavailable.")
@@ -26,7 +30,7 @@ func (s *Server) guardRecurringCheckout(w http.ResponseWriter, r *http.Request, 
 	if err = tx.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, billingLockKey(app, subjectType, subjectID)).Scan(&locked); err != nil || !locked {
 		return fail(409, "billing_operation_in_progress", "Another billing operation is in progress. Retry shortly.")
 	}
-	if !directCheckoutAllowed(w, r, tx, subjectType, subjectID) {
+	if !recharge && !directCheckoutAllowed(w, r, tx, subjectType, subjectID) {
 		_ = tx.Rollback(context.Background())
 		return nil, false
 	}

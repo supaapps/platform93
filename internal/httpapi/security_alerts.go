@@ -77,9 +77,10 @@ func (e stripeEvent) securityObject() map[string]any {
 
 func paymentMethodAlert(_ *Server, ctx context.Context, tx pgx.Tx, app, connection string, object map[string]any) error {
 	_, err := tx.Exec(ctx, `INSERT INTO security_deliveries(application_id,contact_id,kind,event_key)
- SELECT c.application_id,c.id,'payment_method',$4 FROM billing_customers b
- JOIN security_contacts c ON c.application_id=b.application_id AND c.user_id=b.subject_id
- WHERE b.application_id=$1 AND b.provider_connection_id=$2 AND b.provider_customer_id=$3 AND b.subject_type='user'
- AND c.active_at IS NOT NULL AND c.verified_at IS NOT NULL AND c.removed_at IS NULL ON CONFLICT DO NOTHING`, app, connection, stripeObjectID(object["customer"]), object["receipt_id"])
+ SELECT c.application_id,c.id,'payment_method',$4 FROM security_contacts c
+ WHERE c.application_id=$1 AND c.user_id IN (
+ SELECT subject_id FROM billing_customers WHERE application_id=$1 AND provider_connection_id=$2 AND provider_customer_id=$3 AND subject_type='user'
+ UNION SELECT payer_id FROM payment_method_consents WHERE application_id=$1 AND provider_connection_id=$2 AND provider_customer_id=$3 AND payment_method_id=$5)
+ AND c.active_at IS NOT NULL AND c.verified_at IS NOT NULL AND c.removed_at IS NULL ON CONFLICT DO NOTHING`, app, connection, stripeObjectID(object["customer"]), object["receipt_id"], object["id"])
 	return err
 }

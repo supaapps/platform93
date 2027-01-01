@@ -26,6 +26,7 @@ type BillingOrderItem struct {
 }
 
 type BillingOrderCreate struct {
+	Strategy          string             `json:"strategy,omitempty"`
 	SubjectType       string             `json:"subject_type"`
 	SubjectID         string             `json:"subject_id"`
 	MerchantID        string             `json:"merchant_id"`
@@ -35,21 +36,32 @@ type BillingOrderCreate struct {
 	Lines             []BillingOrderItem `json:"lines"`
 }
 
+type CreditBalance struct {
+	Denomination string `json:"denomination"`
+	Unit         string `json:"unit"`
+	Precision    int    `json:"precision"`
+	Amount       string `json:"amount"`
+}
+
 type BillingOrderLine struct {
 	BillingOrderItem
-	ID              string `json:"id"`
-	Currency        string `json:"currency"`
-	ProductName     string `json:"product_name,omitempty"`
-	ProductKey      string `json:"product_key,omitempty"`
-	PriceKey        string `json:"price_key,omitempty"`
-	Mode            string `json:"mode,omitempty"`
-	IntervalUnit    string `json:"interval_unit,omitempty"`
-	IntervalCount   int    `json:"interval_count,omitempty"`
-	ValiditySeconds *int64 `json:"validity_seconds,omitempty"`
-	GraceSeconds    int64  `json:"grace_seconds"`
+	CreditBalance   *CreditBalance `json:"credit_balance,omitempty"`
+	ID              string         `json:"id"`
+	Currency        string         `json:"currency"`
+	ProductName     string         `json:"product_name,omitempty"`
+	ProductKey      string         `json:"product_key,omitempty"`
+	PriceKey        string         `json:"price_key,omitempty"`
+	Mode            string         `json:"mode,omitempty"`
+	IntervalUnit    string         `json:"interval_unit,omitempty"`
+	IntervalCount   int            `json:"interval_count,omitempty"`
+	ValiditySeconds *int64         `json:"validity_seconds,omitempty"`
+	GraceSeconds    int64          `json:"grace_seconds"`
 }
 
 type BillingOrderAttempt struct {
+	DenialCode string   `json:"denial_code,omitempty"`
+	Strategy   string   `json:"strategy,omitempty"`
+	PreviousID string   `json:"previous_id,omitempty"`
 	ID         string   `json:"id"`
 	Status     string   `json:"status"`
 	PaymentIDs []string `json:"payment_ids"`
@@ -67,6 +79,7 @@ type BillingOrder struct {
 	ExternalReference   string                `json:"external_reference,omitempty"`
 	Lines               []BillingOrderLine    `json:"lines"`
 	Strategy            string                `json:"strategy"`
+	Purpose             string                `json:"purpose,omitempty"`
 	Status              string                `json:"status"`
 	SettlementStatus    string                `json:"settlement_status"`
 	FulfillmentStatus   string                `json:"fulfillment_status"`

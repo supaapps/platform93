@@ -1,6 +1,9 @@
 export * as generated from "./generated/index.js";
 import type { SecurityContactRequestWritable, SecurityContactChallenge, SecurityContacts } from "./generated/types.gen.js";
 export type { AccountChange, AccountChanges } from "./generated/types.gen.js";
+import type { PaymentMethodAgreement, HostedMethodSetup, SavedPaymentMethods, MethodDetachPending } from "./generated/types.gen.js";
+export type { PaymentMethodAgreement, HostedMethodSetup, SavedPaymentMethod, SavedPaymentMethods, MethodDetachPending } from "./generated/types.gen.js";
+export type PaymentMethodSubject = { subject_type: "user" | "workspace"; subject_id: string };
 import type { AccountChange, AccountChanges, PasswordChange, PasswordResetVerifyWritable, AccountChallengeWritable } from "./generated/types.gen.js";
 export * from "./administration.js";
 import { ApplicationAdministrationClient } from "./administration.js";
@@ -227,6 +230,21 @@ export class ApplicationClient {
   cancelLocalRequest(requestId: string) { return this.client.request<void>("POST", this.path(`/me/local-entitlement-requests/${encodeURIComponent(requestId)}/cancel`), {}); }
   localCheckout(input: LocalCheckoutInput, idempotencyKey?: string) { return this.client.request<LocalEntitlementRequest>("POST", this.path("/local-entitlement-checkouts"), input, { idempotencyKey }); }
   checkout(input: CheckoutInput, idempotencyKey?: string) { return this.client.request<CheckoutSession>("POST", this.path("/billing/checkout-sessions"), input, { idempotencyKey }); }
+  private methodPath(subject: PaymentMethodSubject) {
+    return this.path(`/subjects/${subject.subject_type}/${encodeURIComponent(subject.subject_id)}/billing/payment-methods`);
+  }
+  setupPaymentMethod(subject: PaymentMethodSubject, agreement: PaymentMethodAgreement, idempotencyKey: string) {
+    return this.client.request<HostedMethodSetup>("POST", this.methodPath(subject) + "/setup", agreement, { idempotencyKey });
+  }
+  listSavedPaymentMethods(subject: PaymentMethodSubject) {
+    return this.client.request<SavedPaymentMethods>("GET", this.methodPath(subject));
+  }
+  defaultPaymentMethod(subject: PaymentMethodSubject, id: string) {
+    return this.client.request<void>("PUT", this.methodPath(subject) + "/" + encodeURIComponent(id) + "/default");
+  }
+  removePaymentMethod(subject: PaymentMethodSubject, id: string) {
+    return this.client.request<void | MethodDetachPending>("DELETE", this.methodPath(subject) + "/" + encodeURIComponent(id));
+  }
   checkoutSession(sessionId: string) { return this.client.request<CheckoutSession>("GET", this.path(`/billing/checkout-sessions/${encodeURIComponent(sessionId)}`)); }
   cancelMySubscription(subscriptionId: string, atPeriodEnd = true, idempotencyKey?: string) { return this.client.request<void>("POST", this.path(`/billing/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`), { at_period_end: atPeriodEnd }, { idempotencyKey }); }
   portal(input: { provider_id: string; subject_type?: "user" | "workspace"; subject_id?: string; return_uri: string }, idempotencyKey?: string) { return this.client.request<{ portal_uri: string }>("POST", this.path("/billing/portal-sessions"), input, { idempotencyKey }); }

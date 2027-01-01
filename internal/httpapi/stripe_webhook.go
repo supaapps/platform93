@@ -49,7 +49,7 @@ type stripeNormalizer func(*Server, context.Context, pgx.Tx, string, string, map
 var stripeNormalizers = map[string]stripeNormalizer{
 	"payment_method.attached":                  paymentMethodAlert,
 	"payment_method.updated":                   paymentMethodAlert,
-	"payment_method.detached":                  paymentMethodAlert,
+	"payment_method.detached":                  detachedMethodAlert,
 	"checkout.session.completed":               stripeCheckoutCompleted,
 	"checkout.session.async_payment_succeeded": stripeCheckoutCompleted,
 	"checkout.session.expired":                 (*Server).normalizeStripeCheckoutExpiredTx,
@@ -117,6 +117,12 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 		kernel.WriteProblem(w, r, 400, "invalid_webhook_event", "The Stripe event is invalid.")
 		return
 	}
+	if event.Type == "payment_method.detached" {
+		if customer, ok := event.Data.Object["customer"]; !ok || customer != nil || !validMethodRef(stringValue(event.Data.Object["id"]), "pm") {
+			kernel.WriteProblem(w, r, 422, "invalid_detachment", "Expected a detached payment method.")
+			return
+		}
+	}
 	if stripeNormalizers[event.Type] == nil {
 		s.ignoreStripeEvent(w, r, connectionID, event, "unsupported_event")
 		return
@@ -143,6 +149,11 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 		return
 	}
 	r = r.WithContext(database.Application(r.Context(), applicationID))
+	// Setup sessions never enter payment normalization or raw receipt storage.
+	if strings.HasPrefix(event.Type, "checkout.session.") && (event.Data.Object["mode"] == "setup" || nestedValue(event.Data.Object, "metadata", "platform93_setup_id") != nil) {
+		s.methodWebhook(w, r, applicationID, connectionID, event)
+		return
+	}
 	cipher, err := s.app.Vault.Encrypt(body, "provider-event:"+connectionID+":"+event.ID)
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "webhook_storage_failed", "The webhook event could not be stored.")
@@ -252,6 +263,7 @@ WHERE provider_connection_id=$1 AND provider_event_id=$2 FOR UPDATE`, connection
 			return fmt.Errorf("stored Stripe event is invalid")
 		}
 		if normalize := stripeNormalizers[eventType]; normalize != nil {
+			ctx = context.WithValue(ctx, stripeReceiptType{}, eventType)
 			if event.Created > 0 {
 				ctx = context.WithValue(ctx, stripeObservationTime{}, time.Unix(event.Created, 0))
 			}

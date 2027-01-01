@@ -42,6 +42,7 @@ AND (provider_session_id=$3 OR id::text=$4) ORDER BY (provider_session_id=$3) DE
 	var mode, subjectType, subjectID, productID, priceID string
 	var externalReference *string
 	var validity *int64
+	var recharge bool
 	err = tx.QueryRow(ctx, `WITH changed AS (
 UPDATE checkout_sessions c SET status=$1,provider_session_id=COALESCE(NULLIF($2,''),provider_session_id),updated_at=now()
 WHERE c.id=$3 AND c.application_id=$4 AND c.provider_connection_id=$5
@@ -50,16 +51,25 @@ AND (c.status<>'completed' OR $1='completed')
 RETURNING c.application_id,c.order_id,c.subject_type,c.subject_id,c.price_id,c.external_reference)
 SELECT CASE WHEN c.order_id IS NULL THEN pr.mode ELSE s.lines#>>'{0,mode}' END,c.subject_type,c.subject_id,
  CASE WHEN c.order_id IS NULL THEN pr.product_id ELSE (s.lines#>>'{0,product_id}')::uuid END,c.price_id,
- CASE WHEN c.order_id IS NULL THEN pr.validity_seconds ELSE (s.lines#>>'{0,validity_seconds}')::bigint END,c.external_reference
+ CASE WHEN c.order_id IS NULL THEN pr.validity_seconds ELSE (s.lines#>>'{0,validity_seconds}')::bigint END,c.external_reference,
+ COALESCE(o.purpose='recharge',false)
 FROM changed c JOIN prices pr ON pr.application_id=c.application_id AND pr.id=c.price_id
 LEFT JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id
 LEFT JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id`, status, stringValue(object["id"]), checkoutID, applicationID, connectionID).
-		Scan(&mode, &subjectType, &subjectID, &productID, &priceID, &validity, &externalReference)
+		Scan(&mode, &subjectType, &subjectID, &productID, &priceID, &validity, &externalReference, &recharge)
 	if err == pgx.ErrNoRows {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("resolve checkout %s: %w", checkoutID, err)
+	}
+	// Checkout completion records the session only. Funding is fulfilled by
+	// an independently confirmed automatic payment, never an entitlement.
+	if recharge {
+		if intent := stripeObjectID(object["payment_intent"]); completed && intent != "" {
+			return bindRechargeIntent(ctx, tx, applicationID, connectionID, checkoutID, intent)
+		}
+		return nil
 	}
 	paymentStatus := stringValue(object["payment_status"])
 	paid := completed && (paymentStatus == "paid" || paymentStatus == "no_payment_required")
@@ -161,7 +171,8 @@ WHERE subscriptions.application_id=EXCLUDED.application_id AND (subscriptions.pr
 		return nil
 	}
 	if err == nil {
-		err = tx.QueryRow(ctx, `SELECT product_id FROM prices WHERE id=$1 AND application_id=$2`, priceID, applicationID).Scan(&productID)
+		err = tx.QueryRow(ctx, `SELECT pr.product_id FROM prices pr JOIN products p ON p.application_id=pr.application_id AND p.id=pr.product_id
+ WHERE pr.id=$1 AND pr.application_id=$2 AND p.credit_balance IS NULL`, priceID, applicationID).Scan(&productID)
 	}
 	if err != nil {
 		return err
@@ -278,7 +289,8 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	// Checkout completion may carry the only correlation for an intent.
 	var winner string
 	err = tx.QueryRow(ctx, `SELECT settled_attempt_id FROM billing_orders WHERE application_id=$1
- AND settled_connection_id=$2 AND provider_intent_id=$3`, applicationID, connectionID, providerPaymentID).Scan(&winner)
+ AND settled_connection_id=$2 AND provider_intent_id=$3
+ UNION SELECT id FROM checkout_sessions WHERE application_id=$1 AND provider_connection_id=$2 AND recharge_intent_id=$3`, applicationID, connectionID, providerPaymentID).Scan(&winner)
 	if err == nil {
 		if checkoutID != nil && *checkoutID != winner {
 			return errStripeAssociation
@@ -343,7 +355,7 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 		return errStripeAssociation
 	}
 	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
-		_, err = billingorder.Observe(ctx, tx, applicationID, connectionID, *checkoutID, true, providerPaymentID, "")
+		err = s.settlePayment(ctx, tx, applicationID, connectionID, *checkoutID, paymentID, providerPaymentID, object)
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, `UPDATE refunds r SET payment_id=p.id,updated_at=now() FROM payments p

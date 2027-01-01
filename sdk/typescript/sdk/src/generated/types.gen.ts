@@ -4,6 +4,52 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type PaymentMethodAgreement = {
+    merchant_id: string;
+    provider_id: string;
+    agreement_version: 'off_session_v1';
+    purpose: 'invoice' | 'subscription';
+    timing: 'on_due_date' | 'on_renewal';
+    currency: string;
+    max_amount_minor: number;
+    agreed: true;
+    success_uri: string;
+    cancel_uri: string;
+};
+
+export type HostedMethodSetup = {
+    id: string;
+    agreed_at: string;
+    checkout_uri: string;
+    funds_reserved: false;
+};
+
+export type SavedPaymentMethod = {
+    id: string;
+    agreed_at: string;
+    merchant_id: string;
+    provider_id: string;
+    agreement_version: 'off_session_v1';
+    purpose: 'invoice' | 'subscription';
+    timing: 'on_due_date' | 'on_renewal';
+    currency: string;
+    max_amount_minor: number;
+    brand: string;
+    last_four: string;
+    exp_month: number;
+    exp_year: number;
+    is_default: boolean;
+};
+
+export type SavedPaymentMethods = {
+    items: Array<SavedPaymentMethod>;
+};
+
+export type MethodDetachPending = {
+    revoked: true;
+    detach_pending: true;
+};
+
 export type StepRule = {
     strength: 'mfa' | 'passkey';
     max_age_seconds: number;
@@ -908,7 +954,47 @@ export type Feature = {
     updated_at?: string;
 };
 
+/**
+ * Fixed positive decimal quantity, not a payment amount. Currency uses three letters and at most six fractional digits.
+ */
+export type CreditBalance = {
+    denomination: 'currency' | 'service';
+    unit: string;
+    precision: number;
+    amount: string;
+};
+
+export type BalanceAdjustment = {
+    merchant_id: Uuid;
+    subject_type: 'user' | 'workspace';
+    subject_id: Uuid;
+    credit_balance: CreditBalance;
+    source: 'adjusted' | 'promotional';
+    reason: string;
+    external_reference: string;
+    /**
+     * Only promotional lots can expire.
+     */
+    expires_at?: string;
+};
+
+export type BalanceAdjustmentReceipt = {
+    entry_id: Uuid;
+};
+
+export type CreateBalanceRecharge = {
+    price_id: Uuid;
+    provider_id?: Uuid;
+    subject_type?: 'user' | 'workspace';
+    subject_id?: Uuid;
+    success_uri: string;
+    cancel_uri: string;
+    external_reference: string;
+    payment_methods?: Array<'card' | 'twint'>;
+};
+
 export type Product = {
+    credit_balance?: CreditBalance;
     id: Uuid;
     key: string;
     name: string;
@@ -1084,6 +1170,10 @@ export type LedgerPage = {
  * Records approved terms for one seller and subject. Creation does not reserve funds, collect payment or grant access.
  */
 export type BillingOrderCreate = {
+    /**
+     * Explicit full-order choice. Omit to use the account default. Requires the application allowlist and account permission.
+     */
+    strategy?: PaymentStrategy;
     subject_type: 'user' | 'workspace';
     subject_id: Uuid;
     currency: string;
@@ -1109,6 +1199,7 @@ export type BillingOrderItem = {
 };
 
 export type BillingOrderLine = {
+    credit_balance?: CreditBalance;
     product_id?: Uuid;
     price_id?: Uuid;
     description: string;
@@ -1134,12 +1225,19 @@ export type BillingOrderLine = {
 };
 
 export type BillingOrderAttempt = {
+    strategy?: PaymentStrategy;
+    previous_id?: Uuid;
+    denial_code?: string;
     id: Uuid;
     status: string;
     payment_ids: Array<Uuid>;
 };
 
 export type BillingOrder = {
+    /**
+     * A recharge funds a prepaid balance only. It never settles a prior purchase or grants catalog access.
+     */
+    purpose?: 'purchase' | 'recharge';
     subject_type: 'user' | 'workspace';
     subject_id: Uuid;
     currency: string;
@@ -1149,7 +1247,7 @@ export type BillingOrder = {
     snapshot_id: Uuid;
     merchant_id?: Uuid;
     created_at: string;
-    strategy: 'direct';
+    strategy: PaymentStrategy;
     status: 'open' | 'completed';
     settlement_status: 'pending' | 'settled';
     fulfillment_status: 'pending' | 'fulfilled';
@@ -3182,6 +3280,7 @@ export type CatalogFeatureSnapshot = {
 };
 
 export type CreateProduct = {
+    credit_balance?: CreditBalance;
     key: string;
     name: string;
     description?: string;
@@ -11178,6 +11277,277 @@ export type VerifyBillingProviderResponses = {
 };
 
 export type VerifyBillingProviderResponse = VerifyBillingProviderResponses[keyof VerifyBillingProviderResponses];
+
+export type ListSavedPaymentMethodsData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: string;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods';
+};
+
+export type ListSavedPaymentMethodsErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ListSavedPaymentMethodsError = ListSavedPaymentMethodsErrors[keyof ListSavedPaymentMethodsErrors];
+
+export type ListSavedPaymentMethodsResponses = {
+    /**
+     * List active masked personal methods
+     */
+    200: SavedPaymentMethods;
+};
+
+export type ListSavedPaymentMethodsResponse = ListSavedPaymentMethodsResponses[keyof ListSavedPaymentMethodsResponses];
+
+export type SetupPaymentMethodData = {
+    body: PaymentMethodAgreement;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: string;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/setup';
+};
+
+export type SetupPaymentMethodErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type SetupPaymentMethodError = SetupPaymentMethodErrors[keyof SetupPaymentMethodErrors];
+
+export type SetupPaymentMethodResponses = {
+    /**
+     * Record explicit consent and start hosted setup without reserving funds
+     */
+    201: HostedMethodSetup;
+};
+
+export type SetupPaymentMethodResponse = SetupPaymentMethodResponses[keyof SetupPaymentMethodResponses];
+
+export type DefaultPaymentMethodData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: string;
+        method_id: string;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/{method_id}/default';
+};
+
+export type DefaultPaymentMethodErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type DefaultPaymentMethodError = DefaultPaymentMethodErrors[keyof DefaultPaymentMethodErrors];
+
+export type DefaultPaymentMethodResponses = {
+    /**
+     * Choose the default for this account, currency and purpose
+     */
+    204: void;
+};
+
+export type DefaultPaymentMethodResponse = DefaultPaymentMethodResponses[keyof DefaultPaymentMethodResponses];
+
+export type RemovePaymentMethodData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        subject_type: 'user' | 'workspace';
+        subject_id: string;
+        method_id: string;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/{method_id}';
+};
+
+export type RemovePaymentMethodErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type RemovePaymentMethodError = RemovePaymentMethodErrors[keyof RemovePaymentMethodErrors];
+
+export type RemovePaymentMethodResponses = {
+    /**
+     * Consent revoked locally. Retry removal to finish provider detachment.
+     */
+    202: MethodDetachPending;
+    /**
+     * Withdraw consent and detach the method
+     */
+    204: void;
+};
+
+export type RemovePaymentMethodResponse = RemovePaymentMethodResponses[keyof RemovePaymentMethodResponses];
+
+export type ControlAdjustPrepaidBalanceData = {
+    body: BalanceAdjustment;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/balance-adjustments';
+};
+
+export type ControlAdjustPrepaidBalanceErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type ControlAdjustPrepaidBalanceError = ControlAdjustPrepaidBalanceErrors[keyof ControlAdjustPrepaidBalanceErrors];
+
+export type ControlAdjustPrepaidBalanceResponses = {
+    /**
+     * Journal entry identifying the lot
+     */
+    201: BalanceAdjustmentReceipt;
+};
+
+export type ControlAdjustPrepaidBalanceResponse = ControlAdjustPrepaidBalanceResponses[keyof ControlAdjustPrepaidBalanceResponses];
+
+export type ServiceAdjustPrepaidBalanceData = {
+    body: BalanceAdjustment;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/balance-adjustments';
+};
+
+export type ServiceAdjustPrepaidBalanceErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type ServiceAdjustPrepaidBalanceError = ServiceAdjustPrepaidBalanceErrors[keyof ServiceAdjustPrepaidBalanceErrors];
+
+export type ServiceAdjustPrepaidBalanceResponses = {
+    /**
+     * Journal entry identifying the lot
+     */
+    201: BalanceAdjustmentReceipt;
+};
+
+export type ServiceAdjustPrepaidBalanceResponse = ServiceAdjustPrepaidBalanceResponses[keyof ServiceAdjustPrepaidBalanceResponses];
+
+export type CreateBalanceRechargeData = {
+    body: CreateBalanceRecharge;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/recharges';
+};
+
+export type CreateBalanceRechargeErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+};
+
+export type CreateBalanceRechargeError = CreateBalanceRechargeErrors[keyof CreateBalanceRechargeErrors];
+
+export type CreateBalanceRechargeResponses = {
+    /**
+     * Recovered funding checkout
+     */
+    200: CheckoutSession;
+    /**
+     * New funding checkout
+     */
+    201: CheckoutSession;
+};
+
+export type CreateBalanceRechargeResponse = CreateBalanceRechargeResponses[keyof CreateBalanceRechargeResponses];
 
 export type CreateCheckoutSessionData = {
     body: CreateCheckout;

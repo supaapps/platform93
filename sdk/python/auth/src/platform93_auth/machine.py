@@ -220,6 +220,9 @@ class BillingOrderLine(_OrderItem):
 
 
 class BillingOrderAttempt(TypedDict):
+    strategy: NotRequired[Literal["direct", "prepaid", "postpaid"]]
+    previous_id: NotRequired[str]
+    denial_code: NotRequired[str]
     id: str
     status: str
     payment_ids: list[str]
@@ -234,16 +237,18 @@ class _OrderTerms(TypedDict):
 
 
 class BillingOrderCreate(_OrderTerms):
+    strategy: NotRequired[Literal["direct", "prepaid", "postpaid"]]
     merchant_id: str
     lines: list[BillingOrderItem]
 
 
 class BillingOrder(_OrderTerms):
+    purpose: NotRequired[Literal["purchase", "recharge"]]
     id: str
     snapshot_id: str
     merchant_id: NotRequired[str]
     created_at: str
-    strategy: Literal["direct"]
+    strategy: Literal["direct", "prepaid", "postpaid"]
     status: Literal["open", "completed"]
     settlement_status: Literal["pending", "settled"]
     fulfillment_status: Literal["pending", "fulfilled"]

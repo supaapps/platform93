@@ -45,7 +45,15 @@ type PrepaidAccount struct {
 func (a PrepaidAccount) LedgerPartition() (Partition, error) {
 	p := a.Partition
 	if p.ApplicationID == uuid.Nil || p.MerchantID == uuid.Nil || p.SubjectID == uuid.Nil ||
-		(p.SubjectType != "user" && p.SubjectType != "workspace") || a.Precision < 0 {
+		(p.SubjectType != "user" && p.SubjectType != "workspace") {
+		return Partition{}, ErrInvalid
+	}
+	return a.denominatedPartition()
+}
+
+func (a PrepaidAccount) denominatedPartition() (Partition, error) {
+	p := a.Partition
+	if a.Precision < 0 {
 		return Partition{}, ErrInvalid
 	}
 	switch a.Denomination {
@@ -67,7 +75,24 @@ func (a PrepaidAccount) LedgerPartition() (Partition, error) {
 
 // Atoms parses a positive quantity without rounding, exponent syntax or floats.
 func (a PrepaidAccount) Atoms(amount string) (int64, error) {
-	if _, err := a.LedgerPartition(); err != nil || len(amount) > 40 || !decimalAmount.MatchString(amount) {
+	if _, err := a.LedgerPartition(); err != nil {
+		return 0, err
+	}
+	return a.quantityAtoms(amount)
+}
+
+// ValidateQuantity checks a catalog quantity before a buyer is known.
+func ValidateQuantity(denomination Denomination, unit string, precision int, amount string) error {
+	a := PrepaidAccount{Partition: Partition{Unit: unit}, Denomination: denomination, Precision: precision}
+	if _, err := a.denominatedPartition(); err != nil {
+		return err
+	}
+	_, err := a.quantityAtoms(amount)
+	return err
+}
+
+func (a PrepaidAccount) quantityAtoms(amount string) (int64, error) {
+	if len(amount) > 40 || !decimalAmount.MatchString(amount) {
 		return 0, ErrInvalid
 	}
 	whole, fraction, _ := strings.Cut(amount, ".")

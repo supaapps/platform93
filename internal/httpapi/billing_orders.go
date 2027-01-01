@@ -15,9 +15,35 @@ import (
 	"github.com/supaapps/platform93/internal/billingsnapshot"
 	"github.com/supaapps/platform93/internal/generated"
 	"github.com/supaapps/platform93/internal/kernel"
+	"github.com/supaapps/platform93/internal/ledger"
+	"github.com/supaapps/platform93/internal/postpaid"
 )
 
 var orderCurrency = regexp.MustCompile("^[A-Z]{3}$")
+
+func (s *Server) orderRouter() billingorder.Router {
+	return billingorder.Router{Book: ledger.Service{App: s.app}}
+}
+
+func paymentDenied(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case errors.Is(err, billingorder.ErrReview):
+		customerReviewRequired(w, r)
+	case errors.Is(err, billingorder.ErrChoice):
+		kernel.WriteProblem(w, r, 403, "payment_strategy_forbidden", "This payment strategy is not selectable.")
+	case errors.Is(err, ledger.ErrCapacity):
+		kernel.WriteProblem(w, r, 409, "insufficient_balance", "Prepaid funds must cover the entire order. Recharge separately.")
+	case errors.Is(err, postpaid.ErrLimit):
+		kernel.WriteProblem(w, r, 409, "credit_limit_exceeded", "The order exceeds the remaining credit limit.")
+	case errors.Is(err, postpaid.ErrApproval):
+		kernel.WriteProblem(w, r, 403, "postpaid_approval_required", "An active business approval is required.")
+	case errors.Is(err, billingorder.ErrUnavailable), errors.Is(err, ledger.ErrPrepaidAccount), errors.Is(err, postpaid.ErrEligibility), errors.Is(err, postpaid.ErrCurrency):
+		kernel.WriteProblem(w, r, 409, "order_routing_required", "This payment route is unavailable for the order.")
+	default:
+		return false
+	}
+	return true
+}
 
 func orderTerms(app string, in generated.BillingOrderCreate) (billingsnapshot.Obligation, error) {
 	o := billingsnapshot.Obligation{ApplicationID: app, SubjectType: string(in.SubjectType), SubjectID: in.SubjectId.String(), SourceType: "order",
@@ -71,12 +97,20 @@ func (s *Server) createBillingOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	app := chi.URLParam(r, "application_id")
 	terms, err := orderTerms(app, input)
+	var requested ledger.Strategy
+	if input.Strategy != nil {
+		requested = ledger.Strategy(*input.Strategy)
+		if requested == "" {
+			err = billingsnapshot.ErrInvalid
+		}
+	}
 	var body json.RawMessage
 	if err == nil {
 		raw, _ := json.Marshal(input)
 		err = pgx.BeginFunc(r.Context(), s.app.DB, func(tx pgx.Tx) error {
 			order, err := billingorder.Create(r.Context(), tx, billingorder.Command{Terms: terms, MerchantID: input.MerchantId.String(), Key: checkoutRequestKey(r),
-				Hash: kernel.RequestHash(r, raw), Policy: json.RawMessage(`{"strategy":"direct","source":"backend"}`)})
+				Router: s.orderRouter(), Requested: requested,
+				Hash: kernel.RequestHash(r, raw), Policy: json.RawMessage(`{"source":"backend"}`)})
 			if err != nil {
 				return err
 			}
@@ -84,6 +118,8 @@ func (s *Server) createBillingOrder(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	switch {
+	case paymentDenied(w, r, err):
+		return
 	case errors.Is(err, billingorder.ErrConflict):
 		kernel.WriteProblem(w, r, 409, "order_conflict", "The key is already associated with a different order.")
 	case errors.Is(err, billingsnapshot.ErrInvalid), errors.Is(err, pgx.ErrNoRows):
@@ -99,18 +135,22 @@ func (s *Server) createBillingOrder(w http.ResponseWriter, r *http.Request) {
 // idempotency material, or the provider's raw request/response.
 const orderSelect = `SELECT jsonb_strip_nulls(jsonb_build_object(
  'id',o.id,'created_at',o.created_at,'snapshot_id',o.snapshot_id,'merchant_id',s.seller->>'merchant_id',
- 'subject_type',s.subject_type,'subject_id',s.subject_id,'strategy',o.strategy,
+ 'subject_type',s.subject_type,'subject_id',s.subject_id,'strategy',coalesce(route.strategy,o.strategy),'purpose',o.purpose,
  'currency',s.currency,'total_minor',s.total_minor,'lines',s.lines,'external_reference',s.external_reference,
  'status',CASE WHEN o.settled_attempt_id IS NOT NULL AND o.fulfillment_source_id IS NOT NULL THEN 'completed' ELSE 'open' END,
- 'settlement_status',CASE WHEN o.settled_attempt_id IS NULL THEN 'pending' ELSE 'settled' END,
+ 'settlement_status',CASE WHEN o.settled_attempt_id IS NOT NULL OR route.status='charged' THEN 'settled' ELSE 'pending' END,
  'fulfillment_status',CASE WHEN o.fulfillment_source_id IS NULL THEN 'pending' ELSE 'fulfilled' END,
- 'settled_attempt_id',o.settled_attempt_id,'fulfillment_source_id',o.fulfillment_source_id,
- 'attempts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'status',a.status,
+ 'settled_attempt_id',coalesce(o.settled_attempt_id,CASE WHEN route.status='charged' THEN route.id END),'fulfillment_source_id',o.fulfillment_source_id,
+ 'attempts',coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'status',a.status,'strategy','direct',
  'payment_ids',ARRAY(SELECT p.id FROM payments p WHERE p.application_id=a.application_id
  AND p.provider_connection_id=a.provider_connection_id AND (p.checkout_session_id=a.id OR
  (p.checkout_session_id IS NULL AND a.id=o.settled_attempt_id AND p.provider_payment_id=o.provider_intent_id)) ORDER BY p.id))
- ORDER BY a.id) FROM checkout_sessions a WHERE a.application_id=o.application_id AND a.order_id=o.id),'[]')))
+ ORDER BY a.id) FROM checkout_sessions a WHERE a.application_id=o.application_id AND a.order_id=o.id),
+ (SELECT jsonb_agg(jsonb_build_object('id',a.id,'strategy',a.strategy,'status',a.status,'previous_id',a.previous_id,'denial_code',a.denial_code,'payment_ids','[]'::jsonb)
+ ORDER BY a.created_at,a.id) FROM billing_route_attempts a WHERE a.application_id=o.application_id AND a.order_id=o.id),'[]')))
  FROM billing_orders o JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
+ LEFT JOIN billing_route_attempts route ON route.application_id=o.application_id AND route.order_id=o.id
+ AND NOT EXISTS(SELECT FROM billing_route_attempts n WHERE n.application_id=o.application_id AND n.order_id=o.id AND n.previous_id=route.id)
  WHERE o.application_id=$1`
 
 func (s *Server) readBillingOrders(w http.ResponseWriter, r *http.Request) {
