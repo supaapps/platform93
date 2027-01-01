@@ -5,6 +5,7 @@ import type { generated, Platform93Client } from "@supaapps/platform93-sdk";
 import { SelectControl } from "./ui/select";
 import { Toggle } from "./ui/toggle";
 import { PostpaidPolicyEditor } from "./postpaid-policy";
+import { CreditHistory } from "./credit-history";
 
 type Customer = generated.BillingCustomer;
 type Update = generated.BillingCustomerUpdate;
@@ -54,7 +55,7 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {customer ? <CustomerEditor key={base + customerPath(customer)} customer={customer} busy={busy}
-      api={api} policyPath={base + customerPath(customer) + "/postpaid"}
+      api={api} customerURL={base + customerPath(customer)}
       onPolicy={body => void save(customerPath(customer) + "/postpaid", body)}
       onSave={body => void save(customerPath(customer), body)}
       onClose={() => { setCustomer(undefined); setError(""); refresh(v => v + 1); }} /> : <>
@@ -101,12 +102,13 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
   </section>;
 }
 
-function CustomerEditor({ customer: c, onSave, onClose, busy, api, policyPath, onPolicy }: {
-  api: Platform93Client; policyPath: string; onPolicy: (body: generated.PostpaidPolicyUpdate) => void;
+function CustomerEditor({ customer: c, onSave, onClose, busy, api, customerURL, onPolicy }: {
+  api: Platform93Client; customerURL: string; onPolicy: (body: generated.PostpaidPolicyUpdate) => void;
   customer: Customer; onSave: (body: Update) => void; onClose: () => void; busy: boolean;
 }) {
   const [kind, setKind] = useState(c.customer_type || "individual");
   const [strategy, setStrategy] = useState(c.default_strategy);
+  const policyPath = customerURL + "/postpaid";
   const [approval, setApproval] = useState<generated.PostpaidPolicy>();
   const [approvalError, setApprovalError] = useState("");
   const eligible = c.customer_type === "business" && !!c.merchant_id;
@@ -151,6 +153,7 @@ function CustomerEditor({ customer: c, onSave, onClose, busy, api, policyPath, o
     <button disabled={busy} onClick={onClose}>Back to customers</button>
     <h3>{c.name || c.email || c.subject_id}</h3>
     <p>{c.subject_type} · {c.subject_id} · Tax ID: {c.masked_tax_id || "Not recorded"}</p>
+    <CreditHistory api={api} path={customerURL + "/credits"} />
     <form className="detail-form" name="contact" onSubmit={submit}>
       <strong>Billing contact</strong>
       <label><span>Customer type</span><SelectControl label="Customer type" value={kind} onValueChange={setKind}>

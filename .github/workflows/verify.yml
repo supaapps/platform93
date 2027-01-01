@@ -146,6 +146,7 @@ jobs:
       - run: python -m pip check
       - run: PYTHONPATH=sdk/python/auth/src python sdk/python/auth/tests/conformance.py
       - run: PYTHONPATH=sdk/python/auth/src python -m unittest discover -s sdk/python/auth/tests -p 'test_resources.py'
+      - run: PYTHONPATH=sdk/python/auth/src python -m unittest discover -s sdk/python/auth/tests -p 'test_credits.py'
       - run: PYTHONPATH=sdk/python/auth/src python -m unittest discover -s sdk/python/auth/tests -p 'test_administration.py'
       - run: PYTHONPATH=sdk/python/webhooks/src python sdk/python/webhooks/tests/conformance.py
 

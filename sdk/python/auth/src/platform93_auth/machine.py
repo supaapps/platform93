@@ -314,6 +314,60 @@ class StepReceipt(TypedDict):
     auth_time: int
     factor: StepFactor
 
+class CreditService(TypedDict):
+    merchant_id: str
+    subject_type: Literal["user", "workspace"]
+    subject_id: str
+    unit: str
+    precision: int
+
+
+class CreditOperation(TypedDict):
+    reason: str
+    external_reference: str
+    order_id: NotRequired[str]
+    service: NotRequired[CreditService]
+    amount: NotRequired[str]
+    hold_id: NotRequired[str]
+    ttl_seconds: NotRequired[int]
+
+
+class CreditReceipt(TypedDict):
+    status: Literal["held", "released", "captured", "consumed"]
+    unit: str
+    precision: int
+    reserved: str
+    consumed: str
+    released: str
+    hold_id: NotRequired[str]
+    charge_id: NotRequired[str]
+    expires_at: NotRequired[str]
+
+
+class CreditTotals(TypedDict):
+    merchant_id: str
+    unit: str
+    precision: int
+    available: str
+    reserved: str
+    consumed: str
+
+
+class CreditEntry(TypedDict):
+    id: str
+    created_at: str
+    unit: str
+    kind: str
+    amount: str
+    hold_status: NotRequired[str]
+    expires_at: NotRequired[str]
+
+
+class CreditHistory(TypedDict):
+    totals: list[CreditTotals]
+    items: list[CreditEntry]
+    next_cursor: NotRequired[str]
+
 
 class CustomEventInput(TypedDict):
     type: str
@@ -495,6 +549,24 @@ class MachineClient:
         """Reuse the same attempt_id for retries and to close a reservation."""
         path = f"/billing/orders/{quote(order_id, safe='')}/postpaid"
         return cast(PostpaidReceipt, self._request("POST", path, dict(operation)))
+
+    def consume_credits(self, operation: CreditOperation, idempotency_key: str) -> CreditReceipt:
+        return cast(CreditReceipt, self._request("POST", "/billing/credits/consume", dict(operation), idempotency_key))
+
+    def reserve_credits(self, operation: CreditOperation, idempotency_key: str) -> CreditReceipt:
+        return cast(CreditReceipt, self._request("POST", "/billing/credits/reserve", dict(operation), idempotency_key))
+
+    def capture_credits(self, operation: CreditOperation, idempotency_key: str) -> CreditReceipt:
+        return cast(CreditReceipt, self._request("POST", "/billing/credits/capture", dict(operation), idempotency_key))
+
+    def release_credits(self, operation: CreditOperation, idempotency_key: str) -> CreditReceipt:
+        return cast(CreditReceipt, self._request("POST", "/billing/credits/release", dict(operation), idempotency_key))
+
+    def get_credit_history(self, subject_type: Literal["user", "workspace"], subject_id: str, cursor: str | None = None) -> CreditHistory:
+        path = f"/subjects/{self._subject(subject_type, subject_id)}/billing/credits"
+        if cursor:
+            path += "?cursor=" + quote(cursor, safe="")
+        return cast(CreditHistory, self._request("GET", path))
 
     def cancel_workspace_billing(self, workspace_id: str, idempotency_key: str, *, at_period_end: bool = True) -> None:
         self._request("POST", f"/subjects/{self._subject('workspace', workspace_id)}/billing/cancel", {"at_period_end": at_period_end}, idempotency_key)
