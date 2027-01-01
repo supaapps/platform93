@@ -443,7 +443,7 @@ UNION ALL SELECT application_id,8 FROM checkout_sessions WHERE provider_connecti
 func (s *Server) ensureStripeCustomer(ctx context.Context, applicationID, providerConnectionID, subjectType, subjectID, secret, apiVersion string) (string, error) {
 	var providerCustomerID *string
 	err := s.app.DB.QueryRow(ctx, `SELECT provider_customer_id FROM billing_customers
-WHERE provider_connection_id=$1 AND subject_type=$2 AND subject_id=$3`, providerConnectionID, subjectType, subjectID).Scan(&providerCustomerID)
+WHERE provider_connection_id=$1 AND subject_type=$2 AND subject_id=$3 AND application_id=$4`, providerConnectionID, subjectType, subjectID, applicationID).Scan(&providerCustomerID)
 	if err == nil && providerCustomerID != nil && *providerCustomerID != "" {
 		return *providerCustomerID, nil
 	}
@@ -457,7 +457,7 @@ WHERE provider_connection_id=$1 AND subject_type=$2 AND subject_id=$3`, provider
 	}
 	var email, name string
 	var taxID *string
-	if err = s.app.DB.QueryRow(ctx, `SELECT name,COALESCE(email,''),tax_id FROM billing_profiles WHERE id=$1`, profileID).Scan(&name, &email, &taxID); err != nil {
+	if err = s.app.DB.QueryRow(ctx, `SELECT COALESCE(legal_name,name),COALESCE(billing_email,email,''),tax_id FROM billing_profiles WHERE id=$1`, profileID).Scan(&name, &email, &taxID); err != nil {
 		return "", err
 	}
 	var addressSnapshot []byte
