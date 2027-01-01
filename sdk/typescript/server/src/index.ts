@@ -236,6 +236,22 @@ export class Platform93MachineClient {
   createCustomCheckout(input: generated.CustomCheckoutCreate, idempotencyKey: string) {
     return this.request<generated.CustomCheckout>("POST", "/billing/custom-checkouts", input, idempotencyKey);
   }
+  listPayments(filters: NonNullable<generated.ServiceListPaymentAuthorizationsData["query"]> = {}) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined) query.set(key, String(value));
+    }
+    return this.request<generated.PaymentAuthorizationList>("GET", "/billing/payments" + (query.size ? "?" + query : ""));
+  }
+  getPayment(id: string) {
+    return this.request<generated.PaymentAuthorization>("GET", `/billing/payments/${encodeURIComponent(id)}`);
+  }
+  capturePayment(id: string, input: generated.CapturePaymentRequest, idempotencyKey: string) {
+    return this.request<generated.PaymentDecisionResult>("POST", `/billing/payments/${encodeURIComponent(id)}/capture`, input, idempotencyKey);
+  }
+  releasePayment(id: string, input: generated.ReleasePaymentRequest, idempotencyKey: string) {
+    return this.request<generated.PaymentDecisionResult>("POST", `/billing/payments/${encodeURIComponent(id)}/release`, input, idempotencyKey);
+  }
   createBillingOrder(input: generated.BillingOrderCreate, idempotencyKey: string) {
     return this.request<generated.BillingOrder>("POST", "/billing/orders", input, idempotencyKey);
   }

@@ -4612,11 +4612,17 @@ paths:
   /v1/applications/{application_id}/billing/payments:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
+      - {name: q, in: query, description: Payment or subject UUID or partial external reference, schema: {type: string, maxLength: 256}}
+      - {name: subject_type, in: query, schema: {type: string, enum: [user, workspace]}}
+      - {name: subject_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+      - {name: external_reference, in: query, description: Exact external reference, schema: {type: string, maxLength: 255}}
+      - {name: status, in: query, description: Provider status or authorization status, schema: {type: string, maxLength: 64}}
       - {name: before, in: query, description: Last UUID from the previous page, schema: {$ref: '#/components/schemas/UUID'}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
     get:
       operationId: serviceListPaymentAuthorizations
       tags: [Billing]
-      summary: List up to 50 manual card authorizations by descending ID
+      summary: Search manual card authorizations by descending ID (50 by default)
       description: Requires a machine with billing/read.
       responses:
         '200':
@@ -7190,6 +7196,13 @@ paths:
   /v1/control/applications/{application_id}/billing/payments:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
+      - {name: q, in: query, description: Payment or subject UUID or partial external reference, schema: {type: string, maxLength: 256}}
+      - {name: subject_type, in: query, schema: {type: string, enum: [user, workspace]}}
+      - {name: subject_id, in: query, schema: {$ref: '#/components/schemas/UUID'}}
+      - {name: external_reference, in: query, description: Exact external reference, schema: {type: string, maxLength: 255}}
+      - {name: status, in: query, description: Provider status or authorization status, schema: {type: string, maxLength: 64}}
+      - {name: before, in: query, description: Last UUID from the previous page, schema: {$ref: '#/components/schemas/UUID'}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
     get:
       operationId: listPayments
       tags:
@@ -15351,12 +15364,21 @@ components:
       additionalProperties: false
       required: [items]
       properties:
+        next_cursor: {type: [string, 'null'], format: uuid}
         items: {type: array, items: {$ref: '#/components/schemas/PaymentAuthorization'}}
     PaymentAuthorization:
       type: object
       additionalProperties: false
       required: [id, subject_type, subject_id, currency, status, authorized_minor, capturable_minor, captured_minor, released_minor]
       properties:
+        authorization_status: {type: string, enum: [authorized, captured, released, expired]}
+        expiry_action: {type: string, enum: [capture, release, review], description: Effective scheduled action. Review means no automatic collection.}
+        price_id: {type: [string, 'null'], format: uuid}
+        product_name: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        fulfillment_mode: {type: string, enum: [entitlement, payment_only, credit_balance]}
+        fulfillment_eligible: {type: boolean}
+        allow_partial_capture: {type: boolean}
         id: {$ref: '#/components/schemas/UUID'}
         subject_type: {type: string, enum: [user, workspace]}
         subject_id: {$ref: '#/components/schemas/UUID'}
@@ -15372,6 +15394,18 @@ components:
         operation_id: {type: [string, 'null'], format: uuid}
         fulfillEntitlement: {type: [boolean, 'null']}
         completed_at: {type: [string, 'null'], format: date-time}
+    PaymentAuditEntry:
+      type: object
+      additionalProperties: false
+      required: [at, event]
+      properties:
+        at: {type: string, format: date-time}
+        event: {type: string}
+        actor_type: {type: string}
+        actor_id: {$ref: '#/components/schemas/UUID'}
+        reason: {type: string}
+        amount_minor: {type: integer, format: int64}
+        fulfillEntitlement: {type: boolean}
     Payment:
       type: object
       required:
@@ -15397,13 +15431,40 @@ components:
           format: uuid
         provider_payment_id:
           type: string
+        application_id: {$ref: '#/components/schemas/UUID'}
+        provider_id: {$ref: '#/components/schemas/UUID'}
+        provider_connection_id: {$ref: '#/components/schemas/UUID'}
+        provider_customer_id: {type: string}
+        provider_invoice_id: {type: string}
+        billing_customer_id: {$ref: '#/components/schemas/UUID'}
+        checkout_session_id: {type: [string, 'null'], format: uuid}
+        amount_received_minor: {type: integer, format: int64}
+        payment_method_type: {type: [string, 'null']}
+        failure_code: {type: [string, 'null']}
+        failure_message: {type: [string, 'null']}
+        updated_at: {type: string, format: date-time}
+        authorization_observed_at: {type: string, format: date-time}
         authorization_snapshot_id:
           $ref: '#/components/schemas/UUID'
+        authorization_status: {type: string, enum: [authorized, captured, released, expired]}
+        expiry_action: {type: string, enum: [capture, release, review], description: Effective scheduled action. Review means no automatic collection.}
+        price_id: {type: [string, 'null'], format: uuid}
+        product_name: {type: [string, 'null']}
+        released_minor: {type: integer, format: int64}
+        customer_name: {type: [string, 'null']}
+        stripe_url: {type: [string, 'null'], format: uri}
+        can_capture: {type: boolean}
+        can_capture_and_fulfill: {type: boolean}
+        can_release: {type: boolean}
+        audit_history: {type: array, items: {$ref: '#/components/schemas/PaymentAuditEntry'}}
+        operation_id: {type: [string, 'null'], format: uuid}
+        action: {type: [string, 'null']}
+        completed_at: {type: [string, 'null'], format: date-time}
         fulfillment_mode: {type: string, enum: [entitlement, payment_only, credit_balance]}
         fulfillment_eligible: {type: boolean}
         allow_partial_capture: {type: boolean}
-        fulfillEntitlement: {type: boolean}
-        decision_action: {type: string, enum: [capture, release]}
+        fulfillEntitlement: {type: [boolean, 'null']}
+        decision_action: {type: [string, 'null'], enum: [capture, release, null]}
         authorized_minor:
           type: integer
           format: int64

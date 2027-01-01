@@ -22,6 +22,34 @@ test("custom checkout sends an approved order, not a catalog checkout", async ()
   assert.equal((await client.createCustomCheckout(input, "custom-order")).order_id, "order");
 });
 
+test("card payments search, read and send final decisions with stable keys", async () => {
+  const calls = [];
+  const fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname === "/oidc/token") return Response.json({ access_token: "mock", expires_in: 300 });
+    const base = "/v1/applications/app/billing/payments";
+    assert.equal(init.headers.Authorization, "Bearer mock");
+    if (url.pathname === base) {
+      assert.equal(url.searchParams.get("external_reference"), "A&B");
+      assert.equal(url.searchParams.get("limit"), "2");
+      return Response.json({ items: [], next_cursor: null });
+    }
+    if (url.pathname === base + "/hold") return Response.json({ id: "hold", price_id: null });
+    calls.push([init.method, url.pathname.slice(base.length), JSON.parse(init.body), init.headers["Idempotency-Key"]]);
+    return Response.json({ status: "succeeded" });
+  };
+  const client = new Platform93MachineClient({ baseUrl: "https://platform93.example", applicationId: "app", clientId: "client", clientSecret: "fixture", fetch });
+  assert.deepEqual((await client.listPayments({ external_reference: "A&B", limit: 2 })).items, []);
+  assert.equal((await client.getPayment("hold")).price_id, null);
+  const capture = { reason: "Delivered", amount_minor: 7500, fulfillEntitlement: true };
+  await client.capturePayment("hold", capture, "capture-key");
+  await client.releasePayment("other", { reason: "Canceled" }, "release-key");
+  assert.deepEqual(calls, [
+    ["POST", "/hold/capture", capture, "capture-key"],
+    ["POST", "/other/release", { reason: "Canceled" }, "release-key"],
+  ]);
+});
+
 test("machine orders preserve approved amounts, keys and pagination", async () => {
   const input = {
     merchant_id: "seller", subject_type: "user", subject_id: "user",

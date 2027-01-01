@@ -15,6 +15,68 @@ from .resource_models import ResourceAccessCheckRequest, ResourceAccessCheckResp
 JsonValue = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 
 
+class PaymentSearch(TypedDict, total=False):
+    q: str
+    subject_type: Literal["user", "workspace"]
+    subject_id: str
+    external_reference: str
+    status: str
+    before: str
+    limit: int
+
+
+class PaymentAuthorization(TypedDict):
+    id: str
+    subject_type: Literal["user", "workspace"]
+    subject_id: str
+    status: str
+    authorization_status: str
+    currency: str
+    authorized_minor: int
+    capturable_minor: int
+    captured_minor: int
+    released_minor: int
+    created_at: str
+    capture_before: str | None
+    expiry_action: Literal["capture", "release", "review"]
+    external_reference: str | None
+    price_id: str | None
+    product_name: str | None
+    fulfillment_mode: str
+    fulfillment_eligible: bool
+    allow_partial_capture: bool
+    operation_id: str | None
+    action: str | None
+    fulfillEntitlement: bool | None
+    completed_at: str | None
+
+
+class PaymentPage(TypedDict):
+    items: list[PaymentAuthorization]
+    next_cursor: str | None
+
+
+class ReleasePaymentRequest(TypedDict):
+    reason: str
+
+
+class CapturePaymentRequest(ReleasePaymentRequest):
+    amount_minor: NotRequired[int]
+    currency: NotRequired[str]
+    fulfillEntitlement: NotRequired[bool]
+
+
+class PaymentDecisionResult(TypedDict):
+    payment_id: str
+    operation_id: str
+    action: Literal["capture", "release"]
+    status: str
+    currency: str
+    captured_minor: int
+    released_minor: int
+    fulfillEntitlement: bool
+
+
 class NotificationInput(TypedDict):
     template_key: str
     user_id: NotRequired[str]
@@ -579,6 +641,19 @@ class MachineClient:
 
     def create_custom_checkout(self, request: CustomCheckoutCreate, idempotency_key: str) -> CustomCheckout:
         return cast(CustomCheckout, self._request("POST", "/billing/custom-checkouts", dict(request), idempotency_key))
+
+    def list_payments(self, filters: PaymentSearch | None = None) -> PaymentPage:
+        query = "?" + urlencode(filters) if filters else ""
+        return cast(PaymentPage, self._request("GET", "/billing/payments" + query))
+
+    def get_payment(self, payment_id: str) -> PaymentAuthorization:
+        return cast(PaymentAuthorization, self._request("GET", f"/billing/payments/{quote(payment_id, safe='')}"))
+
+    def capture_payment(self, payment_id: str, request: CapturePaymentRequest, idempotency_key: str) -> PaymentDecisionResult:
+        return cast(PaymentDecisionResult, self._request("POST", f"/billing/payments/{quote(payment_id, safe='')}/capture", dict(request), idempotency_key))
+
+    def release_payment(self, payment_id: str, request: ReleasePaymentRequest, idempotency_key: str) -> PaymentDecisionResult:
+        return cast(PaymentDecisionResult, self._request("POST", f"/billing/payments/{quote(payment_id, safe='')}/release", dict(request), idempotency_key))
 
     def get_billing(self, subject_type: str, subject_id: str) -> BillingSummary:
         return cast(BillingSummary, self._request("GET", f"/subjects/{self._subject(subject_type, subject_id)}/billing"))

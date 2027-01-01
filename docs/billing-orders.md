@@ -187,7 +187,13 @@ against disposable PostgreSQL. These tests substitute the provider transport.
 
 After migration 00038, reapply runtime grants. Machines with `billing:read`
 can list manual authorizations at `GET /v1/applications/{application_id}/billing/payments`
-(50 per page; pass the last ID as `before`) or append `/{payment_id}` to read one.
+(default 50, `limit` 1-100; pass `next_cursor` as `before`) or append `/{payment_id}` to read one.
+Filter by `subject_type` and `subject_id`, exact `external_reference`, or
+`status` (provider status or `authorized`, `captured`, `released`, `expired`).
+`q` matches a payment or subject ID, or part of the external reference.
+The admin search also matches billing profile names. A missing catalog
+reference does not prevent inspection. Read `expiry_action` from the hold:
+`review` means no automatic collection. Never infer the deadline from creation time.
 Use only Platform93 UUIDs. Append `/{payment_id}/capture` or
 `/{payment_id}/release` to the collection and POST JSON with a nonblank reason
 and an `Idempotency-Key` (8 to 255 characters). For example:
@@ -210,9 +216,9 @@ Neither wildcards nor `billing:write` suffice. Application users cannot
 operate holds. Platform administrators use the equivalent
 `/v1/control/applications/...` routes within ten minutes of authentication.
 Opting into fulfillment additionally requires `billing:payments:fulfill` or
-owner authority and one eligible one-time catalog line. In Billing > Payments,
-review the final amount and explicitly select **Grant full entitlement on
-success**. Both full and partial captures default to collection only.
+owner authority and one eligible one-time catalog line. In Commerce > Billing >
+Payments, review the final amount and select **Capture payment** or
+**Capture payment and grant entitlement**. Both full and partial captures default to collection only.
 The decision may precede the Checkout completion receipt. Granting waits
 for both that receipt and a matching confirmed capture, in either order.
 The grant covers all frozen benefits once, never a fraction. A hold, release,
@@ -231,6 +237,52 @@ Signed receipts and synchronous results share the same confirmation check.
 Settlement consumers should use the payment and operation IDs, not issue a
 second mutation. Release is not a refund, order cancellation or access
 revocation. Downgrade refuses to discard recorded decisions.
+
+### Server SDKs
+
+Use the authenticated application machine client. For example, with TypeScript:
+
+```ts
+const page = await client.listPayments({ external_reference: reference, status: "authorized" });
+const hold = await client.getPayment(paymentId);
+// Only after checking the subject, amount, expiry and policy and approving collection:
+await client.capturePayment(hold.id, { amount_minor: 7500, currency: "EUR", reason: "Shipped" }, captureKey);
+// Alternative for a DIFFERENT authorized payment:
+await client.releasePayment(otherPaymentId, { reason: "Canceled before shipment" }, releaseKey);
+```
+
+PHP uses the same method names with associative arrays. Python uses
+`list_payments`, `get_payment`, `capture_payment` and `release_payment` with
+typed dictionaries. Go uses `ListPayments(ctx, client.PaymentSearch{...})`,
+`GetPayment(ctx, id)`, `CapturePayment(ctx, id, client.CapturePaymentRequest{...}, key)`
+and `ReleasePayment(ctx, id, client.ReleasePaymentRequest{...}, key)`.
+Use a distinct durable key per decision. Never use a search result alone to authorize collection.
+
+### Opt-in Stripe sandbox acceptance
+
+Run only with explicit administrator approval, using a disposable application, isolated
+worker, synthetic customer and [Stripe testing](https://docs.stripe.com/testing)
+credentials and cards. Stop if the Dashboard, Checkout or webhook destination
+is live. Configure signed test webhooks and the reconciliation worker below.
+Use a one-time EUR 100.00 catalog card price with manual capture, partial
+capture enabled and release on expiry. Use a fresh Checkout and unique
+external reference for each case. After authorization, check the Dashboard
+link, customer history and SDK detail for 10000 authorized and capturable,
+zero captured and released, and the [provider cutoff](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method)
+on the latest charge. Expect no revenue or access yet.
+
+1. Capture 7500 with a reason via the SDK. Replay the identical request with the same key. Verify one capture, 2500 released, zero capturable and no second collection with a new key.
+2. Capture the full 10000 in admin. Confirm the amount and effect. Verify 10000 collected once and zero released. On a separate eligible entitlement purchase, repeat with owner approval for a full grant; payment-only products must have no grant action.
+3. Release an authorized payment with a reason. Verify cancellation of the PaymentIntent, 10000 released, no capture, posting or grant. Expiring an uncompleted Checkout is not this test.
+4. For natural expiry, isolate this case and pause only its disposable reconciliation worker before scheduled release. Wait for actual provider expiry and confirmed cancellation. Resume reconciliation. Expect expired status, 10000 released and no sale. Do not edit timestamps or treat elapsed time as confirmation.
+
+For each case, compare the payment and customer views, administrator audit,
+provider balance and ledger after reconciliation. Redeliver the signed test
+event and allow another worker pass. Check one authorization and one matching
+terminal event per payment, no duplicate sale or grant, and no administrator
+reason, customer data, provider IDs or secrets in lifecycle payloads.
+Check that an observer cannot mutate, and that collection permission alone
+cannot grant. Keep only redacted results. Release any remaining test holds.
 
 ### Reconcile manual cards
 

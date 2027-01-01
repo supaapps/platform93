@@ -1697,10 +1697,22 @@ export type PaymentDecisionResult = {
 };
 
 export type PaymentAuthorizationList = {
+    next_cursor?: string | null;
     items: Array<PaymentAuthorization>;
 };
 
 export type PaymentAuthorization = {
+    authorization_status?: 'authorized' | 'captured' | 'released' | 'expired';
+    /**
+     * Effective scheduled action. Review means no automatic collection.
+     */
+    expiry_action?: 'capture' | 'release' | 'review';
+    price_id?: string | null;
+    product_name?: string | null;
+    created_at?: string;
+    fulfillment_mode?: 'entitlement' | 'payment_only' | 'credit_balance';
+    fulfillment_eligible?: boolean;
+    allow_partial_capture?: boolean;
     id: Uuid;
     subject_type: 'user' | 'workspace';
     subject_id: Uuid;
@@ -1718,18 +1730,58 @@ export type PaymentAuthorization = {
     completed_at?: string | null;
 };
 
+export type PaymentAuditEntry = {
+    at: string;
+    event: string;
+    actor_type?: string;
+    actor_id?: Uuid;
+    reason?: string;
+    amount_minor?: number;
+    fulfillEntitlement?: boolean;
+};
+
 export type Payment = {
     id: Uuid;
     subject_type: 'user' | 'workspace';
     subject_id: Uuid;
     invoice_id?: string | null;
     provider_payment_id?: string;
+    application_id?: Uuid;
+    provider_id?: Uuid;
+    provider_connection_id?: Uuid;
+    provider_customer_id?: string;
+    provider_invoice_id?: string;
+    billing_customer_id?: Uuid;
+    checkout_session_id?: string | null;
+    amount_received_minor?: number;
+    payment_method_type?: string | null;
+    failure_code?: string | null;
+    failure_message?: string | null;
+    updated_at?: string;
+    authorization_observed_at?: string;
     authorization_snapshot_id?: Uuid;
+    authorization_status?: 'authorized' | 'captured' | 'released' | 'expired';
+    /**
+     * Effective scheduled action. Review means no automatic collection.
+     */
+    expiry_action?: 'capture' | 'release' | 'review';
+    price_id?: string | null;
+    product_name?: string | null;
+    released_minor?: number;
+    customer_name?: string | null;
+    stripe_url?: string | null;
+    can_capture?: boolean;
+    can_capture_and_fulfill?: boolean;
+    can_release?: boolean;
+    audit_history?: Array<PaymentAuditEntry>;
+    operation_id?: string | null;
+    action?: string | null;
+    completed_at?: string | null;
     fulfillment_mode?: 'entitlement' | 'payment_only' | 'credit_balance';
     fulfillment_eligible?: boolean;
     allow_partial_capture?: boolean;
-    fulfillEntitlement?: boolean;
-    decision_action?: 'capture' | 'release';
+    fulfillEntitlement?: boolean | null;
+    decision_action?: 'capture' | 'release' | null;
     authorized_minor?: number;
     capturable_minor?: number;
     captured_minor?: number;
@@ -10559,9 +10611,24 @@ export type ServiceListPaymentAuthorizationsData = {
     };
     query?: {
         /**
+         * Payment or subject UUID or partial external reference
+         */
+        q?: string;
+        subject_type?: 'user' | 'workspace';
+        subject_id?: Uuid;
+        /**
+         * Exact external reference
+         */
+        external_reference?: string;
+        /**
+         * Provider status or authorization status
+         */
+        status?: string;
+        /**
          * Last UUID from the previous page
          */
         before?: Uuid;
+        limit?: number;
     };
     url: '/v1/applications/{application_id}/billing/payments';
 };
@@ -13645,7 +13712,27 @@ export type ListPaymentsData = {
     path: {
         application_id: Uuid;
     };
-    query?: never;
+    query?: {
+        /**
+         * Payment or subject UUID or partial external reference
+         */
+        q?: string;
+        subject_type?: 'user' | 'workspace';
+        subject_id?: Uuid;
+        /**
+         * Exact external reference
+         */
+        external_reference?: string;
+        /**
+         * Provider status or authorization status
+         */
+        status?: string;
+        /**
+         * Last UUID from the previous page
+         */
+        before?: Uuid;
+        limit?: number;
+    };
     url: '/v1/control/applications/{application_id}/billing/payments';
 };
 

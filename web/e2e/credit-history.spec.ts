@@ -28,6 +28,7 @@ test("admin reads customer credits by unit without mixing pages or subjects", as
     expect(r.request().method()).toBe("GET");
     if (url.pathname.endsWith("/payment-choices")) return r.fulfill({ json: { version: 0, allowlist: [] } });
     if (url.pathname.endsWith("/invoices")) return r.fulfill({ json: { items: [], next_cursor: null } });
+    if (url.pathname.endsWith("/payments")) return r.fulfill({ json: { items: [], next_cursor: null } });
     if (!url.pathname.endsWith("/credits")) return r.fulfill({ json: { items: [workspace, user] } });
     if (url.pathname === base + "/billing/customers/user/" + user.subject_id + "/credits") {
       return r.fulfill({ json: { totals: [], items: [] } });

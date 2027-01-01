@@ -7,6 +7,9 @@ namespace Supaapps\Platform93;
 use RuntimeException;
 
 /**
+ * @phpstan-type PaymentSearch array{q?:string,subject_type?:'user'|'workspace',subject_id?:string,external_reference?:string,status?:string,before?:string,limit?:int}
+ * @phpstan-type PaymentAuthorization array{id:string,subject_type:'user'|'workspace',subject_id:string,status:string,authorization_status:string,currency:string,authorized_minor:int,capturable_minor:int,captured_minor:int,released_minor:int,created_at:string,capture_before:?string,expiry_action:'capture'|'release'|'review',external_reference:?string,price_id:?string,product_name:?string,fulfillment_mode:string,fulfillment_eligible:bool,allow_partial_capture:bool,operation_id:?string,action:?string,fulfillEntitlement:?bool,completed_at:?string}
+ * @phpstan-type PaymentDecisionResult array{payment_id:string,operation_id:string,action:'capture'|'release',status:string,currency:string,captured_minor:int,released_minor:int,fulfillEntitlement:bool}
  * @phpstan-type NotificationInput array{template_key:string,user_id?:string,recipient?:string,locale?:string,variables?:array<string,mixed>,attachments?:list<array{filename:string,content_type:string,content_base64:string}>}
  * @phpstan-type QueuedNotification array{id:string,status:'queued'|'suppressed',requested_locale:string,resolved_locale:string,fallback_used:bool}
  * @phpstan-type InvitationInput array{email:string,workspace_id?:string,application_role_keys?:list<string>,workspace_role_keys?:list<string>,expires_in?:int,hosted_client_id?:string,hosted_redirect_uri?:string,onboarding_method?:string,send_email?:bool,reason?:string}
@@ -48,6 +51,40 @@ use RuntimeException;
  */
 final class MachineClient
 {
+    /**
+     * @param PaymentSearch $filters
+     * @return array{items:list<PaymentAuthorization>,next_cursor:?string}
+     */
+    public function listPayments(array $filters = []): array
+    {
+        $query = http_build_query($filters, '', '&', PHP_QUERY_RFC3986);
+        return $this->request('GET', '/billing/payments' . ($query === '' ? '' : '?' . $query));
+    }
+
+    /** @return PaymentAuthorization */
+    public function getPayment(string $id): array
+    {
+        return $this->request('GET', '/billing/payments/' . rawurlencode($id));
+    }
+
+    /**
+     * @param array{reason:string,amount_minor?:int,currency?:string,fulfillEntitlement?:bool} $input
+     * @return PaymentDecisionResult
+     */
+    public function capturePayment(string $id, array $input, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/payments/' . rawurlencode($id) . '/capture', $input, $idempotencyKey);
+    }
+
+    /**
+     * @param array{reason:string} $input
+     * @return PaymentDecisionResult
+     */
+    public function releasePayment(string $id, array $input, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/payments/' . rawurlencode($id) . '/release', $input, $idempotencyKey);
+    }
+
     public function administration(): ApplicationAdministrationClient { return new ApplicationAdministrationClient($this->baseUrl, $this->applicationId, fn(): string => $this->token(), $this->transport, $this->renewStaleToken(...)); }
     private ?string $accessToken = null;
     private int $expiresAt = 0;

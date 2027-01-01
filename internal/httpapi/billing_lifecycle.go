@@ -399,7 +399,7 @@ ORDER BY i.created_at DESC,i.id DESC`, chi.URLParam(r, "application_id"), filter
 	kernel.WriteJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})
 }
 
-func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) { s.writePayments(w, r, "") }
+func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) { s.readPayments(w, r, true) }
 func (s *Server) listMyPayments(w http.ResponseWriter, r *http.Request) {
 	s.writePayments(w, r, actor(r).ID)
 }
@@ -437,6 +437,10 @@ ORDER BY p.created_at DESC,p.id DESC`, chi.URLParam(r, "application_id"), filter
 				item := items[len(items)-1]
 				item["authorization_snapshot_id"] = *snapshot
 				item["authorized_minor"], item["capturable_minor"], item["captured_minor"] = authorized, capturable, captured
+				item["released_minor"] = int64(0)
+				if (status == "succeeded" || status == "canceled") && authorized != nil && captured != nil {
+					item["released_minor"] = *authorized - *captured
+				}
 				if deadline != nil {
 					item["capture_before"] = deadline
 				}

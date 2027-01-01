@@ -63,15 +63,18 @@ test("payment-only services hide entitlement controls", async ({ page }) => {
   await expect(page.locator('.ui-option[data-value="local"]')).toHaveCount(0);
 });
 
-for (const choice of ["service", "collection", "grant"] as const) {
+for (const choice of ["service", "custom", "collection", "grant", "admin"] as const) {
   test(`final card capture: ${choice}`, async ({ page }) => {
     await mockAdmin(page);
     const base = `**/v1/control/applications/${app.id}/billing/payments/${product.id}`;
+    const paymentOnly = choice === "service" || choice === "custom";
     await page.route(base, route => route.fulfill({ json: {
       id: product.id, status: "requires_capture", authorization_snapshot_id: product.id,
+      can_capture: true, can_capture_and_fulfill: choice !== "admin",
       authorized_minor: 100, capturable_minor: 100, currency: "EUR", allow_partial_capture: true,
-      capture_before: new Date(Date.now() + 3600000).toISOString(), fulfillment_eligible: choice !== "service",
-      fulfillment_mode: choice === "service" ? "payment_only" : "entitlement",
+      capture_before: new Date(Date.now() + 3600000).toISOString(), fulfillment_eligible: !paymentOnly,
+      price_id: choice === "custom" ? null : product.id, expiry_action: "release",
+      fulfillment_mode: paymentOnly ? "payment_only" : "entitlement",
     }}));
     const requests: unknown[] = [];
     await page.route(base + "/capture", route => {
@@ -80,16 +83,63 @@ for (const choice of ["service", "collection", "grant"] as const) {
       return route.fulfill({ json: { status: "succeeded" } });
     });
     await page.goto(`/?context=application&application_id=${app.id}&section=billing&resource=billing%2Fpayments&id=${product.id}`);
-    await page.getByLabel("Amount in minor units").fill("75");
-    const grant = page.getByText("Grant full entitlement on success", { exact: false });
-    await expect(grant).toHaveCount(choice === "service" ? 0 : 1);
-    if (choice === "grant") await grant.click();
+    const amount = choice === "admin" ? 100 : 75;
+    if (amount < 100) await page.getByLabel("Amount in minor units").fill(String(amount));
+    const grant = page.getByRole("button", { name: "Capture payment and grant entitlement" });
+    await expect(grant).toHaveCount(paymentOnly || choice === "admin" ? 0 : 1);
     await page.getByLabel("Reason", { exact: true }).fill("Delivered");
-    page.once("dialog", dialog => dialog.accept());
-    await page.getByRole("button", { name: "Review capture" }).click();
-    await expect.poll(() => requests).toEqual([{ amount_minor: 75, reason: "Delivered", fulfillEntitlement: choice === "grant" }]);
+    page.once("dialog", async dialog => {
+      expect(dialog.message()).toContain(`Capture ${amount} minor units of EUR and release ${100 - amount}?`);
+      expect(dialog.message()).toContain(choice === "grant" ? "Grant the full entitlement" : "No access");
+      await dialog.accept();
+    });
+    await (choice === "grant" ? grant : page.getByRole("button", { name: "Capture payment", exact: true })).click();
+    await expect.poll(() => requests).toEqual([{ amount_minor: amount, reason: "Delivered", fulfillEntitlement: choice === "grant" }]);
   });
 }
+
+test("payment history searches and shows a missing catalog reference without permitting capture", async ({ page }) => {
+  await mockAdmin(page);
+  const base = `**/v1/control/applications/${app.id}/billing/payments`;
+  const payment = {
+    id: product.id, authorization_snapshot_id: product.id, price_id: null, status: "requires_capture",
+    authorization_status: "authorized", customer_name: "Example buyer", external_reference: "order #1",
+    authorized_minor: 100, captured_minor: 0, capturable_minor: 100, released_minor: 0, currency: "EUR",
+    expiry_action: "release", capture_before: new Date(Date.now() + 3600000).toISOString(),
+    stripe_url: "https://dashboard.stripe.com/test/payments/pi_fixture",
+  };
+  await page.route(base + "?**", route => route.fulfill({ json: {
+    items: new URL(route.request().url()).searchParams.get("q") === payment.external_reference ? [payment] : [],
+  }}));
+  await page.route(base + "/" + product.id, route => route.fulfill({ json: {
+    ...payment, can_release: true, audit_history: [{ at: payment.capture_before, event: "payment.authorized" }],
+  }}));
+  const requests: unknown[] = [];
+  await page.route(base + "/" + product.id + "/release", route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: "canceled" } });
+  });
+  await page.goto(`/?context=application&application_id=${app.id}&section=billing&resource=billing%2Fpayments`);
+  await page.getByLabel("Find a payment").fill(payment.external_reference);
+  await page.getByRole("button", { name: "Search payments" }).click();
+  await expect(page.getByText("Example buyer · authorized")).toBeVisible();
+  await expect(page.getByText(/Authorized 100 .* Captured 0 .* Released 0/)).toBeVisible();
+  await expect(page.getByText(/Provider deadline:/)).toContainText(payment.capture_before + " · Expiry action: release");
+  await expect(page.getByRole("link", { name: "View in Stripe" })).toHaveAttribute("href", payment.stripe_url);
+  await page.getByRole("button", { name: "Payment details" }).click();
+  await expect(page.getByText("payment.authorized", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Capture payment/ })).toHaveCount(0);
+  const release = page.getByRole("button", { name: "Release authorization" });
+  await release.click();
+  expect(requests).toEqual([]);
+  await page.getByLabel("Reason", { exact: true }).fill("Order canceled");
+  page.once("dialog", dialog => dialog.dismiss());
+  await release.click();
+  expect(requests).toEqual([]);
+  page.once("dialog", dialog => dialog.accept());
+  await release.click();
+  await expect.poll(() => requests).toEqual([{ reason: "Order canceled" }]);
+});
 
 test("manual authorization is opt-in for one-time card prices", async ({ page }) => {
   await mockAdmin(page);
