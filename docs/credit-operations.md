@@ -1,6 +1,6 @@
 # Prepaid credit operations
 
-Use the Go or TypeScript machine client with application `billing/write`.
+Use the Go, TypeScript, PHP or Python machine client with application `billing/write`.
 Authorize the business operation in your backend. Neither an application user
 token nor a Platform administrator credential can perform these debits.
 
@@ -11,12 +11,12 @@ and client. Retry with identical fields, including decimal spelling; conflicting
 reuse returns 409. The receipt is historical, not a live reservation check.
 Only the reserving machine client can settle its hold.
 
-| Operation | Go | TypeScript | Extra fields |
-| --- | --- | --- | --- |
-| consume | ConsumeCredits | consumeCredits | none |
-| reserve | ReserveCredits | reserveCredits | ttl_seconds (1-86400) |
-| capture | CaptureCredits | captureCredits | hold_id |
-| release | ReleaseCredits | releaseCredits | hold_id |
+| Operation | Go | TypeScript / PHP | Python | Extra fields |
+| --- | --- | --- | --- | --- |
+| consume | ConsumeCredits | consumeCredits | consume_credits | none |
+| reserve | ReserveCredits | reserveCredits | reserve_credits | ttl_seconds (1-86400) |
+| capture | CaptureCredits | captureCredits | capture_credits | hold_id |
+| release | ReleaseCredits | releaseCredits | release_credits | hold_id |
 
 Choose one target:
 
@@ -64,7 +64,10 @@ allowed while the hold is live.
 
 ## History and events
 
-Use Go `GetCreditHistory` or TypeScript `getCreditHistory` with `billing/read`.
+In the admin console, open Billing > Customers > Manage > Prepaid credit history.
+Use **Older movements** to page back or **Refresh credits** to reload the latest
+balances and first page. For machine access use Go `GetCreditHistory`,
+TypeScript or PHP `getCreditHistory`, or Python `get_credit_history` with `billing/read`.
 GET these suffixes under `/v1/applications/{application_id}`:
 
 - `/subjects/{subject_type}/{subject_id}/billing/credits` for machines.

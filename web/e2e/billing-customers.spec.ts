@@ -36,7 +36,7 @@ test("billing customers separate contact edits, application choice and account p
       return r.fulfill({ status: 204 });
     }
     if (path.endsWith("/postpaid")) return r.fulfill({ json: approval });
-    if (path.endsWith("/payment-choices")) return r.fulfill({ json: { version: 0, allowlist: [] } });
+    if (path.endsWith("/payment-choices")) return r.fulfill({ json: { version: 1, allowlist: ["postpaid"] } });
     if (writes.length >= 3) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "01900000-0000-7000-8000-000000000314" }] } });
     return r.fulfill({ json: { items: [customer], next_cursor: null } });
   });
@@ -46,9 +46,10 @@ test("billing customers separate contact edits, application choice and account p
   await page.getByRole("button", { name: "Search customers" }).click();
   await search;
   await page.getByText("Application payment choices", { exact: false }).click();
+  await expect(page.getByRole("switch", { name: "Postpaid" })).toBeChecked();
   await page.getByRole("switch", { name: "Direct" }).check();
   await page.getByRole("button", { name: "Save application choices" }).click();
-  await expect.poll(() => writes[0]).toEqual([base + "/billing/payment-choices", { version: 0, allowlist: ["direct"] }]);
+  await expect.poll(() => writes[0]).toEqual([base + "/billing/payment-choices", { version: 1, allowlist: ["direct", "postpaid"] }]);
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await expect(page.getByText(/Tax ID: /)).toContainText("****");
   await page.getByLabel("Contact name").fill("Accounts");
@@ -85,11 +86,18 @@ test("billing customers separate contact edits, application choice and account p
       suspension_enabled: true, grace_period_days: 7 },
   }]);
   await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await expect(page.getByText("Postpaid billing · Approved")).toBeVisible();
+  await chooseSelect(page.locator("form[name=payment] .ui-select-trigger"), "postpaid");
+  await page.getByRole("button", { name: "Save payment options" }).click();
+  await expect.poll(() => writes[4]).toEqual([path, {
+    version: 3, default_strategy: "postpaid", permitted_strategies: ["direct", "postpaid"],
+  }]);
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
   await page.getByText("Postpaid billing · Approved").click();
   await page.getByRole("switch", { name: "Revoke approval" }).check();
   await page.getByLabel("Decision reason").fill("Review ended");
   await page.getByRole("button", { name: "Confirm revocation" }).click();
-  await expect.poll(() => writes[4]).toEqual([path + "/postpaid", {
+  await expect.poll(() => writes[5]).toEqual([path + "/postpaid", {
     version: 1, approved: false, reason: "Review ended",
   }]);
 });

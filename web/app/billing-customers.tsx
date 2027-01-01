@@ -5,6 +5,7 @@ import type { generated, Platform93Client } from "@supaapps/platform93-sdk";
 import { SelectControl } from "./ui/select";
 import { Toggle } from "./ui/toggle";
 import { PostpaidPolicyEditor } from "./postpaid-policy";
+import { CreditHistory } from "./credit-history";
 
 type Customer = generated.BillingCustomer;
 type Update = generated.BillingCustomerUpdate;
@@ -54,7 +55,7 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {customer ? <CustomerEditor key={base + customerPath(customer)} customer={customer} busy={busy}
-      api={api} policyPath={base + customerPath(customer) + "/postpaid"}
+      api={api} customerURL={base + customerPath(customer)}
       onPolicy={body => void save(customerPath(customer) + "/postpaid", body)}
       onSave={body => void save(customerPath(customer), body)}
       onClose={() => { setCustomer(undefined); setError(""); refresh(v => v + 1); }} /> : <>
@@ -70,10 +71,10 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
             allow_capture_on_expiry: form.has("allow_capture_on_expiry"),
           });
         }}>
-          <p className="full-field">Allow customer choice for a whole order. Clear both to disable. Only available routes permitted on the account can appear at checkout.</p>
-          {(["direct", "prepaid"] as const).map(value => <label key={value} className="checkbox-field">
+          <p className="full-field">Customers can choose one permitted strategy for the whole order. Clear all to disable choice. Postpaid requires active business approval and invoice readiness.</p>
+          {(["direct", "prepaid", "postpaid"] as const).map(value => <label key={value} className="checkbox-field">
             <Toggle name="strategy" value={value} defaultChecked={policy.allowlist.includes(value)} />
-            {value === "direct" ? "Direct" : "Prepaid (routing unavailable)"}
+            {value === "direct" ? "Direct" : value === "postpaid" ? "Postpaid" : "Prepaid (routing unavailable)"}
           </label>)}
           <label><span>Card hold expiry default</span><SelectControl label="Card hold expiry default" name="default_expiry_action" defaultValue={policy.default_expiry_action ?? "release"}>
             <option value="release">Release</option><option value="capture">Capture</option>
@@ -110,12 +111,13 @@ export function BillingCustomers({ applicationID, api }: { applicationID: string
   </section>;
 }
 
-function CustomerEditor({ customer: c, onSave, onClose, busy, api, policyPath, onPolicy }: {
-  api: Platform93Client; policyPath: string; onPolicy: (body: generated.PostpaidPolicyUpdate) => void;
+function CustomerEditor({ customer: c, onSave, onClose, busy, api, customerURL, onPolicy }: {
+  api: Platform93Client; customerURL: string; onPolicy: (body: generated.PostpaidPolicyUpdate) => void;
   customer: Customer; onSave: (body: Update) => void; onClose: () => void; busy: boolean;
 }) {
   const [kind, setKind] = useState(c.customer_type || "individual");
   const [strategy, setStrategy] = useState(c.default_strategy);
+  const policyPath = customerURL + "/postpaid";
   const [approval, setApproval] = useState<generated.PostpaidPolicy>();
   const [approvalError, setApprovalError] = useState("");
   const eligible = c.customer_type === "business" && !!c.merchant_id;
@@ -160,6 +162,7 @@ function CustomerEditor({ customer: c, onSave, onClose, busy, api, policyPath, o
     <button disabled={busy} onClick={onClose}>Back to customers</button>
     <h3>{c.name || c.email || c.subject_id}</h3>
     <p>{c.subject_type} · {c.subject_id} · Tax ID: {c.masked_tax_id || "Not recorded"}</p>
+    <CreditHistory api={api} path={customerURL + "/credits"} />
     <form className="detail-form" name="contact" onSubmit={submit}>
       <strong>Billing contact</strong>
       <label><span>Customer type</span><SelectControl label="Customer type" value={kind} onValueChange={setKind}>

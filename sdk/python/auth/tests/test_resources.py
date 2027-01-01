@@ -103,6 +103,23 @@ class MachineContractTests(unittest.TestCase):
 
 
 class ResourceTests(unittest.TestCase):
+    def test_machine_postpaid_order(self):
+        operation = {"action": "reserve", "attempt_id": ID, "previous_id": APP}
+        receipt = {"attempt_id": ID, "status": "reserved", "amount_minor": 5000, "expires_at": "2026-10-01T00:15:00Z"}
+
+        def transport(request):
+            if request.url.path == "/oidc/token":
+                return httpx.Response(200, json={"access_token": "machine", "expires_in": 300})
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.url.raw_path, f"/v1/applications/{APP}/billing/orders/order%2Fid/postpaid".encode())
+            self.assertEqual(request.headers["Authorization"], "Bearer machine")
+            self.assertEqual(json.loads(request.content), operation)
+            return httpx.Response(200, json=receipt)
+
+        with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+            machine = MachineClient(base_url=ISSUER, application_id=APP, client_id="machine", client_secret="fixture", client=client)
+            self.assertEqual(machine.postpaid_order("order/id", operation), receipt)
+
     def test_machine_billing_cancellation(self):
         def transport(request):
             if request.url.path == "/oidc/token":
