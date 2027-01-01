@@ -128,6 +128,18 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 		}
 	}
 	customOnly := event.Type == "payment_intent.requires_action" || event.Type == "checkout.session.async_payment_failed"
+	if event.Type == "payment_intent.requires_action" && metadataString(event.Data.Object, "platform93_custom_attempt") == "" {
+		// Keep automatic intents out of this path. Only an observed manual
+		// hold needs an action notification in addition to custom checkout.
+		var held bool
+		if err := s.app.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM payments WHERE provider_connection_id=$1
+ AND provider_payment_id=$2 AND authorization_snapshot_id IS NOT NULL AND status='requires_capture')`,
+			connectionID, stringValue(event.Data.Object["id"])).Scan(&held); err != nil {
+			kernel.WriteProblem(w, r, 503, "provider_event_routing_failed", "The payment could not be checked.")
+			return
+		}
+		customOnly = !held
+	}
 	if stripeNormalizers[event.Type] == nil || (customOnly && metadataString(event.Data.Object, "platform93_custom_attempt") == "") {
 		s.ignoreStripeEvent(w, r, connectionID, event, "unsupported_event")
 		return

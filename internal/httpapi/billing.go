@@ -173,14 +173,15 @@ func (s *Server) startCheckout(w http.ResponseWriter, r *http.Request, recharge 
 	requestHash := kernel.RequestHash(r, rawRequest)
 	requestKey := checkoutRequestKey(r)
 	var request struct {
-		PriceID           string   `json:"price_id"`
-		SubjectType       string   `json:"subject_type"`
-		SubjectID         string   `json:"subject_id"`
-		ProviderID        string   `json:"provider_id"`
-		PaymentMethods    []string `json:"payment_methods,omitempty"`
-		SuccessURI        string   `json:"success_uri"`
-		CancelURI         string   `json:"cancel_uri"`
-		ExternalReference *string  `json:"external_reference,omitempty"`
+		PriceID              string   `json:"price_id"`
+		SubjectType          string   `json:"subject_type"`
+		SubjectID            string   `json:"subject_id"`
+		ProviderID           string   `json:"provider_id"`
+		PaymentMethods       []string `json:"payment_methods,omitempty"`
+		AgreeToExpiryCapture bool     `json:"agree_to_expiry_capture,omitempty"`
+		SuccessURI           string   `json:"success_uri"`
+		CancelURI            string   `json:"cancel_uri"`
+		ExternalReference    *string  `json:"external_reference,omitempty"`
 	}
 	if !kernel.DecodeJSON(w, r, &request) {
 		return
@@ -267,6 +268,9 @@ AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.
 	}
 	request.PaymentMethods = stringsOrEmpty(request.PaymentMethods)
 	policy := cloneMap(config)
+	delete(policy, "expiry_capture_agreed")
+	delete(policy, "expiry_capture_actor")
+	var expiryPayer *string
 	policy["payment_methods"] = request.PaymentMethods
 	resume, err := s.recoverCheckoutAttempts(r.Context(), chi.URLParam(r, "application_id"), request.SubjectType, request.SubjectID, productID, requestKey, requestHash, mode == "recurring" && (boolValue(policy["single_subscription"]) || boolValue(policy["trial_once_per_subject"])))
 	if err != nil {
@@ -298,6 +302,16 @@ AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.
 		policy["capture_method"] = resolved.CaptureMethod
 		policy["allow_partial_capture"] = resolved.AllowPartialCapture
 		policy["expiry_action"] = resolved.ExpiryAction
+		// Merchant policy permits collection; it does not prove payer agreement.
+		if request.AgreeToExpiryCapture && resolved.ExpiryAction == "capture" {
+			current := actor(r)
+			if current.Type != "user" || current.SessionID == "" || current.DelegatedBy != "" {
+				kernel.WriteProblem(w, r, 403, "direct_authentication_required", "A direct payer session is required to agree to scheduled capture.")
+				return
+			}
+			policy["expiry_capture_agreed"] = true
+			expiryPayer = &current.ID
+		}
 	}
 	policyJSON, _ := json.Marshal(policy)
 	sessionID := kernel.NewID()
@@ -328,6 +342,16 @@ AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.
 	if err == nil && snapshot.Lines[0].Mode != mode {
 		err = fmt.Errorf("checkout mode changed")
 	}
+	if err == nil && capture.CaptureMethod == "manual" {
+		// A later capture must be postable against this immutable seller.
+		var bound bool
+		err = tx.QueryRow(r.Context(), `SELECT seller->>'merchant_id' IS NOT NULL FROM billing_snapshots
+ WHERE application_id=$1 AND id=$2`, appID, snapshot.ID).Scan(&bound)
+		if err == nil && !bound {
+			kernel.WriteProblem(w, r, 409, "seller_required", "Bind a billing merchant before authorizing a manual card payment.")
+			return
+		}
+	}
 	if err == nil && recharge {
 		err = s.prepareRecharge(r.Context(), tx, appID, order.ID)
 		switch {
@@ -340,7 +364,7 @@ AND (p.credit_balance IS NOT NULL)=$4 AND (NOT $4 OR (pr.mode='one_time' AND pr.
 		}
 	}
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO checkout_sessions (id,application_id,subject_type,subject_id,price_id,provider_connection_id,payment_methods,policy_snapshot,success_uri,cancel_uri,external_reference,request_key,request_hash,order_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14)`, sessionID, appID, request.SubjectType, request.SubjectID, request.PriceID, providerConnectionID, request.PaymentMethods, policyJSON, request.SuccessURI, request.CancelURI, request.ExternalReference, requestKey, requestHash, order.ID)
+		_, err = tx.Exec(r.Context(), `INSERT INTO checkout_sessions (id,application_id,subject_type,subject_id,price_id,provider_connection_id,payment_methods,policy_snapshot,success_uri,cancel_uri,external_reference,request_key,request_hash,order_id,expiry_capture_actor) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,''),$13,$14,$15)`, sessionID, appID, request.SubjectType, request.SubjectID, request.PriceID, providerConnectionID, request.PaymentMethods, policyJSON, request.SuccessURI, request.CancelURI, request.ExternalReference, requestKey, requestHash, order.ID, expiryPayer)
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())

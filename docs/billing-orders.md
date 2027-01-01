@@ -111,7 +111,9 @@ customer checkout arguments. For example:
 Migration 00035 defaults all existing prices to automatic capture without
 partial capture. It never interprets historical JSON as authorization to
 change collection. Existing clients continue to call checkout with a price ID
-and return URLs. A manual price must have a positive amount. Omitted payment
+and return URLs. A manual price must have a positive amount. Manual checkout
+requires a merchant on the billing profile so the immutable seller can be
+used for the ledger posting. Automatic checkout is unchanged. Omitted payment
 methods select card only; other methods, including mixed lists, are rejected
 before contacting Stripe. Recurring and local prices cannot opt in.
 
@@ -123,8 +125,8 @@ price action, even an existing price uses the current application default
 for each new order. An explicit action replaces the default but must still
 be permitted: disabling capture on expiry denies new checkouts that require it.
 Existing orders keep the effective action and partial-capture flag in their
-immutable policy snapshot. Recording an expiry action does **not** schedule
-capture or release. There is no automatic expiry executor.
+immutable policy snapshot. The worker reconciles manual authorizations
+against Stripe. A policy alone never authorizes scheduled collection.
 
 For an already approved direct order, call `billingorder.ResolveCaptureTx`
 inside the application-scoped transaction with its approved mode, amount,
@@ -204,6 +206,57 @@ Signed receipts and synchronous results share the same confirmation check.
 Settlement consumers should use the payment and operation IDs, not issue a
 second mutation. Release is not a refund, order cancellation or access
 revocation. Downgrade refuses to discard recorded decisions.
+
+### Reconcile manual cards
+
+Apply migration 00041, reapply runtime grants and run the River worker.
+The periodic job claims up to 50 due checkouts every 30 seconds. Each claim
+delays another poll for two minutes; interrupted checks become eligible
+again. The worker uses the application scope for provider credentials, order
+terms and payment operations. It checks the Checkout Session's own
+`expires_at` before expiring an unbound open session. Once bound, a card
+authorization uses the PaymentIntent and the latest Charge's
+`payment_method_details.card.capture_before`, not the Checkout expiry.
+
+Release is the default. For scheduled full capture, allow it in application
+policy, resolve the order's expiry action to `capture`, and obtain affirmative
+agreement from the payer. Only then include `"agree_to_expiry_capture": true`
+in the existing checkout request, from a direct user session. The parameter
+is optional and defaults to false. The payer and decision are frozen at
+checkout. Older holds, price configuration alone, delegated sessions and
+later changes to defaults cannot supply missing consent. Scheduled collection
+never opts into fulfillment.
+
+Within the last ten minutes and with more than 30 seconds remaining, the
+worker may finalize a completed checkout's authorization. It reads Stripe
+again before dispatch and compares the bound customer, card, amount, currency
+and exact cutoff. A manual decision wins if already recorded. Scheduled
+retries use one operation ID and provider key. A missing agreement, stale
+or elapsed deadline, unexpected balance or uncertain provider response
+requires review. Inspect the payment and Stripe status before acting.
+Do not treat a timeout as a decline or start a replacement sale. Observation
+continues after the cutoff; elapsed time alone is not proof of cancellation.
+If polling recovers a confirmed hold without a usable cutoff, the authorized
+amount is visible but locally capturable value stays zero until the provider
+supplies the deadline. The worker emits an action-required event and checks
+again before considering any scheduled decision.
+
+Subscribe to these platform events (schema version 1.0, subject
+`payment/{payment_id}`, [data schema](../schemas/events/payment-lifecycle-1.0.schema.json)):
+
+- `payment.authorized` records a confirmed hold, not revenue.
+- `payment.authorization_expiring` warns when a verified hold is within a day of its cutoff.
+- `payment.authorization_expired` and `payment.authorization_released` report confirmed cancellations, without posting a sale.
+- `payment.captured` records actual collection, including final partial captures.
+- `payment.capture_failed` reports a provider failure; `payment.action_required` asks the merchant to review an uncertain or blocked payment.
+
+The lifecycle record deduplicates each type per application and payment.
+Only a confirmed manual capture posts a payment from `stripe_clearing` to
+`revenue` for the captured minor units, under the snapshotted seller,
+subject and currency. Posting, payment state, lifecycle event and outbox
+commit together. A lost response is recoverable by polling or signed
+receipt. Consumers should still deduplicate deliveries by event ID.
+Downgrade refuses to discard lifecycle history, agreements or scheduled decisions.
 
 ## Choosing a strategy
 

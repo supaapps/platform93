@@ -33,6 +33,16 @@ type StorageProviderData = { provider_id: ID; scope: "installation" | "organizat
 type InvitationLifecycleData = { invitation_id: ID; status: "pending" | "accepted" | "revoked" | "expired"; workspace_id?: ID | null; user_id?: ID; expires_at?: string; onboarding_method?: "email" | ExternalAuthProvider };
 type WorkspaceLifecycleData = { workspace_id: ID; status: "active" | "archived" | "removed"; user_id?: ID; owner_user_id?: ID; role_keys?: string[]; changed_fields?: string[] };
 type EntitlementLifecycleData = { grant_id: ID; status?: "active" | "revoked" | "expired"; subject_type?: "user" | "workspace"; subject_id?: ID; external_reference?: string | null; expires_at?: string | null; reason?: string };
+export type PaymentLifecycleData = {
+  payment_id: ID;
+  merchant_id: ID;
+  currency: string;
+  authorized_minor: number;
+  captured_minor: number;
+  capture_before: string | null;
+  reason: string;
+};
+
 type BillingLifecycleData<Key extends string> = { status: string; external_reference: string | null } & Record<Key, ID>;
 type PermissionGrantLifecycleData = { grant_id: ID; subject_type: "user" | "client"; subject_id: ID; workspace_id: ID | null; permission: string; canonical_scope: string };
 type ExternalAuthProvider = "google" | "apple" | "microsoft" | "facebook" | "linkedin";
@@ -114,6 +124,13 @@ export interface Platform93EventDataMap {
   "workspace.member_removed": WorkspaceLifecycleData;
   "billing.subscription.updated": BillingLifecycleData<"subscription_id"> & { subject_type: "user" | "workspace"; subject_id: ID };
   "billing.invoice.updated": BillingLifecycleData<"invoice_id">;
+  "payment.authorized": PaymentLifecycleData;
+  "payment.authorization_expiring": PaymentLifecycleData;
+  "payment.authorization_expired": PaymentLifecycleData;
+  "payment.authorization_released": PaymentLifecycleData;
+  "payment.captured": PaymentLifecycleData;
+  "payment.capture_failed": PaymentLifecycleData;
+  "payment.action_required": PaymentLifecycleData;
   "billing.payment.updated": BillingLifecycleData<"payment_id">;
   "billing.refund.updated": BillingLifecycleData<"refund_id">;
   "billing.dispute.updated": BillingLifecycleData<"dispute_id">;
@@ -156,6 +173,13 @@ export const platform93EventVersions: Readonly<Record<Platform93EventType, strin
   "workspace.member_added": "1.0", "workspace.member_updated": "1.0", "workspace.member_removed": "1.0",
   "entitlement.adjusted": "1.0", "entitlement.revoked": "1.0", "entitlement.restored": "1.0",
   "entitlement.expired": "1.0", "entitlement.effective_changed": "1.0",
+  "payment.authorized": "1.0",
+  "payment.authorization_expiring": "1.0",
+  "payment.authorization_expired": "1.0",
+  "payment.authorization_released": "1.0",
+  "payment.captured": "1.0",
+  "payment.capture_failed": "1.0",
+  "payment.action_required": "1.0",
   "billing.subscription.updated": "1.0", "billing.invoice.updated": "1.0", "billing.payment.updated": "1.0",
   "billing.refund.updated": "1.0", "billing.dispute.updated": "1.0",
 };

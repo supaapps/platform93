@@ -123,6 +123,7 @@ func TestManualCaptureCanceledFirst(t *testing.T) {
 	delete(m.intent, "customer")
 	m.intent["status"], m.intent["amount_capturable"] = "requires_capture", 850
 	m.deliver(t, "evt_late_hold", capturableEvent, 200)
+	cardSweep(t, m.b)
 	var ok bool
 	err := m.b.app.DB.QueryRow(t.Context(), `SELECT p.status='canceled' AND c.manual_intent_id='pi_hold'
  AND p.authorization_snapshot_id IS NULL AND p.authorized_minor IS NULL AND p.capture_before IS NULL

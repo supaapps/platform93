@@ -209,10 +209,21 @@ type manualCheckout struct {
 }
 
 func newManualCheckout(t *testing.T) *manualCheckout {
+	return newManualCheckoutWithPolicy(t, "release", manualDeadline)
+}
+
+func newManualCheckoutWithPolicy(t *testing.T, policy string, deadline int64) *manualCheckout {
 	t.Helper()
 	b := newBillingReviewFixture(t)
 	seller := orderInput(b).MerchantID
-	price := b.capturePrice(map[string]any{"key": "authorize", "mode": "one_time", "currency": "EUR", "amount_minor": 1000, "capture_method": "manual", "allow_partial_capture": true}, 201)
+	input := map[string]any{"key": "authorize", "mode": "one_time", "currency": "EUR", "amount_minor": 1000, "capture_method": "manual", "allow_partial_capture": true}
+	if policy != "release" {
+		b.customerAdmin("PUT", "payment-choices", map[string]any{"version": 0, "allowlist": []string{}, "default_expiry_action": "capture", "allow_capture_on_expiry": true}, 204)
+		if policy == "capture" {
+			input["expiry_action"] = "capture"
+		}
+	}
+	price := b.capturePrice(input, 201)
 	b.exec(`INSERT INTO provider_mappings(application_id,provider_connection_id,object_type,internal_id,provider_id) VALUES($1,$2,'price',$3,'price_authorize')`, b.application, b.provider, price)
 	f := &stripeWebhookFixture{workspaceHTTPFixture: b.workspaceHTTPFixture, connection: b.provider, publicID: b.provider, secret: "fixture-webhook"}
 	cipher, err := b.app.Vault.Encrypt([]byte(f.secret), "billing-provider:"+b.provider+":webhook")
@@ -221,18 +232,25 @@ func newManualCheckout(t *testing.T) *manualCheckout {
 	}
 	b.exec("UPDATE provider_connections SET webhook_secret_ciphertext=$1 WHERE id=$2", cipher, b.provider)
 	m := &manualCheckout{b: b, f: f, seller: seller}
+	meta := map[string]any{}
 	http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
 		m.calls++
 		if r.Method == "GET" && r.URL.Path == "/v1/charges/ch_hold" {
-			return billingProviderJSON(map[string]any{"id": "ch_hold", "payment_intent": "pi_hold", "payment_method_details": map[string]any{"type": "card", "card": map[string]any{"capture_before": manualDeadline}}}, 200), nil
+			return billingProviderJSON(map[string]any{"id": "ch_hold", "payment_intent": "pi_hold", "payment_method_details": map[string]any{"type": "card", "card": map[string]any{"capture_before": deadline}}}, 200), nil
 		}
 		if r.Method != "POST" || r.URL.Path != "/v1/checkout/sessions" || r.ParseForm() != nil || r.Form.Get("payment_intent_data[capture_method]") != "manual" || r.Form.Get("payment_method_types[0]") != "card" || r.Form.Get("mode") != "payment" {
 			t.Error("unexpected provider operation")
+		}
+		for _, field := range []string{"checkout_id", "application_id", "product_id", "price_id", "subject_type", "subject_id"} {
+			meta["platform93_"+field] = r.Form.Get("payment_intent_data[metadata][platform93_" + field + "]")
 		}
 		return billingProviderJSON(map[string]string{"id": "cs_hold", "status": "open", "url": "https://checkout.stripe.com/hold"}, 200), nil
 	})
 	body := b.checkoutBody(false)
 	body["price_id"], body["external_reference"] = price, "purchase"
+	if policy == "capture" {
+		body["agree_to_expiry_capture"] = true
+	}
 	w := b.jsonCall("/billing/checkout-sessions", body, b.accessToken(false), "manual-checkout")
 	var session struct {
 		ID string `json:"id"`
@@ -240,17 +258,19 @@ func newManualCheckout(t *testing.T) *manualCheckout {
 	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &session) != nil || session.ID == "" {
 		t.Fatal(w.Code, w.Body)
 	}
-	meta := map[string]any{"platform93_application_id": b.application, "platform93_checkout_id": session.ID}
 	m.session = session.ID
 	m.intent = map[string]any{"id": "pi_hold", "status": "requires_capture", "capture_method": "manual", "amount": 1000, "amount_received": 0, "amount_capturable": 850, "currency": "eur", "customer": "cus_user", "metadata": meta, "latest_charge": "ch_hold", "payment_method_types": []string{"card"}}
 	return m
 }
 
 func exerciseManualCapture(t *testing.T, release bool, operate func(*billingReviewFixture, string, map[string]any, *stripeWebhookFixture)) {
-	m := newManualCheckout(t)
+	exerciseCard(t, release, "release", manualDeadline, operate)
+}
+
+func exerciseCard(t *testing.T, release bool, policy string, deadline int64, operate func(*billingReviewFixture, string, map[string]any, *stripeWebhookFixture)) {
+	m := newManualCheckoutWithPolicy(t, policy, deadline)
 	b, f, seller, intent := m.b, m.f, m.seller, m.intent
 	meta := intent["metadata"]
-	const deadline = manualDeadline
 	send := func(id, kind string, obj map[string]any) {
 		t.Helper()
 		if w := f.deliver(id, kind, obj); w.Code != 200 {
@@ -276,10 +296,11 @@ func exerciseManualCapture(t *testing.T, release bool, operate func(*billingRevi
 	err := b.app.DB.QueryRow(t.Context(), `SELECT p.authorized_minor=1000 AND p.capturable_minor=850 AND p.captured_minor=0 AND p.amount_received_minor=0
  AND p.capture_before=to_timestamp($1) AND p.currency='EUR' AND p.external_reference='purchase' AND p.status='requires_capture'
  AND s.seller->>'merchant_id'=$2 AND o.settled_attempt_id IS NULL AND o.fulfillment_source_id IS NULL
- AND c.policy_snapshot=o.policy_snapshot AND c.policy_snapshot @> '{"capture_method":"manual","allow_partial_capture":true,"expiry_action":"release","payment_methods":["card"]}'
+ AND c.policy_snapshot=o.policy_snapshot AND c.policy_snapshot @> '{"capture_method":"manual","allow_partial_capture":true,"payment_methods":["card"]}'
+ AND c.policy_snapshot->>'expiry_action'=CASE WHEN $3='release' THEN 'release' ELSE 'capture' END
  AND NOT EXISTS(SELECT FROM entitlement_grants) AND NOT EXISTS(SELECT FROM billing_ledger_entries)
  FROM payments p JOIN checkout_sessions c ON c.id=p.checkout_session_id JOIN billing_orders o ON o.id=c.order_id
- JOIN billing_snapshots s ON s.id=p.authorization_snapshot_id AND o.snapshot_id=s.id WHERE p.provider_payment_id='pi_hold'`, deadline, seller).Scan(&ok)
+ JOIN billing_snapshots s ON s.id=p.authorization_snapshot_id AND o.snapshot_id=s.id WHERE p.provider_payment_id='pi_hold'`, deadline, seller, policy).Scan(&ok)
 	if err != nil || !ok || m.calls != wantCalls {
 		t.Fatalf("hold %v calls %d: %v", ok, m.calls, err)
 	}

@@ -70,6 +70,13 @@ PLATFORM_EVENT_VERSIONS = dict.fromkeys((
     "workspace.created", "workspace.updated", "workspace.archived", "workspace.member_added",
     "workspace.member_updated", "workspace.member_removed", "entitlement.adjusted", "entitlement.revoked",
     "entitlement.restored", "entitlement.expired", "entitlement.effective_changed",
+    "payment.authorized",
+    "payment.authorization_expiring",
+    "payment.authorization_expired",
+    "payment.authorization_released",
+    "payment.captured",
+    "payment.capture_failed",
+    "payment.action_required",
     "billing.subscription.updated", "billing.invoice.updated", "billing.payment.updated",
     "billing.refund.updated", "billing.dispute.updated",
 ), "1.0")

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://platform93.dev/schemas/events/payment-lifecycle/1.0",
+  "type": "object",
+  "required": [
+    "payment_id",
+    "merchant_id",
+    "currency",
+    "authorized_minor",
+    "captured_minor",
+    "capture_before",
+    "reason"
+  ],
+  "properties": {
+    "payment_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "merchant_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "currency": {
+      "type": "string"
+    },
+    "authorized_minor": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "captured_minor": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "capture_before": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false
+}

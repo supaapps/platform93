@@ -36,6 +36,8 @@ func (op *paymentOperation) lockHold(ctx context.Context, tx pgx.Tx, checks *hol
  AND o.purpose='purchase' AND o.snapshot_id=p.authorization_snapshot_id AND o.policy_snapshot->>'capture_method'='manual'
  JOIN billing_snapshots s ON s.application_id=p.application_id AND s.id=o.snapshot_id
  AND s.source_type='checkout' AND NOT (s.lines->0 ? 'credit_balance')
+ AND ($3='release' OR EXISTS(SELECT FROM billing_profiles profile WHERE profile.application_id=s.application_id
+ AND profile.id=s.profile_id AND profile.merchant_id=(s.seller->>'merchant_id')::uuid))
  AND (s.subject_type,s.subject_id)=(c.subject_type,c.subject_id) AND s.currency=p.currency AND s.total_minor=p.authorized_minor
  JOIN billing_customers b ON b.application_id=p.application_id AND b.id=p.billing_customer_id
  AND b.provider_connection_id=pc.id AND b.provider_customer_id=p.provider_customer_id
@@ -97,7 +99,9 @@ func (op *paymentOperation) reserve(ctx context.Context, tx pgx.Tx, a kernel.Act
 			return errDecisionConflict
 		}
 	}
-	op.id = kernel.NewID().String()
+	if op.id == "" {
+		op.id = kernel.NewID().String()
+	}
 	err = tx.QueryRow(ctx, `INSERT INTO payment_operations(id,application_id,payment_id,actor_type,actor_id,request_key,request_hash,
  action,reason,currency,initial_minor,amount_minor,fulfill_entitlement,provider_connection_id,provider_payment_id,provider_customer_id,snapshot_id,lease_until)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,clock_timestamp()+interval '1 minute')

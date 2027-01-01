@@ -16,6 +16,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/supaapps/platform93/internal/database"
 	"github.com/supaapps/platform93/internal/kernel"
+	"github.com/supaapps/platform93/migrations"
 )
 
 func paymentTokens(b *billingReviewFixture) func(...string) string {
@@ -149,11 +150,19 @@ func TestPaymentOperationRace(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		if err = goose.DownTo(db, ".", 38); err != nil {
+		// Exercise both fences independently: a normal rollback stops at the newer one.
+		provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err = goose.Down(db, "."); err == nil || !strings.Contains(err.Error(), "cannot discard payment decisions") {
-			t.Fatalf("expected payment replay fence on downgrade, got %v", err)
+		for _, fence := range []struct {
+			version int64
+			message string
+		}{{41, "cannot discard payment lifecycle history"}, {38, "cannot discard payment decisions"}} {
+			_, err = provider.ApplyVersion(t.Context(), fence.version, false)
+			if err == nil || !strings.Contains(err.Error(), "ERROR: "+fence.message+" (SQLSTATE P0001)") {
+				t.Fatalf("expected payment replay fence at %d, got %v", fence.version, err)
+			}
 		}
 	})
 }
@@ -179,7 +188,7 @@ func TestPaymentOperationRecovery(t *testing.T) {
 		}
 		var ok bool
 		if err := b.app.DB.QueryRow(t.Context(), `SELECT captured_minor=1000 AND capturable_minor=0 AND NOT EXISTS(SELECT FROM entitlement_grants)
- AND NOT EXISTS(SELECT FROM billing_ledger_entries) FROM payments`).Scan(&ok); err != nil || !ok || reads != 2 || posts != 1 {
+ AND (SELECT count(*) FROM billing_ledger_entries WHERE kind='payment' AND amount=1000)=1 FROM payments`).Scan(&ok); err != nil || !ok || reads != 2 || posts != 1 {
 			t.Fatal(ok, reads, posts, err)
 		}
 	})
