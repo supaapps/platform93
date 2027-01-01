@@ -7,6 +7,8 @@ CREATE TABLE public.billing_merchants (
     UNIQUE (application_id, id)
 );
 ALTER TABLE public.billing_merchants ENABLE ROW LEVEL SECURITY;
+CREATE TRIGGER immutable_tenant BEFORE UPDATE OF application_id ON public.billing_merchants
+    FOR EACH ROW EXECUTE FUNCTION public.p93_immutable_tenant();
 CREATE POLICY tenant ON public.billing_merchants
     USING (public.p93_scope()='installation' OR public.p93_app(application_id));
 
