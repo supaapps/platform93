@@ -19,19 +19,19 @@ import (
 
 type methodProvider struct {
 	secret, version, customer, session, method string
-	closed                                     bool
+	closed, detached                           bool
 }
 
 func (s *Server) methodProvider(ctx context.Context, app, id, connection uuid.UUID) (methodProvider, error) {
 	var p methodProvider
 	var cipher string
 	err := s.app.DB.QueryRow(ctx, `SELECT pc.secret_ciphertext,pc.api_version,coalesce(m.provider_customer_id,''),
- coalesce(m.provider_session_id,''),coalesce(m.payment_method_id,''),m.revoked_at IS NOT NULL
+ coalesce(m.provider_session_id,''),coalesce(m.payment_method_id,''),m.revoked_at IS NOT NULL,m.detached_at IS NOT NULL
  FROM payment_method_consents m JOIN applications a ON a.id=m.application_id
  JOIN provider_connections pc ON pc.id=m.provider_connection_id AND pc.method_generation=m.provider_generation
  WHERE a.id=$1 AND a.deleted_at IS NULL AND m.id=$2 AND pc.id=$3 AND pc.provider='stripe' AND pc.status='active'
  AND (pc.application_id=a.id OR (pc.application_id IS NULL AND pc.inheritable AND
- (pc.organization_id IS NULL OR pc.organization_id=a.organization_id)))`, app, id, connection).Scan(&cipher, &p.version, &p.customer, &p.session, &p.method, &p.closed)
+ (pc.organization_id IS NULL OR pc.organization_id=a.organization_id)))`, app, id, connection).Scan(&cipher, &p.version, &p.customer, &p.session, &p.method, &p.closed, &p.detached)
 	if err != nil {
 		return p, err
 	}
@@ -142,7 +142,7 @@ func (s *Server) methodWebhook(w http.ResponseWriter, r *http.Request, applicati
 		invalid()
 		return
 	}
-	if p.closed || p.method != "" {
+	if p.detached || p.method != "" {
 		kernel.WriteJSON(w, 200, stripeAcknowledgement{Received: true, Status: "duplicate"})
 		return
 	}
@@ -159,9 +159,19 @@ func (s *Server) methodWebhook(w http.ResponseWriter, r *http.Request, applicati
 	card := pm.Card
 	if intent.ID != intentID || intent.Customer != p.customer || intent.Status != "succeeded" || intent.Usage != "off_session" ||
 		intent.Metadata["platform93_application_id"] != application || intent.Metadata["platform93_setup_id"] != id.String() ||
-		pm.Type != "card" || pm.Customer == nil || *pm.Customer != p.customer || !validMethodRef(pm.ID, "pm") ||
+		pm.Type != "card" || (pm.Customer == nil && !p.closed) || (pm.Customer != nil && *pm.Customer != p.customer) || !validMethodRef(pm.ID, "pm") ||
 		!cardDigits.MatchString(card.Last4) || !cardBrand.MatchString(card.Brand) || card.Month < 1 || card.Month > 12 || card.Year < 2000 || card.Year > 9999 {
 		invalid()
+		return
+	}
+	// Hosted setup can finish after withdrawal. Never activate that consent.
+	if p.closed {
+		p.method = pm.ID
+		if !s.detachVerifiedMethod(ctx, app, id, p) {
+			methodUnavailable(w, r)
+			return
+		}
+		kernel.WriteJSON(w, 200, stripeAcknowledgement{Received: true, Status: "processed"})
 		return
 	}
 	err = s.withStripeTransaction(ctx, func(tx pgx.Tx) error {
@@ -169,8 +179,12 @@ func (s *Server) methodWebhook(w http.ResponseWriter, r *http.Request, applicati
  payment_method_id=$7,brand=$8,last_four=$9,exp_month=$10,exp_year=$11
  WHERE application_id=$1 AND id=$2 AND provider_connection_id=$3 AND provider_customer_id=$4 AND provider_session_id=$5
  AND revoked_at IS NULL AND activated_at IS NULL`, app, id, provider, p.customer, p.session, intentID, pm.ID, card.Brand, card.Last4, card.Month, card.Year)
-		if err != nil || tag.RowsAffected() == 0 {
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			// A concurrent withdrawal or activation won. Retry with fresh state.
+			return pgx.ErrNoRows
 		}
 		return platform.CheckMethodConsent(ctx, tx, app, id)
 	})
@@ -215,6 +229,10 @@ func (s *Server) detachMethod(ctx context.Context, app, id uuid.UUID) bool {
 	if err != nil || !p.closed || !validMethodRef(p.method, "pm") {
 		return false
 	}
+	return s.detachVerifiedMethod(ctx, app, id, p)
+}
+
+func (s *Server) detachVerifiedMethod(ctx context.Context, app, id uuid.UUID, p methodProvider) bool {
 	var method stripeCardMethod
 	path := "payment_methods/" + p.method
 	if p.request(ctx, "GET", path, "", nil, &method) != nil || method.ID != p.method {
@@ -225,6 +243,6 @@ func (s *Server) detachMethod(ctx context.Context, app, id uuid.UUID) bool {
 			return false
 		}
 	}
-	_, err = s.app.DB.Exec(ctx, `UPDATE payment_method_consents SET detached_at=coalesce(detached_at,now()) WHERE application_id=$1 AND id=$2`, app, id)
-	return err == nil
+	tag, err := s.app.DB.Exec(ctx, `UPDATE payment_method_consents SET detached_at=coalesce(detached_at,now()) WHERE application_id=$1 AND id=$2 AND revoked_at IS NOT NULL`, app, id)
+	return err == nil && tag.RowsAffected() == 1
 }

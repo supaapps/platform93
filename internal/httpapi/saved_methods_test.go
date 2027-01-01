@@ -210,11 +210,36 @@ func TestSavedSharedConnectionAndWithdrawal(t *testing.T) {
 	f.request("DELETE", "/"+f.id, 403)
 	f.path = path
 	f.request("DELETE", "/"+f.id, 204)
-	f.complete("cus_personal", 200)
 	if f.calls != calls {
 		t.Fatal("unexpected provider access")
 	}
+	f.complete("cus_personal", 200)
+	if f.detaches != 1 {
+		t.Fatal("withdrawn workspace consent retained a card")
+	}
 	f.check(f.use, false)
+}
+
+func TestSavedWithdrawalBeforeCompletion(t *testing.T) {
+	f := newSaved(t, "user")
+	f.request("POST", "/setup", 201)
+	f.request("DELETE", "/"+f.id, 204)
+	f.request("POST", "/setup", 409)
+	f.cardCustomer = "cus_unrelated"
+	f.complete("cus_personal", 422)
+	if f.detaches != 0 {
+		t.Fatal("detached a foreign card")
+	}
+	f.cardCustomer = "cus_personal"
+	f.complete("cus_personal", 200)
+	f.complete("cus_personal", 200)
+	f.check(f.use, false)
+	var cleaned bool
+	err := f.app.DB.QueryRow(t.Context(), `SELECT activated_at IS NULL AND detached_at IS NOT NULL AND payment_method_id IS NULL
+ FROM payment_method_consents WHERE id=$1`, f.id).Scan(&cleaned)
+	if err != nil || !cleaned || f.detaches != 1 {
+		t.Fatal("late setup cleanup", err, cleaned, f.detaches)
+	}
 }
 
 func TestSavedSignedDetachment(t *testing.T) {
