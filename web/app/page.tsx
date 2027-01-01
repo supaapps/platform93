@@ -18,6 +18,7 @@ import { HostedBrandingEditor } from "./hosted-branding-editor";
 import { ApplicationAssurance } from "./application-assurance";
 import { ApplicationEmailSender } from "./application-email-sender";
 import { OAuthResources, type ResourceRequest } from "./oauth-resources";
+import { BillingCustomers } from "./billing-customers";
 import { ListHints, ResourceLabels, ResourceSummary } from "./resource-summary";
 import { renderTemplatePreview } from "./template-preview.mjs";
 
@@ -208,6 +209,7 @@ const resources: Record<string, Resource[]> = {
   Billing: [
     { label: "Subscriptions", path: "billing/subscriptions" }, { label: "Invoices", path: "billing/invoices" },
     { label: "Payments", path: "billing/payments" }, { label: "Refunds", path: "billing/refunds" },
+    { label: "Customers", path: "billing/customers" },
     { label: "Disputes", path: "billing/disputes" }, { label: "Provider events", path: "billing/provider-events" },
     { label: "Reconciliation", path: "billing/reconciliation-runs" },
   ],
@@ -1026,7 +1028,7 @@ function Workspace({
       setItems([]);
       return;
     }
-    if (selectedResource.path === "oauth-resources") { setLoading(false); return; }
+    if (["oauth-resources", "billing/customers"].includes(selectedResource.path)) { setLoading(false); return; }
     let current = true;
     setLoading(true);
     api
@@ -1155,7 +1157,8 @@ function Workspace({
         ))}
       </div>
       <div className="resource-view" key={selectedResource.path}>
-        {selectedResource.path === "oauth-resources" ? <OAuthResources key={application.id} applicationID={application.id} enabled={application.internal_config?.resource_authorization_enabled === true} request={resourceRequest} /> : <>
+        {selectedResource.path === "billing/customers" ? <BillingCustomers key={application.id} applicationID={application.id} api={api} /> :
+        selectedResource.path === "oauth-resources" ? <OAuthResources key={application.id} applicationID={application.id} enabled={application.internal_config?.resource_authorization_enabled === true} request={resourceRequest} /> : <>
         {section === "Audit" && <AuditExport application={application} setMessage={setMessage} />}
         {selectedResource.path === "event-types" && <EventTypeCreator application={application} setMessage={setMessage} onCreated={() => setRefresh((value) => value + 1)} />}
         {selectedResource.path === "webhooks" && <WebhookCreator application={application} setMessage={setMessage} onCreated={() => setRefresh((value) => value + 1)} />}

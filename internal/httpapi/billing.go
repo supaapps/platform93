@@ -188,6 +188,11 @@ func (s *Server) createCheckoutSession(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_external_reference", "External reference must contain between 1 and 255 characters.")
 		return
 	}
+	// Recovery may itself contact the provider. Check again under the
+	// reservation lock to close the race with a concurrent policy change.
+	if !directCheckoutAllowed(w, r, s.app.DB, request.SubjectType, request.SubjectID) {
+		return
+	}
 	if !s.billingRedirectAllowed(r, request.SuccessURI) || !s.billingRedirectAllowed(r, request.CancelURI) {
 		kernel.WriteProblem(w, r, 422, "redirect_not_allowed", "Checkout redirects must exactly match an enabled client redirect URI.")
 		return

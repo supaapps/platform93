@@ -292,6 +292,11 @@ func New(app *platform.App, adminAssets string) http.Handler {
 			r.Post("/control/applications/{application_id}/local-entitlement-requests/{request_id}/reopen", s.reopenLocalRequest)
 			r.Get("/control/applications/{application_id}/local-entitlement-requests", s.adminListLocalRequests)
 			r.Get("/control/applications/{application_id}/local-entitlement-requests/{request_id}", s.adminGetLocalRequest)
+			r.With(requireBillingAdmin).Get("/control/applications/{application_id}/billing/customers", s.billingCustomers)
+			r.With(requireBillingAdmin).Get("/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}", s.billingCustomers)
+			r.With(requireBillingAdmin).Patch("/control/applications/{application_id}/billing/customers/{subject_type}/{subject_id}", s.updateBillingCustomer)
+			r.With(requireBillingAdmin).Get("/control/applications/{application_id}/billing/payment-choices", s.billingChoicePolicy)
+			r.With(requireBillingAdmin).Put("/control/applications/{application_id}/billing/payment-choices", s.billingChoicePolicy)
 			r.Post("/control/applications/{application_id}/billing/providers", s.createBillingProvider)
 			r.Get("/control/applications/{application_id}/billing/providers", s.listBillingProviders)
 			r.Get("/control/applications/{application_id}/billing/providers/{provider_id}", s.getBillingProvider)
@@ -728,6 +733,7 @@ WHERE organization_id=$1 AND control_user_id=$2`, ownerOrganizationID, actor.ID)
 					kernel.WriteProblem(w, r, http.StatusForbidden, "control_user_permission_required", "An organization owner or administrator is required for this operation.")
 					return
 				}
+				r = r.WithContext(context.WithValue(r.Context(), applicationAdminKey{}, canWrite))
 				organizationID = &ownerOrganizationID
 				r = r.WithContext(database.Application(r.Context(), applicationID))
 			} else if org := chi.URLParam(r, "organization_id"); org != "" {
