@@ -130,27 +130,34 @@ func (s *Server) refundFunding(w http.ResponseWriter, r *http.Request, app, paym
 		kernel.WriteProblem(w, r, 422, "refund_unavailable", "The original payment or unspent credit is unavailable.")
 		return
 	}
-	// Keep the reservation on ambiguous errors. A retry reuses both keys.
-	form := url.Values{"payment_intent": {intent}, "amount": {strconv.FormatInt(result.Amount, 10)}, "metadata[platform93_payment_id]": {payment}, "metadata[platform93_return_key]": {key}}
-	if reason != "" {
-		form.Set("reason", reason)
-	}
-	body, err := stripeRequest(ctx, http.MethodPost, "https://api.stripe.com/v1/refunds", secret, version, key, form)
-	var rejected stripeHTTPError
-	if errors.As(err, &rejected) && (rejected.StatusCode == 400 || rejected.StatusCode == 402 || rejected.StatusCode == 422) {
-		// A definitive rejection has no refund object. Never release a
-		// reservation already claimed by a concurrent provider callback.
-		_, releaseErr := s.app.DB.Exec(ctx, `UPDATE billing_prepaid_returns SET state='released',status='rejected',updated_at=clock_timestamp()
+	var obj map[string]any
+	if result.ReconcileOnly {
+		obj = lookupFundingRefund(ctx, secret, version, payment, intent, currency, key, result.Amount)
+	} else {
+		// Keep the reservation on ambiguous errors. A retry reuses both keys.
+		form := url.Values{"payment_intent": {intent}, "amount": {strconv.FormatInt(result.Amount, 10)}, "metadata[platform93_payment_id]": {payment}, "metadata[platform93_return_key]": {key}}
+		if reason != "" {
+			form.Set("reason", reason)
+		}
+		body, err := stripeRequest(ctx, http.MethodPost, "https://api.stripe.com/v1/refunds", secret, version, key, form)
+		var rejected stripeHTTPError
+		if errors.As(err, &rejected) && (rejected.StatusCode == 400 || rejected.StatusCode == 402 || rejected.StatusCode == 422) {
+			// A definitive rejection has no refund object. Never release a
+			// reservation already claimed by a concurrent provider callback.
+			_, releaseErr := s.app.DB.Exec(ctx, `UPDATE billing_prepaid_returns SET state='released',status='rejected',updated_at=clock_timestamp()
  WHERE application_id=$1 AND request_key=$2 AND provider_id IS NULL AND state='held'`, app, key)
-		if releaseErr != nil {
-			billingUnavailable(w, r)
+			if releaseErr != nil {
+				billingUnavailable(w, r)
+				return
+			}
+			kernel.WriteProblem(w, r, 422, "refund_unavailable", "The provider rejected the refund.")
 			return
 		}
-		kernel.WriteProblem(w, r, 422, "refund_unavailable", "The provider rejected the refund.")
-		return
+		if err != nil || json.Unmarshal(body, &obj) != nil {
+			obj = nil
+		}
 	}
-	var obj map[string]any
-	if err != nil || json.Unmarshal(body, &obj) != nil || stripeObjectID(obj["payment_intent"]) != intent || int64Number(obj["amount"]) != result.Amount || stringValue(obj["id"]) == "" {
+	if stripeObjectID(obj["payment_intent"]) != intent || obj["amount"] != float64(result.Amount) || stringValue(obj["id"]) == "" {
 		kernel.WriteProblem(w, r, 502, "refund_failed", "The provider refund requires reconciliation.")
 		return
 	}
@@ -166,4 +173,56 @@ func (s *Server) refundFunding(w http.ResponseWriter, r *http.Request, app, paym
 		return
 	}
 	kernel.WriteJSON(w, 201, map[string]any{"id": id, "provider_refund_id": obj["id"], "status": status, "amount_minor": result.Amount, "currency": currency})
+}
+
+// Never infer rejection from absence. Even a matching first page isn't proof
+// of uniqueness until the provider confirms the end of the list.
+func lookupFundingRefund(ctx context.Context, secret, version, payment, intent, currency, key string, amount int64) map[string]any {
+	form := url.Values{"payment_intent": {intent}, "limit": {"100"}}
+	seen := make(map[string]bool)
+	var match map[string]any
+	for range 10 {
+		body, err := stripeRequest(ctx, http.MethodGet, "https://api.stripe.com/v1/refunds", secret, version, "", form)
+		var page struct {
+			Data []map[string]any
+			More *bool `json:"has_more"`
+		}
+		if err != nil || json.Unmarshal(body, &page) != nil || page.More == nil || page.Data == nil {
+			return nil
+		}
+		var cursor string
+		for _, refund := range page.Data {
+			cursor = stringValue(refund["id"])
+			metadata, ok := refund["metadata"].(map[string]any)
+			if !ok || strings.TrimSpace(cursor) == "" || seen[cursor] || stripeObjectID(refund["payment_intent"]) != intent {
+				return nil
+			}
+			seen[cursor] = true
+			requestKey, present := metadata["platform93_return_key"]
+			if present && stringValue(requestKey) == "" {
+				return nil
+			}
+			if requestKey != key {
+				continue
+			}
+			if match != nil || metadataString(refund, "platform93_payment_id") != payment ||
+				refund["amount"] != float64(amount) || !strings.EqualFold(stringValue(refund["currency"]), currency) {
+				return nil
+			}
+			switch refund["status"] {
+			case "pending", "requires_action", "succeeded", "failed", "canceled":
+				match = refund
+			default:
+				return nil
+			}
+		}
+		if !*page.More {
+			return match
+		}
+		if cursor == "" {
+			return nil
+		}
+		form.Set("starting_after", cursor)
+	}
+	return nil
 }

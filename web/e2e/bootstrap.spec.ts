@@ -859,6 +859,7 @@ test("bootstraps a clean installation and creates its first application", async 
   await expect(page.getByText("Application retired and live credentials revoked.")).toBeVisible();
   await developmentCard.getByRole("button", { name: "Restore Development", exact: true }).click();
   await expect(page.getByText("Application restored. Previously revoked credentials remain revoked.")).toBeVisible();
+  await expect(nativeSelect(page.getByLabel("Access context")).locator("option").filter({ hasText: /^Development$/ })).toHaveCount(1);
   await chooseSelect(page.getByLabel("Access context"), { label: "Development" });
   await expect(page.locator(".context-header").getByText("Development", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
