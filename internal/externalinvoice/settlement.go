@@ -53,28 +53,52 @@ func (a account) status(ctx context.Context, tx pgx.Tx, entry *uuid.UUID) (Statu
 	return s, err
 }
 
-func registerLines(ctx context.Context, tx pgx.Tx, tenant uuid.UUID, rec Record) error {
+// RegisterLines restores a matched invoice from authenticated metadata. Callers
+// hold at least a shared profile lock. Concurrent history readers can restore
+// the same immutable lines, in the same document order.
+func RegisterLines(ctx context.Context, tx pgx.Tx, tenant uuid.UUID, rec Record) error {
+	if rec.Status != "matched" || rec.Document.Kind != "invoice" || rec.Document.Gross == nil ||
+		len(rec.Links) == 0 || len(rec.Links) != len(rec.Document.Lines) {
+		return ErrInvalid
+	}
 	var due *time.Time
 	if rec.Document.Due != "" {
 		d, err := time.Parse(time.DateOnly, rec.Document.Due)
 		if err != nil {
-			return err
+			return ErrInvalid
 		}
 		due = &d
 	}
 	// Match by line identity, never by the order of the uploaded array.
-	links := map[string]string{}
+	links := map[string]uuid.UUID{}
+	seen := map[uuid.UUID]bool{}
 	for _, link := range rec.Links {
-		links[link.ID] = link.OrderLine
+		id, err := uuid.Parse(link.OrderLine)
+		if err != nil || id == uuid.Nil || seen[id] || link.ID == "" {
+			return ErrInvalid
+		}
+		seen[id] = true
+		links[link.ID] = id
 	}
-	ids := make([]string, 0, len(rec.Links))
+	ids := make([]uuid.UUID, 0, len(rec.Links))
 	amounts := make([]int64, 0, len(rec.Links))
+	remaining := *rec.Document.Gross
 	for _, line := range rec.Document.Lines {
-		ids = append(ids, links[line.ID])
+		id, ok := links[line.ID]
+		if !ok || line.Gross == nil || *line.Gross <= 0 || *line.Gross > remaining {
+			return ErrInvalid
+		}
+		delete(links, line.ID)
+		remaining -= *line.Gross
+		ids = append(ids, id)
 		amounts = append(amounts, *line.Gross)
 	}
+	if remaining != 0 {
+		return ErrInvalid
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO billing_settlement_lines(application_id,invoice_id,order_line_id,gross_minor,due_on)
- SELECT $1,$2,id,gross,$3 FROM unnest($4::uuid[],$5::bigint[]) AS l(id,gross)`, tenant, rec.ID, due, ids, amounts)
+ SELECT $1,$2,id,gross,$3 FROM unnest($4::uuid[],$5::bigint[]) AS l(id,gross)
+ ON CONFLICT (application_id,invoice_id,order_line_id) DO NOTHING`, tenant, rec.ID, due, ids, amounts)
 	return err
 }
 
@@ -102,15 +126,14 @@ func lockInvoice(ctx context.Context, tx pgx.Tx, app *platform.App, tenant, id u
 	if err != nil {
 		return a, err
 	}
-	raw, err := app.Vault.Decrypt(cipher, key(tenant, id, "metadata"))
+	rec, err := Metadata(app, tenant, id, cipher)
 	if err != nil {
 		return a, err
 	}
-	var rec Record
-	if err = json.Unmarshal(raw, &rec); err != nil {
-		return a, err
+	if rec.ID != id {
+		return a, ErrScope
 	}
-	return a, registerLines(ctx, tx, tenant, rec)
+	return a, RegisterLines(ctx, tx, tenant, rec)
 }
 
 // A nil input reads the current projection. Never authorize a waiver via a

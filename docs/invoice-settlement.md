@@ -59,7 +59,9 @@ a new accounting ID and number, and the original invoice's ID in `corrects_id`.
   gross amount on the named invoice lines. A note documenting a prior
   settlement waiver must include `waiver_id` (the waiver settlement ID) and
   match its exact gross line split. It records evidence, not another release.
-  The amount remains in `waived_minor`, not both columns.
+  The note appears as `credited` in history but adds no settlement parts or
+  ledger posting. A fully waived invoice stays `waived`; the amount remains
+  in `waived_minor`, not both columns.
 - A negative service correction run has already released exposure via the
   original ledger correction. Importing its note is evidence only. A service
   waiver counts as waived; a reversed service counts as credited. Reverse
@@ -89,8 +91,12 @@ IDs are UUIDs, status is text and the four amount columns are bigint in the
 invoice currency. The API also returns `currency` and, on POST, `settlement_id`.
 For a reconciled invoice the four nonnegative amounts sum to the original
 gross. Review rows have no allocatable amount. For older encrypted documents
-without projection data, the first authorized settlement GET or POST restores
-gross amounts and due dates under lock. Until then the SQL row reports
+without projection data, the first authorized settlement GET or POST or
+[history page](invoice-history.md) containing the invoice restores gross
+amounts and due dates. Settlement GET takes the same exclusive profile lock
+as POST, even when no restoration is needed. Use a writable database and
+avoid tight polling: reads can delay other settlements for that profile.
+Until restoration the SQL row reports
 `review` with zero amounts, not an estimated balance.
 
 Status precedence: `review` for unmatched or uninitialized records; at zero
@@ -100,6 +106,12 @@ in UTC, followed by `partially_paid` for a positive payment, otherwise `open`.
 A missing due date never ages into overdue.
 
 The signed outbox event `billing.invoice.status_changed` carries only
-`invoice_id` and `status` in its data. It signals committed changes, not
-clock ticks. Read the projection for current amounts or date-driven changes.
+`invoice_id` and `status` in its data. It is a snapshot, not a transition:
+two distinct payments may both emit `partially_paid`. Replaying an accepted
+payment or restoring lines on GET emits nothing. Read the projection for
+current amounts or date-driven changes.
 Deduplicate deliveries by event ID; never use event arrival order as a ledger.
+
+Migration 00042 refuses to roll back a nonempty settlement journal. Otherwise
+downgrade removes the projection and platform event definition, not previously
+queued events. Account for pending deliveries before downgrading.
