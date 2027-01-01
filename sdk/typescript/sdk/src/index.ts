@@ -1,4 +1,5 @@
 export * as generated from "./generated/index.js";
+import type { SecurityContactRequestWritable, SecurityContactChallenge, SecurityContacts } from "./generated/types.gen.js";
 export type { AccountChange, AccountChanges } from "./generated/types.gen.js";
 import type { AccountChange, AccountChanges, PasswordChange, PasswordResetVerifyWritable, AccountChallengeWritable } from "./generated/types.gen.js";
 export * from "./administration.js";
@@ -159,6 +160,10 @@ export class ApplicationClient {
   listCatalog() { return this.client.request<Page<Product>>("GET", this.path("/catalog/products")); }
   signUp(input: PasswordSignUp) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/password/sign-up"), input); }
   signIn(input: PasswordSignIn) { return this.client.request<AuthenticationResult>("POST", this.path("/auth/password/sign-in"), input); }
+  listSecurityContacts() { return this.client.request<SecurityContacts>("GET", this.path("/me/security-contacts")); }
+  startSecurityContact(input: SecurityContactRequestWritable) { return this.client.request<SecurityContactChallenge>("POST", this.path("/me/security-contacts"), input); }
+  verifySecurityContact(id: string, code: string) { return this.client.request<AccountChange>("POST", this.path(`/me/security-contacts/${encodeURIComponent(id)}/verify`), {code}); }
+  removeSecurityContact(id: string) { return this.client.request<AccountChange>("DELETE", this.path(`/me/security-contacts/${encodeURIComponent(id)}`)); }
   listAccountChanges() { return this.client.request<AccountChanges>("GET", this.path("/me/account-changes")); }
   cancelAccountChange(id: string) { return this.client.request<void>("POST", this.path(`/me/account-changes/${encodeURIComponent(id)}/cancel`)); }
   changePassword(input: PasswordChange) { return this.client.request<void | AccountChange>("POST", this.path("/me/password/change"), input); }

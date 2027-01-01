@@ -51,6 +51,11 @@ func NewSafeHTTPClient(timeout time.Duration) *http.Client {
 	}}
 }
 
+// PublicAddress pins a validated dial target for non-HTTP transports.
+func PublicAddress(ctx context.Context, hostname string) (netip.Addr, error) {
+	return resolvePublic(ctx, hostname)
+}
+
 func resolvePublic(ctx context.Context, hostname string) (netip.Addr, error) {
 	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
 	if err != nil || len(addresses) == 0 {

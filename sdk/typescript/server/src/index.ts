@@ -193,6 +193,7 @@ export class Platform93MachineClient {
     return this.request<generated.QueuedNotification>("POST", "/notifications", input, idempotencyKey);
   }
   createInvitation(input: CreateInvitation, idempotencyKey: string): Promise<import("@supaapps/platform93-sdk").InvitationDeliveryResult> { return this.administration().createInvitation(input, idempotencyKey); }
+  sendSecurityAlert(input: generated.SecurityAlertRequest) { return this.request<void>("POST", "/security-alerts", input); }
   listInvitations() { return this.request<Page<Invitation>>("GET", "/invitations"); }
   getInvitation(id: string) { return this.request<Invitation>("GET", `/invitations/${encodeURIComponent(id)}`); }
   resendInvitation(id: string, reason: string, etag: string, idempotencyKey: string): Promise<import("@supaapps/platform93-sdk").InvitationRotationResult> { return this.administration().rotateInvitation(id, {send_email:true,reason}, etag, idempotencyKey); }

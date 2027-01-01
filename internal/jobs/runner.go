@@ -174,7 +174,10 @@ type deliverySweepWorker struct {
 }
 
 func (w *deliverySweepWorker) Work(ctx context.Context, _ *river.Job[deliverySweepArgs]) error {
-	return runDeliverySweeps(ctx, w.runner.deliverNotification, w.runner.deliverWebhook)
+	security := make(chan error, 1)
+	go func() { security <- w.runner.sweepSecurity(ctx) }()
+	ordinary := runDeliverySweeps(ctx, w.runner.deliverNotification, w.runner.deliverWebhook)
+	return errors.Join(ordinary, <-security)
 }
 
 func runDeliverySweeps(ctx context.Context, notification, webhook func(context.Context) (bool, error)) error {

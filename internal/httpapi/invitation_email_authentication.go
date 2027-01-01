@@ -116,6 +116,10 @@ func (s *Server) startInvitationEmailAuthentication(w http.ResponseWriter, r *ht
 	kernel.WriteJSON(w, 202, map[string]any{"challenge_id": challenge, "invitation_id": id, "expires_in": 600})
 }
 
+func (s *Server) recipientCodeMatches(digest []byte, code string, attempts int) bool {
+	return attempts < 8 && code != "" && equalBytes(digest, s.app.Vault.Digest(strings.ToUpper(code)))
+}
+
 func (s *Server) verifyInvitationRecipient(w http.ResponseWriter, r *http.Request, tx pgx.Tx, id, email string, version int64, in invitationCredential, requireMailbox bool) bool {
 	if !requireMailbox && r.Header.Get("Authorization") != "" {
 		var verified bool
@@ -142,7 +146,7 @@ func (s *Server) verifyInvitationRecipient(w http.ResponseWriter, r *http.Reques
 	var code, link []byte
 	var attempts int
 	err := tx.QueryRow(r.Context(), `SELECT code_digest,link_digest,attempts FROM invitation_email_challenges WHERE id=$1 AND application_id=$2 AND invitation_id=$3 AND invitation_version=$4 AND code_challenge=$5 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, in.AuthenticationChallengeID, chi.URLParam(r, "application_id"), id, version, in.CodeChallenge).Scan(&code, &link, &attempts)
-	valid := err == nil && attempts < 8 && ((in.AuthenticationCode != "" && equalBytes(code, s.app.Vault.Digest(strings.ToUpper(in.AuthenticationCode)))) || (in.AuthenticationLinkToken != "" && equalBytes(link, s.app.Vault.Digest(in.AuthenticationLinkToken))))
+	valid := err == nil && attempts < 8 && (s.recipientCodeMatches(code, in.AuthenticationCode, attempts) || (in.AuthenticationLinkToken != "" && equalBytes(link, s.app.Vault.Digest(in.AuthenticationLinkToken))))
 	if !valid {
 		if err == nil {
 			// Before this point acceptance only reads/locks rows. Commit only the

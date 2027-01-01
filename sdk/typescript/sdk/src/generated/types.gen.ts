@@ -2739,13 +2739,40 @@ export type AccessTokenVerificationRequest = {
 
 export type PasswordResetContinuation = AccountChange | AuthenticationContinuation;
 
+export type SecurityContactRequest = {
+    channel: 'email' | 'sms' | 'webhook';
+    destination: string;
+    replaces?: Uuid;
+};
+
+export type SecurityContactChallenge = {
+    contact_id: Uuid;
+};
+
+export type SecurityContactProof = {
+    code: string;
+};
+
+export type SecurityContacts = {
+    items: Array<{
+        id: Uuid;
+        channel: 'email' | 'sms' | 'webhook';
+    }>;
+};
+
+export type SecurityAlertRequest = {
+    user_id: Uuid;
+    event_id: Uuid;
+    template: 'suspicious_activity';
+};
+
 export type AccountChangeCancellation = {
     code: string;
 };
 
 export type AccountChange = {
     id: Uuid;
-    action: 'email' | 'password' | 'recovery' | 'mfa_removal' | 'unlink';
+    action: 'email' | 'password' | 'recovery' | 'mfa_removal' | 'unlink' | 'security_contact';
     status: 'pending' | 'cancelled' | 'applied';
     apply_after: string;
 };
@@ -2761,6 +2788,10 @@ export type AccountChangeTiers = {
 };
 
 export type AccountChangeDelays = {
+    /**
+     * Always subject to the one-hour and email hold floors.
+     */
+    security_contact?: number;
     email?: number;
     password?: number;
     recovery?: number;
@@ -3653,6 +3684,16 @@ export type AcceptControlUserInvitationWritable = {
 };
 
 export type PasswordResetContinuationWritable = AccountChange | AuthenticationContinuationWritable;
+
+export type SecurityContactRequestWritable = {
+    channel: 'email' | 'sms' | 'webhook';
+    destination: string;
+    /**
+     * Shared signing key required only for webhooks
+     */
+    signing_key?: string;
+    replaces?: Uuid;
+};
 
 export type PasswordSignInWritable = {
     email: string;
@@ -11908,6 +11949,98 @@ export type CancelAccountChangeByCodeResponses = {
 };
 
 export type CancelAccountChangeByCodeResponse = CancelAccountChangeByCodeResponses[keyof CancelAccountChangeByCodeResponses];
+
+export type SendSecurityAlertData = {
+    body: SecurityAlertRequest;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/security-alerts';
+};
+
+export type SendSecurityAlertResponses = {
+    /**
+     * Accepted without disclosing contacts; requires machine security-alerts/send scope
+     */
+    204: void;
+};
+
+export type SendSecurityAlertResponse = SendSecurityAlertResponses[keyof SendSecurityAlertResponses];
+
+export type ListSecurityContactsData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/security-contacts';
+};
+
+export type ListSecurityContactsResponses = {
+    /**
+     * Active contacts for the direct session
+     */
+    200: SecurityContacts;
+};
+
+export type ListSecurityContactsResponse = ListSecurityContactsResponses[keyof ListSecurityContactsResponses];
+
+export type StartSecurityContactData = {
+    body: SecurityContactRequestWritable;
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/security-contacts';
+};
+
+export type StartSecurityContactResponses = {
+    /**
+     * Destination proof queued
+     */
+    202: SecurityContactChallenge;
+};
+
+export type StartSecurityContactResponse = StartSecurityContactResponses[keyof StartSecurityContactResponses];
+
+export type VerifySecurityContactData = {
+    body: SecurityContactProof;
+    path: {
+        application_id: Uuid;
+        contact_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/security-contacts/{contact_id}/verify';
+};
+
+export type VerifySecurityContactResponses = {
+    /**
+     * Ownership verified; activation held
+     */
+    202: AccountChange;
+};
+
+export type VerifySecurityContactResponse = VerifySecurityContactResponses[keyof VerifySecurityContactResponses];
+
+export type RemoveSecurityContactData = {
+    body?: never;
+    path: {
+        application_id: Uuid;
+        contact_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/me/security-contacts/{contact_id}';
+};
+
+export type RemoveSecurityContactResponses = {
+    /**
+     * Removal held
+     */
+    202: AccountChange;
+};
+
+export type RemoveSecurityContactResponse = RemoveSecurityContactResponses[keyof RemoveSecurityContactResponses];
 
 export type ListMyAccountChangesData = {
     body?: never;

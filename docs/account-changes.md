@@ -1,5 +1,8 @@
 # Delayed account changes
 
+For secondary destinations see [Security contacts](security-contacts.md).
+They always have a hold, even when other account changes have no delay.
+
 Existing applications have no hold. In application settings, open **Account
 change delays** under authentication and access. Configure a verified email
 provider first. An account must have an existing verified primary email before

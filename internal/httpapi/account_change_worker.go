@@ -123,6 +123,8 @@ func (s *Server) applyEvidence(ctx context.Context, tx pgx.Tx, app, user string,
 	var err error
 	var event string
 	switch e.Action {
+	case "security_contact":
+		return applySecurityContact(ctx, tx, app, user, e)
 	case "email":
 		result, err = tx.Exec(ctx, `UPDATE users SET email=$3,normalized_email=$3,email_verified_at=now(),version=version+1,updated_at=now()
  WHERE application_id=$1 AND id=$2 AND EXISTS(SELECT 1 FROM login_challenges WHERE application_id=$1 AND requested_by_user_id=$2 AND id=$4 AND normalized_email=$3 AND consumed_at IS NOT NULL AND intent='change_email')`, app, user, e.Target, e.ProofID)

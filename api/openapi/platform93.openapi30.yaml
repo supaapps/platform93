@@ -7156,6 +7156,97 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/AccountChangeCancelled'
+  /v1/applications/{application_id}/security-alerts:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: sendSecurityAlert
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityAlertRequest'
+      responses:
+        '204':
+          description: Accepted without disclosing contacts; requires machine security-alerts/send scope
+  /v1/applications/{application_id}/me/security-contacts:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    get:
+      operationId: listSecurityContacts
+      tags:
+        - Identity
+      responses:
+        '200':
+          description: Active contacts for the direct session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityContacts'
+    post:
+      operationId: startSecurityContact
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityContactRequest'
+      responses:
+        '202':
+          description: Destination proof queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityContactChallenge'
+  /v1/applications/{application_id}/me/security-contacts/{contact_id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: contact_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    post:
+      operationId: verifySecurityContact
+      tags:
+        - Identity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityContactProof'
+      responses:
+        '202':
+          description: Ownership verified; activation held
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountChange'
+  /v1/applications/{application_id}/me/security-contacts/{contact_id}:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: contact_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/UUID'
+    delete:
+      operationId: removeSecurityContact
+      tags:
+        - Identity
+      responses:
+        '202':
+          description: Removal held
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountChange'
   /v1/applications/{application_id}/me/account-changes:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -19459,6 +19550,86 @@ components:
       oneOf:
         - $ref: '#/components/schemas/AccountChange'
         - $ref: '#/components/schemas/AuthenticationContinuation'
+    SecurityContactRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - channel
+        - destination
+      properties:
+        channel:
+          type: string
+          enum:
+            - email
+            - sms
+            - webhook
+        destination:
+          type: string
+          maxLength: 512
+        signing_key:
+          type: string
+          description: Shared signing key required only for webhooks
+          minLength: 32
+          maxLength: 128
+          writeOnly: true
+        replaces:
+          $ref: '#/components/schemas/UUID'
+    SecurityContactChallenge:
+      type: object
+      additionalProperties: false
+      required:
+        - contact_id
+      properties:
+        contact_id:
+          $ref: '#/components/schemas/UUID'
+    SecurityContactProof:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          writeOnly: true
+    SecurityContacts:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - id
+              - channel
+            properties:
+              id:
+                $ref: '#/components/schemas/UUID'
+              channel:
+                type: string
+                enum:
+                  - email
+                  - sms
+                  - webhook
+    SecurityAlertRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - event_id
+        - template
+      properties:
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        event_id:
+          $ref: '#/components/schemas/UUID'
+        template:
+          type: string
+          enum:
+            - suspicious_activity
     AccountChangeCancellation:
       type: object
       additionalProperties: false
@@ -19487,6 +19658,7 @@ components:
             - recovery
             - mfa_removal
             - unlink
+            - security_contact
         status:
           type: string
           enum:
@@ -19520,6 +19692,11 @@ components:
       type: object
       additionalProperties: false
       properties:
+        security_contact:
+          type: integer
+          minimum: 0
+          maximum: 31536000
+          description: Always subject to the one-hour and email hold floors.
         email:
           type: integer
           minimum: 0
