@@ -24,6 +24,24 @@ def build(work, source, kind):
                     "-o", work / kind, "./internal/httpapi"], cwd=source, check=True)
 
 
+def published_probes(work):
+    consumer = work / BASE
+    result = subprocess.run(
+        [work / "candidate", "-test.v", "-test.run=^Test.*PublishedSDK"],
+        env=dict(os.environ, PLATFORM93_PUBLISHED_SDK_DIR=str(consumer),
+                 PLATFORM93_RELEASED_SDK=str(consumer / "node_modules/@supaapps/platform93-sdk")),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    required = {"TestBillingIdentityPublishedSDK", "TestBillingCustomerPublishedSDKDenial",
+                "TestPublishedSDKCheckoutSnapshot"}
+    passed = {line.split()[2] for line in result.stdout.splitlines()
+              if line.startswith("--- PASS: Test")}
+    if result.returncode or "--- SKIP:" in result.stdout or not required <= passed:
+        print(result.stdout, flush=True)
+        raise RuntimeError("incomplete published billing probes")
+    for name in sorted(passed):
+        print("PASS", BASE, name, flush=True)
+
+
 def matrix(work):
     # Go matches overlay paths against the physical working directory.
     work = work.resolve()
@@ -74,6 +92,7 @@ def matrix(work):
                 result.check_returncode()
                 if incomplete:
                     raise RuntimeError("incomplete billing matrix")
+            published_probes(work)
         finally:
             run("pg_ctl", "-D", data, "-m", "immediate", "-w", "stop")
 
