@@ -92,6 +92,15 @@ func TestFulfillmentTrial(t *testing.T) {
 	cardState(t, b, "(SELECT count(*) FROM entitlement_grants WHERE source_type='subscription' AND revoked_at IS NULL)=1")
 }
 
+func TestFulfillmentPaymentReadFailure(t *testing.T) {
+	b := newBillingReviewFixture(t)
+	path := "payments/" + uuid.NewString()
+	b.customerAdmin("GET", "payments/not-a-uuid", nil, 404)
+	b.customerAdmin("GET", path, nil, 404)
+	b.exec("ALTER FUNCTION public.eligible_entitlement_line(jsonb,uuid) RENAME TO unavailable_for_test")
+	b.customerAdmin("GET", path, nil, 503)
+}
+
 func TestFulfillmentCheckout(t *testing.T) {
 	for _, tc := range []struct {
 		name                                            string
