@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/pressly/goose/v3"
+	"github.com/supaapps/platform93/internal/database"
+	"github.com/supaapps/platform93/internal/kernel"
 	"github.com/supaapps/platform93/migrations"
 	"github.com/supaapps/platform93/sdk/go/client"
 )
@@ -188,6 +191,127 @@ func TestCatalogChallenge(t *testing.T) {
 		t.Fatal(got)
 	}
 	c.check(1)
+}
+
+func TestCatalogCrossApplication(t *testing.T) {
+	c := newCatalog(t, "requires_action")
+	first := c.charge(c.machine, "challenged", 200)
+	if first["status"] != "action_required" {
+		t.Fatal("expected a live challenge")
+	}
+	http.DefaultTransport = optionalCheckoutTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("cross-application access reached Stripe")
+		return nil, context.Canceled
+	})
+
+	// Give the sibling application its own valid payer and scoped machine.
+	f := *c.oauthSecurityFixture
+	f.application, f.user, f.session, f.client = uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	f.exec(`INSERT INTO applications(id,organization_id,name,slug)
+ SELECT $1,organization_id,'Sibling','sibling' FROM applications WHERE id=$2`, f.application, c.application)
+	f.exec(`INSERT INTO users(id,application_id,email,normalized_email,email_verified_at)
+ VALUES($1,$2,'user@example.test','user@example.test',now())`, f.user, f.application)
+	f.exec(`INSERT INTO user_sessions(id,application_id,user_id,refresh_digest,expires_at)
+ VALUES($1,$2,$3,$4,now()+interval '1 day')`, f.session, f.application, f.user, f.app.Vault.Digest("sibling-session"))
+	f.exec(`WITH role AS (INSERT INTO roles(application_id,key,name,scope,permissions)
+ VALUES($1,'payer','Payer','application',ARRAY['billing:payment_methods:manage']) RETURNING id)
+ INSERT INTO role_assignments(application_id,role_id,user_id) SELECT $1,id,$2 FROM role`, f.application, f.user)
+	f.exec(`INSERT INTO clients(id,application_id,client_id,name,client_type,allowed_grants,secret_digest,pkce_required)
+ VALUES($1,$2,$1::uuid::text,'Sibling','machine',ARRAY['client_credentials'],$3,true)`, f.client, f.application, f.app.Vault.Digest("fixture-secret"))
+	b := &billingReviewFixture{workspaceHTTPFixture: &workspaceHTTPFixture{oauthSecurityFixture: &f}}
+	machine := issueBillingTokens(b, []string{"billing:payments:charge"})("billing/payments/charge")
+	payer := permissionCheckToken(t, &f, f.scope("billing/payment_methods/manage"))
+	base := "/v1/applications/" + f.application
+	methods := "/subjects/user/" + f.user + "/billing/payment-methods"
+	if w := f.call("GET", base+methods, nil, payer, "192.0.2.1"); w.Code != 200 {
+		t.Fatal("sibling payer has no method access", w.Code)
+	}
+	auth := "/billing/payment-methods/" + c.id + "/authenticate"
+	body := map[string]any{"attempt_id": first["attempt_id"]}
+	for _, tc := range []struct {
+		subject, token string
+		want           int
+	}{
+		{c.user, c.token, 401},
+		{c.user, payer, 403},
+		{f.user, payer, 403},
+	} {
+		w := b.jsonCall("/subjects/user/"+tc.subject+auth, body, tc.token, "")
+		if w.Code != tc.want || strings.Contains(w.Body.String(), "client_secret") {
+			t.Fatalf("foreign challenge: got %d, want %d", w.Code, tc.want)
+		}
+	}
+	history := base + catalogPath
+	if w := f.call("GET", history, nil, c.machine, "192.0.2.1"); w.Code != 401 || strings.Contains(w.Body.String(), first["attempt_id"].(string)) {
+		t.Fatal("accepted foreign machine", w.Code)
+	}
+	for _, path := range []string{history, history + "?subject_type=user&subject_id=" + c.user} {
+		w := f.call("GET", path, nil, machine, "192.0.2.1")
+		var page struct{ Items []json.RawMessage }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.Items == nil || len(page.Items) != 0 {
+			t.Fatal("expected empty sibling history", w.Code)
+		}
+	}
+	c.check(0)
+}
+
+func TestCatalogCrashBeforeDispatch(t *testing.T) {
+	c := newCatalog(t, "succeeded")
+	reads := 0
+	http.DefaultTransport = optionalCheckoutTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.Host != "api.stripe.com" || r.URL.Path != "/v1/payment_intents" || r.URL.Query().Get("customer") != c.cardCustomer {
+			t.Error("only customer intent observations are allowed")
+			return nil, context.Canceled
+		}
+		reads++
+		return billingProviderJSON(map[string]any{"data": []any{}}, 200), nil
+	})
+
+	// Stop at the durable boundary before syncCatalog can dispatch the first POST.
+	const key = "before-dispatch"
+	ctx := database.Application(t.Context(), c.application)
+	ctx = kernel.WithActor(ctx, kernel.Actor{Type: "client", ID: c.client, ApplicationID: c.application})
+	r := httptest.NewRequestWithContext(ctx, "POST", "/v1/applications/"+c.application+catalogPath, nil)
+	r.Header.Set("Idempotency-Key", key)
+	var in catalogRequest
+	raw, err := json.Marshal(c.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := kernel.NewID()
+	s := &Server{app: c.httpApp}
+	if err := pgx.BeginFunc(ctx, s.app.DB, func(tx pgx.Tx) error {
+		return s.reserveCatalog(r, tx, uuid.MustParse(c.application), attempt, in, "catalog:"+checkoutRequestKey(r), kernel.RequestHash(r, raw))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var order string
+	if err := c.app.DB.QueryRow(ctx, "SELECT order_id FROM checkout_sessions WHERE id=$1", attempt).Scan(&order); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		w := c.b.jsonCall(catalogPath, c.input, c.machine, key)
+		var got map[string]any
+		if w.Code != 200 || w.Header().Get("Idempotent-Replayed") != "true" || json.Unmarshal(w.Body.Bytes(), &got) != nil ||
+			got["attempt_id"] != attempt.String() || got["order_id"] != order || got["status"] != "pending" || got["payment_id"] != nil || reads != i {
+			t.Fatalf("replay %d: expected unchanged pending attempt, HTTP %d, observations %d", i, w.Code, reads)
+		}
+	}
+	var pending bool
+	if err := c.app.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM checkout_sessions WHERE saved_method_id IS NOT NULL)=1
+ AND EXISTS(SELECT FROM checkout_sessions WHERE id=$1 AND saved_intent_id IS NULL AND saved_status='pending')
+ AND (SELECT count(*) FROM billing_orders)=1 AND EXISTS(SELECT FROM billing_orders WHERE id=$2 AND settled_attempt_id IS NULL)
+ AND NOT EXISTS(SELECT FROM payments) AND NOT EXISTS(SELECT FROM entitlement_grants)`, attempt, order).Scan(&pending); err != nil || !pending {
+		t.Fatal("unexpected collection or fulfillment", err)
+	}
 }
 
 func TestCatalogLostResponse(t *testing.T) {

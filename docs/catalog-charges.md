@@ -72,7 +72,11 @@ HTTP 200 reports the attempt, not necessarily funds:
   reads the original intent or looks up its attempt metadata on the dedicated
   Stripe customer. It never submits another payment. If a timeout or crash
   leaves no identifiable intent, keep the attempt pending and investigate
-  manually. Absence from a list is not proof of failure.
+  manually. A crash after the reservation commits but before dispatch can
+  leave the order pending indefinitely. An empty list cannot distinguish
+  that case from a lost response. Replay only observes provider state;
+  it cannot start the missing payment. Do not switch keys or create a
+  replacement charge to bypass the pending attempt.
 - `declined`: stop. Do not automatically retry with another card or route.
 - `action_required`: send only the local attempt ID to the original payer.
   In the signed-in payer UI, after explicit user action, call
