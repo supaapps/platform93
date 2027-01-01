@@ -31,10 +31,13 @@ def install(version, pins):
         check(entry["integrity"], integrity)
 
     Path("requirements.txt").write_text(
+        f"supaapps-platform93-auth=={version} --hash=sha256:{pins['identity_wheel_sha256']}\n"
         f"supaapps-platform93-webhooks=={version} --hash=sha256:{pins['wheel']}\n")
     run(sys.executable, "-m", "venv", "venv")
-    run("venv/bin/pip", "install", "--only-binary=:all:", "--require-hashes",
+    run("venv/bin/pip", "download", "--no-deps", "--only-binary=:all:", "--require-hashes",
         "--index-url=https://pypi.org/simple", "-r", "requirements.txt")
+    run("venv/bin/pip", "install", "--only-binary=:all:", "--index-url=https://pypi.org/simple",
+        *Path(".").glob("*.whl"))
 
     Path("composer.json").write_text(json.dumps({"require": {"supaapps/platform93": version}}))
     run("composer", "install", "--no-plugins", "--no-scripts", "--no-interaction",

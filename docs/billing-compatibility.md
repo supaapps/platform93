@@ -20,7 +20,7 @@ Each row pins the same version across these public artifacts:
 | sdk, server, events | npm @supaapps/platform93-{sdk,server,events} | npm tarball SHA-512 SRI |
 | go, mod | github.com/supaapps/platform93 | Go checksum database h1 for module and go.mod |
 | composer | Packagist supaapps/platform93 | Git commit for both source and dist, not a ZIP hash |
-| wheel | PyPI supaapps-platform93-webhooks | SHA-256 of wheel |
+| wheel, auth | PyPI supaapps-platform93-{webhooks,auth} | SHA-256 of each wheel |
 
 Refresh pins explicitly from the public registries before moving the boundary.
 Never substitute a workspace build or floating tag. A missing artifact, bad
@@ -47,11 +47,10 @@ migrates it through all pending migrations and serves with a restricted role.
   provider call, payment, checkout, event or grant. This is a price policy;
   there is no separate account strategy selector in this baseline.
 
-TypeScript server, Go and PHP clients obtain machine tokens and read billing
+TypeScript server, Go, PHP and Python clients obtain machine tokens and read billing
 and grants. A read-only machine cannot cancel billing. The shared HTTP control
 fixtures handle grant creation and approval, which are not user or machine
-convenience methods. Python publishes webhook verification, not a billing
-client. All four SDKs verify a signed envelope built from a stored grant event
+convenience methods. All four SDKs verify a signed envelope built from a stored grant event
 and reject tampering. Provider I/O is intercepted and counted; this is not a
 live payment or webhook delivery test.
 
