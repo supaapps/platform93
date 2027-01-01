@@ -111,8 +111,8 @@ two distinct payments may both emit `partially_paid`. Replaying an accepted
 payment or restoring lines on GET emits nothing. Read the projection for
 current amounts or date-driven changes.
 
-the overdue worker publishes the first date-driven overdue status if not
-already announced. Read the projection for current amounts and access.
+The overdue worker publishes the first date-driven overdue status if not
+already announced.
 
 On startup and every minute the worker checks up to 100 pending invoices.
 The signed `billing.invoice.overdue` event (1.0) carries only `invoice_id`
