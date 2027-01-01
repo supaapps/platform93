@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 import unittest
@@ -17,6 +18,88 @@ ISSUER = "https://issuer.example"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 SCOPE = capability_scope(APP, "documents:read")
 RESOURCE_FIXTURE = json.loads((Path(__file__).parents[4] / "conformance" / "resource-jwt.json").read_text())
+
+
+class MachineContractTests(unittest.TestCase):
+    def setUp(self):
+        self.requests = []
+
+        def transport(request):
+            if request.url.path == "/oidc/token":
+                self.assertNotIn("Step-Up-User", request.headers)
+                return httpx.Response(200, json={"access_token": "machine"})
+            self.assertEqual(request.headers["Authorization"], "Bearer machine")
+            self.requests.append(request)
+            return self.response
+
+        client = httpx.Client(transport=httpx.MockTransport(transport), follow_redirects=True)
+        self.addCleanup(client.close)
+        self.machine = MachineClient(base_url=ISSUER, application_id=APP, client_id="machine",
+                                     client_secret="fixture", client=client)
+        self.base = f"{ISSUER}/v1/applications/{APP}"
+
+    def test_orders(self):
+        path = self.base + "/billing/orders"
+        order = {"subject_type": "workspace", "subject_id": ID, "merchant_id": ID, "currency": "EUR",
+                 "total_minor": 250, "lines": [
+                     {"product_id": ID, "price_id": ID, "unit": "seat", "quantity": 1},
+                     {"description": "Setup", "quantity": 1, "unit": "item", "unit_amount_minor": 0,
+                      "currency_exponent": 2, "tax_behavior": "exclusive"}]}
+        result = {**order, "id": ID, "attempts": [{"id": ID, "status": "pending", "payment_ids": [ID]}]}
+        self.response = httpx.Response(201, json=result)
+        self.assertEqual(self.machine.create_billing_order(order, "order-key"), result)
+        request = self.requests[-1]
+        self.assertEqual((request.method, str(request.url)), ("POST", path))
+        self.assertEqual(json.loads(request.content), order)
+        self.assertEqual(request.headers["Idempotency-Key"], "order-key")
+        self.response = httpx.Response(200, json=result)
+        self.assertEqual(self.machine.get_billing_order("a/b")["attempts"][0]["payment_ids"], [ID])
+        page = {"items": [result], "next_cursor": ID}
+        self.response = httpx.Response(200, json=page)
+        self.assertEqual(self.machine.list_billing_orders(), page)
+        self.machine.list_billing_orders(cursor="a&b", limit=2)
+        for req, suffix in zip(self.requests[1:], ["/a%2Fb", "", "?cursor=a%26b&limit=2"], strict=True):
+            self.assertEqual((req.method, str(req.url), req.content), ("GET", path + suffix, b""))
+            self.assertNotIn("Idempotency-Key", req.headers)
+        with self.assertRaises(ValueError):
+            self.machine.create_billing_order(order, "")
+
+    def test_step_up(self):
+        action = {"operation_id": ID, "action": "approve", "workspace_id": ID, "target": "order",
+                  "requirement": {"strength": "mfa", "max_age_seconds": 60}}
+        payload = b"\x00\xff"
+        operation = {**action, "payload_sha256": hashlib.sha256(payload).hexdigest()}
+        challenge = {"challenge_id": ID, "nonce": "nonce", "expires_at": "2099-01-01T00:00:00Z",
+                     "methods": ["passkey_uv"], "requirement": {"strength": "passkey", "max_age_seconds": 30}}
+        self.response = httpx.Response(201, json=challenge)
+        self.assertEqual(self.machine.start_step_up("user", action, payload), challenge)
+        now = int(time.time())
+        receipt = {"operation": operation, "application_id": APP, "user_id": ID, "session_id": ID,
+                   "auth_time": now, "factor": "passkey_uv"}
+        self.response = httpx.Response(200, json=receipt)
+        self.assertEqual(self.machine.consume_step_up("user", "p93_step_test", action, payload), receipt)
+        for request, path, body in [
+            (self.requests[0], "challenges", operation),
+            (self.requests[1], "consume", {"operation": operation, "assertion": "p93_step_test"}),
+        ]:
+            self.assertEqual((request.method, str(request.url)), ("POST", self.base + "/service/step-up/" + path))
+            self.assertEqual(request.headers["Step-Up-User"], "user")
+            self.assertEqual(json.loads(request.content), body)
+        for change in [{"application_id": ID}, {"session_id": ""}, {"auth_time": now - 60},
+                       {"auth_time": now + 60}, {"factor": "password"}, {"operation": {**operation, "target": "other"}}]:
+            self.response = httpx.Response(200, json={**receipt, **change})
+            with self.assertRaises(ValueError):
+                self.machine.consume_step_up("user", "p93_step_test", action, payload)
+        self.response = httpx.Response(200, json=receipt)
+        with self.assertRaises(ValueError):
+            self.machine.consume_step_up("user", "p93_step_test", action, b"changed")
+        action["requirement"]["strength"] = "passkey"
+        self.response = httpx.Response(200, json={**receipt, "factor": "totp"})
+        with self.assertRaises(ValueError):
+            self.machine.consume_step_up("user", "p93_step_test", action, payload)
+        self.response = httpx.Response(307, headers={"Location": "https://other.example/"})
+        with self.assertRaises(httpx.HTTPStatusError):
+            self.machine.start_step_up("user", action, payload)
 
 
 class ResourceTests(unittest.TestCase):
