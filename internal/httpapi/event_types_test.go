@@ -116,6 +116,22 @@ func TestPlatformEventCatalogExamplesMatchContracts(t *testing.T) {
 	defer db.Close()
 
 	fixtures := eventCatalogFixtures(t)
+	for _, status := range []string{"pending", "cancelled", "applied"} {
+		raw, err := os.ReadFile("../../schemas/events/account-change-" + status + "-1.0.schema.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema map[string]any
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"$schema", "$id", "title"} {
+			delete(schema, key)
+		}
+		fixtures["account.change."+status] = eventCatalogFixture{schema: schema, example: map[string]any{
+			"schema_version": "1.0", "data": map[string]any{"action": "email", "user_id": kernel.NewID().String(), "change_id": kernel.NewID().String()},
+		}}
+	}
 	seen := make(map[string]bool)
 	rows, err := db.Query(context.Background(), `SELECT name,schema_version,data_schema,example_data
 FROM event_type_definitions WHERE application_id IS NULL AND source='platform93' ORDER BY name`)
