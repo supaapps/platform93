@@ -152,6 +152,23 @@ class ResourceTests(unittest.TestCase):
             machine = MachineClient(base_url=ISSUER, application_id=APP, client_id="machine", client_secret="fixture", client=http)
             self.assertEqual(machine.create_custom_checkout(order, "custom-order")["order_id"], ID)
 
+    def test_catalog_charge(self):
+        def transport(request):
+            if request.url.path == "/oidc/token":
+                return httpx.Response(200, json={"access_token": "machine"})
+            self.assertEqual(request.url.path, f"/v1/applications/{APP}/billing/catalog-charges")
+            if request.method == "GET":
+                return httpx.Response(200, json={"items": []})
+            self.assertEqual(request.headers["Idempotency-Key"], "charge-once")
+            return httpx.Response(200, json={"status": "pending"})
+
+        with httpx.Client(transport=httpx.MockTransport(transport)) as http:
+            machine = MachineClient(base_url=ISSUER, application_id=APP, client_id="machine", client_secret="fixture", client=http)
+            result = machine.charge_catalog(dict(subject_type="user", subject_id=ID, merchant_id=ID, payment_method_id=ID,
+                                                 price_id=ID, external_reference="sale", reason="Approved"), "charge-once")
+            self.assertEqual(result["status"], "pending")
+            self.assertEqual(machine.list_catalog_charges()["items"], [])
+
     def test_machine_postpaid_order(self):
         operation = {"action": "reserve", "attempt_id": ID, "previous_id": APP}
         receipt = {"attempt_id": ID, "status": "reserved", "amount_minor": 5000, "expires_at": "2026-10-01T00:15:00Z"}

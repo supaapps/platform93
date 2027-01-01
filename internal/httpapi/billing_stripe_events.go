@@ -48,7 +48,7 @@ AND (provider_session_id=$3 OR id::text=$4) ORDER BY (provider_session_id=$3) DE
 	var recharge, manual, eligible bool
 	err = tx.QueryRow(ctx, `WITH changed AS (
 UPDATE checkout_sessions c SET status=$1,provider_session_id=COALESCE(NULLIF($2,''),provider_session_id),updated_at=now()
-WHERE c.id=$3 AND c.application_id=$4 AND c.provider_connection_id=$5
+WHERE c.id=$3 AND c.application_id=$4 AND c.provider_connection_id=$5 AND c.saved_method_id IS NULL
 AND (c.order_id IS NULL OR c.provider_session_id IS NULL OR c.provider_session_id=NULLIF($2,'') OR $2='')
 AND (c.status<>'completed' OR $1='completed')
 RETURNING c.application_id,c.order_id,c.subject_type,c.subject_id,c.price_id,c.external_reference)
@@ -314,13 +314,17 @@ func (s *Server) normalizeStripePaymentTx(ctx context.Context, tx pgx.Tx, applic
 	var winner string
 	err = tx.QueryRow(ctx, `SELECT settled_attempt_id FROM billing_orders WHERE application_id=$1
  AND settled_connection_id=$2 AND provider_intent_id=$3
- UNION SELECT id FROM checkout_sessions WHERE application_id=$1 AND provider_connection_id=$2 AND (recharge_intent_id=$3 OR manual_intent_id=$3)`, applicationID, connectionID, providerPaymentID).Scan(&winner)
+ UNION SELECT id FROM checkout_sessions WHERE application_id=$1 AND provider_connection_id=$2 AND (recharge_intent_id=$3 OR manual_intent_id=$3 OR saved_intent_id=$3)`, applicationID, connectionID, providerPaymentID).Scan(&winner)
 	if err == nil {
 		if checkoutID != nil && *checkoutID != winner {
 			return errStripeAssociation
 		}
 		checkoutID = &winner
 	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	saved, skip, err := observeCatalog(ctx, tx, applicationID, connectionID, checkoutID, object)
+	if err != nil || skip {
 		return err
 	}
 	authorization, stale, err := s.readAuthorization(ctx, tx, applicationID, connectionID, checkoutID, object)
@@ -416,6 +420,9 @@ RETURNING id,checkout_session_id`, kernel.NewID(), applicationID, connectionID, 
 	}
 	if err == nil && checkoutID != nil && stringValue(object["status"]) == "succeeded" {
 		err = s.settlePayment(ctx, tx, applicationID, connectionID, *checkoutID, paymentID, providerPaymentID, object)
+		if err == nil && saved {
+			err = s.fulfillCatalog(ctx, tx, applicationID, connectionID, *checkoutID, providerPaymentID)
+		}
 		if err == nil && authorization != nil {
 			err = s.fulfillCapturedCard(ctx, tx, applicationID, connectionID, *checkoutID, providerPaymentID)
 		}

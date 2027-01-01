@@ -11,6 +11,7 @@ import (
 // OffSessionUse must come from the obligation, not the selected method.
 // The caller remains responsible for the due date and exactly-once reservation.
 type OffSessionUse struct {
+	CatalogPrice                                    uuid.UUID
 	Application, Profile, Merchant, Provider, Payer uuid.UUID
 	Purpose, Timing, Currency                       string
 	AmountMinor                                     int64
@@ -28,9 +29,13 @@ func LockOffSessionMethod(ctx context.Context, tx pgx.Tx, id uuid.UUID, use OffS
 	err := tx.QueryRow(ctx, `SELECT provider_customer_id,payment_method_id FROM payment_method_consents
  WHERE id=$1 AND application_id=$2 AND profile_id=$3 AND merchant_id=$4 AND provider_connection_id=$5 AND payer_id=$6
  AND purpose=$7 AND timing=$8 AND currency=$9 AND max_amount_minor>=$10
+ AND catalog_price_id IS NOT DISTINCT FROM $11::uuid
+ AND (catalog_price_id IS NULL OR (max_amount_minor=$10 AND NOT EXISTS (
+   SELECT FROM checkout_sessions WHERE application_id=$2 AND saved_method_id=$1)))
  AND activated_at IS NOT NULL AND revoked_at IS NULL
  AND make_date(exp_year,exp_month,1)+interval '1 month'>now() AT TIME ZONE 'UTC' FOR SHARE`,
-		id, use.Application, use.Profile, use.Merchant, use.Provider, use.Payer, use.Purpose, use.Timing, use.Currency, use.AmountMinor).Scan(&method.Customer, &method.Method)
+		id, use.Application, use.Profile, use.Merchant, use.Provider, use.Payer, use.Purpose, use.Timing, use.Currency, use.AmountMinor,
+		uuid.NullUUID{UUID: use.CatalogPrice, Valid: use.CatalogPrice != uuid.Nil}).Scan(&method.Customer, &method.Method)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StripeMethod{}, ErrPayerConsent
 	}

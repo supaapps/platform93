@@ -20,7 +20,10 @@ import (
 )
 
 func paymentTokens(b *billingReviewFixture) func(...string) string {
-	permissions := []string{"billing:read", "billing:write", "billing:payments:capture", "billing:payments:release", "billing:payments:fulfill"}
+	return issueBillingTokens(b, []string{"billing:read", "billing:write", "billing:payments:capture", "billing:payments:release", "billing:payments:fulfill"})
+}
+
+func issueBillingTokens(b *billingReviewFixture, permissions []string) func(...string) string {
 	var scopes []string
 	for _, p := range permissions {
 		scopes = append(scopes, b.scope(strings.ReplaceAll(p, ":", "/")))

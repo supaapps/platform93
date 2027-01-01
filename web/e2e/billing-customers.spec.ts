@@ -27,6 +27,19 @@ test("billing customers separate contact edits, application choice and account p
   await page.route(`**${base}`, r => r.fulfill({ json: application }));
   await page.route(`**${base}/**`, async r => {
     const path = new URL(r.request().url()).pathname;
+    if (path.endsWith("/catalog-charges")) {
+      const row = { external_reference: "purchase", status: "action_required", attempt_id: "attempt", amount_minor: 500, currency: "EUR" };
+      if (r.request().method() === "GET") {
+        expect(new URL(r.request().url()).searchParams.get("subject_id")).toBe(customer.subject_id);
+        return r.fulfill({ json: { items: [row] } });
+      }
+      expect(r.request().headers()["idempotency-key"]).toBe("charge-once");
+      expect(r.request().postDataJSON()).toEqual({
+        subject_type: "workspace", subject_id: customer.subject_id, merchant_id: "seller",
+        price_id: "price", payment_method_id: "method", external_reference: "purchase", reason: "Approved",
+      });
+      return r.fulfill({ json: row });
+    }
     if (r.request().method() !== "GET") {
       writes.push([path, r.request().postDataJSON()]);
       if (path.endsWith("/custom-checkouts")) {
@@ -71,7 +84,7 @@ test("billing customers separate contact edits, application choice and account p
         custom_checkout_limits: [{ currency: "EUR", minimum_minor: 50, maximum_minor: 5000 }],
       } });
     }
-    if (writes.length >= 6) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "seller",
+    if (writes.length >= 6) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "seller", can_charge_catalog: true,
       address: { id: "address", version: 2, line1: "Example", city: "Berlin", postal_code: "10115", country_code: "DE" },
     }] } });
     if (writes.length >= 3) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "01900000-0000-7000-8000-000000000314" }] } });
@@ -132,6 +145,7 @@ test("billing customers separate contact edits, application choice and account p
   }]);
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await expect(page.getByText("Postpaid billing · Approved")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Charge approved price", includeHidden: true })).toHaveCount(0);
   await chooseSelect(page.locator("form[name=payment] .ui-select-trigger"), "postpaid");
   await page.getByRole("button", { name: "Save payment options" }).click();
   await expect.poll(() => writes[4]).toEqual([path, {
@@ -155,6 +169,16 @@ test("billing customers separate contact edits, application choice and account p
   }]);
   await page.getByRole("button", { name: "Manage", exact: true }).click();
   await page.getByText("Payment-only Checkout", { exact: true }).click();
+  const catalog = page.locator("details").filter({ hasText: "Saved catalog charges" });
+  await catalog.locator("summary").click();
+  for (const [label, value] of Object.entries({
+    "Payment method ID": "method", "Price ID": "price", Reason: "Approved",
+    "Purchase reference": "purchase", "Idempotency key": "charge-once",
+  })) await catalog.getByLabel(label, { exact: true }).fill(value);
+  await catalog.getByRole("button", { name: "Charge approved price" }).click();
+  await expect(catalog.getByRole("status")).toContainText("original payer");
+  await catalog.getByRole("button", { name: "Latest charges" }).click();
+  await expect(catalog).toContainText("EUR 500 minor units");
   const form = page.locator("details").filter({ hasText: "Payment-only Checkout" });
   for (const [label, value] of Object.entries({
     "Order reference": "quote", "Retry key": "checkout-retry", Reason: "Approved quote",

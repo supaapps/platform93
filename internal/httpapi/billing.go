@@ -656,6 +656,10 @@ WHERE w.application_id=$1 AND w.id=$3 AND w.deleted_at IS NULL AND
 }
 
 func stripeRequest(ctx context.Context, method, uri, secret, version, idempotencyKey string, form url.Values) ([]byte, error) {
+	return stripeResponse(ctx, method, uri, secret, version, idempotencyKey, form, false)
+}
+
+func stripeResponse(ctx context.Context, method, uri, secret, version, idempotencyKey string, form url.Values, includeDecline bool) ([]byte, error) {
 	var requestBody io.Reader
 	if method == http.MethodGet {
 		if encoded := form.Encode(); encoded != "" {
@@ -681,6 +685,16 @@ func stripeRequest(ctx context.Context, method, uri, secret, version, idempotenc
 	}
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if includeDecline && response.StatusCode == http.StatusPaymentRequired {
+		var declined struct {
+			Error struct {
+				Intent json.RawMessage `json:"payment_intent"`
+			}
+		}
+		if json.Unmarshal(body, &declined) == nil && len(declined.Error.Intent) > 0 {
+			return declined.Error.Intent, nil
+		}
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, stripeHTTPError{StatusCode: response.StatusCode}
 	}

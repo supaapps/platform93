@@ -14,6 +14,11 @@ $input = ['merchant_id' => 'seller', 'subject_type' => 'user', 'subject_id' => '
 $client = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
     static function (string $method, string $url, array $headers, ?string $body) use ($input): array {
         if (str_ends_with($url, '/oidc/token')) return ['access_token' => 'machine', 'expires_in' => 300];
+        if (str_ends_with($url, '/v1/applications/app/billing/catalog-charges')) {
+            if ($method === 'GET') return ['items' => []];
+            if (!in_array('Idempotency-Key: charge-once', $headers, true)) throw new RuntimeException('Missing key');
+            return ['status' => 'pending'];
+        }
         if (str_ends_with($url, '/v1/applications/app/billing/custom-checkouts')) {
             if ($method !== 'POST' || !in_array('Idempotency-Key: custom-order', $headers, true)
                 || !in_array('Authorization: Bearer machine', $headers, true)
@@ -43,6 +48,8 @@ if ($summary['subscriptions'][0]['provider_subscription_id'] !== 'sub_fixture') 
     throw new RuntimeException('Billing summary lost its provider identifier.');
 }
 $client->cancelWorkspaceBilling('workspace', 'cancel-key', false);
+if ($client->chargeCatalog(['price_id' => 'price'], 'charge-once')['status'] !== 'pending'
+    || $client->listCatalogCharges()['items'] !== []) throw new RuntimeException('Catalog collection failed.');
 if ($client->createCustomCheckout($input, 'custom-order')['order_id'] !== 'order') {
     throw new RuntimeException('Missing order.');
 }

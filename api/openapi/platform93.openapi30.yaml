@@ -5221,6 +5221,156 @@ paths:
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/billing/catalog-charges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceChargeCatalog
+      tags:
+        - Billing
+      summary: Charge one consented catalog price
+      description: Requires exact machine billing/payments/charge scope. Repeat the same key and body to reconcile without charging again.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogChargeRequest'
+      responses:
+        '200':
+          description: Current result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogCharge'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    get:
+      operationId: serviceListCatalogCharges
+      tags:
+        - Billing
+      summary: List saved catalog charges
+      description: Up to 50 newest first. Pass the last attempt ID as cursor.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: subject_type
+          in: query
+          schema:
+            type: string
+            enum:
+              - user
+              - workspace
+        - name: subject_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogChargePage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/control/applications/{application_id}/billing/catalog-charges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: adminChargeCatalog
+      tags:
+        - Billing
+      summary: Charge one consented catalog price
+      description: Requires recently authenticated billing administration. Repeat the same key and body to reconcile without charging again.
+      security:
+        - controlCookie: []
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogChargeRequest'
+      responses:
+        '200':
+          description: Current result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogCharge'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    get:
+      operationId: adminListCatalogCharges
+      tags:
+        - Billing
+      summary: List saved catalog charges
+      description: Up to 50 newest first. Pass the last attempt ID as cursor.
+      security:
+        - controlCookie: []
+      parameters:
+        - name: subject_type
+          in: query
+          schema:
+            type: string
+            enum:
+              - user
+              - workspace
+        - name: subject_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogChargePage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /v1/applications/{application_id}/billing/payments/{payment_id}/capture:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -7602,6 +7752,58 @@ paths:
               schema:
                 $ref: '#/components/schemas/HostedMethodSetup'
         '403':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/applications/{application_id}/subjects/{subject_type}/{subject_id}/billing/payment-methods/{method_id}/authenticate:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+      - name: subject_type
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+            - user
+            - workspace
+      - name: subject_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: method_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: authenticateCatalogCharge
+      tags:
+        - Billing
+      summary: Continue a challenged payment as the original payer
+      description: Requires a direct session with live payment method management authority. Never log or cache the returned secret.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogChallengeRequest'
+      responses:
+        '200':
+          description: Current result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogChallenge'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -13942,6 +14144,126 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BillingRun'
+    CatalogChargeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - subject_type
+        - subject_id
+        - payment_method_id
+        - merchant_id
+        - price_id
+        - external_reference
+        - reason
+      properties:
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        payment_method_id:
+          $ref: '#/components/schemas/UUID'
+        price_id:
+          $ref: '#/components/schemas/UUID'
+        external_reference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        merchant_id:
+          $ref: '#/components/schemas/UUID'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    CatalogCharge:
+      type: object
+      additionalProperties: false
+      required:
+        - subject_type
+        - subject_id
+        - payment_method_id
+        - price_id
+        - external_reference
+        - order_id
+        - attempt_id
+        - status
+        - amount_minor
+        - currency
+        - created_at
+        - payment_id
+      properties:
+        subject_type:
+          type: string
+          enum:
+            - user
+            - workspace
+        subject_id:
+          $ref: '#/components/schemas/UUID'
+        payment_method_id:
+          $ref: '#/components/schemas/UUID'
+        price_id:
+          $ref: '#/components/schemas/UUID'
+        external_reference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        order_id:
+          $ref: '#/components/schemas/UUID'
+        attempt_id:
+          $ref: '#/components/schemas/UUID'
+        payment_id:
+          type: string
+          format: uuid
+          nullable: true
+        amount_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending
+            - declined
+            - action_required
+            - succeeded
+        created_at:
+          type: string
+          format: date-time
+    CatalogChargePage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogCharge'
+    CatalogChallengeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - attempt_id
+      properties:
+        attempt_id:
+          $ref: '#/components/schemas/UUID'
+    CatalogChallenge:
+      type: object
+      additionalProperties: false
+      required:
+        - client_secret
+        - status
+      properties:
+        client_secret:
+          type: string
+        status:
+          type: string
+          enum:
+            - requires_payment_method
+            - requires_action
     PaymentMethodAgreement:
       type: object
       additionalProperties: false
@@ -13972,11 +14294,18 @@ components:
           enum:
             - invoice
             - subscription
+            - catalog
         timing:
           type: string
           enum:
             - on_due_date
             - on_renewal
+            - once
+        catalog_price_id:
+          type: string
+          format: uuid
+          description: Required for one catalog purchase only.
+          nullable: true
         currency:
           type: string
           pattern: ^[A-Z]{3}$
@@ -14057,11 +14386,18 @@ components:
           enum:
             - invoice
             - subscription
+            - catalog
         timing:
           type: string
           enum:
             - on_due_date
             - on_renewal
+            - once
+        catalog_price_id:
+          type: string
+          format: uuid
+          description: Required for one catalog purchase only.
+          nullable: true
         currency:
           type: string
           pattern: ^[A-Z]{3}$
@@ -19027,6 +19363,9 @@ components:
         accounting_reference:
           type: string
           nullable: true
+        can_charge_catalog:
+          type: boolean
+          description: Recent administrator with an eligible direct billing account.
         masked_tax_id:
           type: string
           nullable: true

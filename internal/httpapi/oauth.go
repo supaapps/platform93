@@ -398,7 +398,7 @@ func (s *Server) issueTrackedOAuthToken(w http.ResponseWriter, r *http.Request, 
 		// Security alerts and card actions require explicit scope opt-in as well as a role.
 		effective.Scopes = slices.DeleteFunc(effective.Scopes, func(scope string) bool {
 			switch scope {
-			case applicationPermission(r, "security-alerts/send"), applicationPermission(r, "billing/payments/capture"),
+			case applicationPermission(r, "billing/payments/charge"), applicationPermission(r, "security-alerts/send"), applicationPermission(r, "billing/payments/capture"),
 				applicationPermission(r, "billing/payments/release"), applicationPermission(r, "billing/payments/fulfill"):
 				return !slices.Contains(request.GetRequestedScopes(), scope)
 			}

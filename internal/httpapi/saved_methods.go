@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/text/currency"
 
 	"github.com/supaapps/platform93/internal/kernel"
@@ -83,23 +84,24 @@ func (s *Server) methodAccess(w http.ResponseWriter, r *http.Request) *methodSco
 }
 
 type setupTerms struct {
-	Merchant uuid.UUID `json:"merchant_id"`
-	Provider uuid.UUID `json:"provider_id"`
-	Version  string    `json:"agreement_version"`
-	Agreed   bool      `json:"agreed"`
-	Purpose  string    `json:"purpose"`
-	Timing   string    `json:"timing"`
-	Currency string    `json:"currency"`
-	Maximum  int64     `json:"max_amount_minor"`
-	Success  string    `json:"success_uri"`
-	Cancel   string    `json:"cancel_uri"`
+	Price    *uuid.UUID `json:"catalog_price_id,omitempty"`
+	Merchant uuid.UUID  `json:"merchant_id"`
+	Provider uuid.UUID  `json:"provider_id"`
+	Version  string     `json:"agreement_version"`
+	Agreed   bool       `json:"agreed"`
+	Purpose  string     `json:"purpose"`
+	Timing   string     `json:"timing"`
+	Currency string     `json:"currency"`
+	Maximum  int64      `json:"max_amount_minor"`
+	Success  string     `json:"success_uri"`
+	Cancel   string     `json:"cancel_uri"`
 }
 
 func (in setupTerms) valid() bool {
 	unit, err := currency.ParseISO(in.Currency)
 	return err == nil && unit != currency.XXX && unit.String() == in.Currency && in.Agreed && in.Version == "off_session_v1" &&
 		in.Merchant != uuid.Nil && in.Provider != uuid.Nil && in.Maximum > 0 && in.Maximum <= 9007199254740991 &&
-		(in.Purpose == "invoice" && in.Timing == "on_due_date" || in.Purpose == "subscription" && in.Timing == "on_renewal")
+		((in.Price == nil && (in.Purpose == "invoice" && in.Timing == "on_due_date" || in.Purpose == "subscription" && in.Timing == "on_renewal")) || (in.Price != nil && in.Purpose == "catalog" && in.Timing == "once"))
 }
 
 func (s *Server) setupPaymentMethod(w http.ResponseWriter, r *http.Request) {
@@ -127,12 +129,17 @@ func (s *Server) setupPaymentMethod(w http.ResponseWriter, r *http.Request) {
 	digest := checkoutRequestKey(r)
 	_, err := m.tx.Exec(ctx, `INSERT INTO payment_method_consents
  (id,application_id,profile_id,merchant_id,subject_type,subject_id,payer_id,payer_generation,provider_connection_id,provider_generation,
- request_key,request_hash,agreement_version,purpose,timing,currency,max_amount_minor)
- SELECT $1,p.application_id,p.id,p.merchant_id,p.subject_type,p.subject_id,$6,$7,pc.id,pc.method_generation,$9,$10,$11,$12,$13,$14,$15
+ request_key,request_hash,agreement_version,purpose,timing,currency,max_amount_minor,catalog_price_id)
+ SELECT $1,p.application_id,p.id,p.merchant_id,p.subject_type,p.subject_id,$6,$7,pc.id,pc.method_generation,$9,$10,$11,$12,$13,$14,$15,$16
  FROM billing_profiles p JOIN provider_connections pc ON pc.id=$8
  WHERE p.application_id=$2 AND p.subject_type=$3 AND p.subject_id=$4 AND p.merchant_id=$5 AND pc.webhook_secret_ciphertext IS NOT NULL
- ON CONFLICT(application_id,request_key) DO NOTHING`, kernel.NewID(), m.app, m.kind, m.subject, in.Merchant, m.payer, m.generation, in.Provider, digest, hash, in.Version, in.Purpose, in.Timing, in.Currency, in.Maximum)
+ ON CONFLICT(application_id,request_key) DO NOTHING`, kernel.NewID(), m.app, m.kind, m.subject, in.Merchant, m.payer, m.generation, in.Provider, digest, hash, in.Version, in.Purpose, in.Timing, in.Currency, in.Maximum, in.Price)
 	if err != nil {
+		var dbErr *pgconn.PgError
+		if in.Price != nil && errors.As(err, &dbErr) && dbErr.Code == "23514" {
+			kernel.WriteProblem(w, r, 422, "invalid_catalog_price", "A matching active one-time price is required.")
+			return
+		}
 		methodUnavailable(w, r)
 		return
 	}
@@ -168,10 +175,10 @@ func (s *Server) listPaymentMethods(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	defer m.tx.Rollback(ctx)
 	var items json.RawMessage
-	err := m.tx.QueryRow(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_object(
+	err := m.tx.QueryRow(ctx, `SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
  'id',m.id,'merchant_id',m.merchant_id,'provider_id',pc.id,'agreement_version',m.agreement_version,
- 'agreed_at',m.agreed_at,'purpose',m.purpose,'timing',m.timing,'currency',m.currency,'max_amount_minor',m.max_amount_minor,
- 'brand',brand,'last_four',last_four,'exp_month',exp_month,'exp_year',exp_year,'is_default',is_default) ORDER BY m.id),'[]')
+ 'agreed_at',m.agreed_at,'catalog_price_id',m.catalog_price_id,'purpose',m.purpose,'timing',m.timing,'currency',m.currency,'max_amount_minor',m.max_amount_minor,
+ 'brand',brand,'last_four',last_four,'exp_month',exp_month,'exp_year',exp_year,'is_default',is_default)) ORDER BY m.id),'[]')
  FROM payment_method_consents m JOIN applications a ON a.id=m.application_id
  JOIN billing_profiles p ON p.application_id=m.application_id AND p.id=m.profile_id AND p.merchant_id=m.merchant_id
  JOIN provider_connections pc ON pc.id=m.provider_connection_id AND pc.method_generation=m.provider_generation

@@ -152,6 +152,8 @@ const customerQuery = `WITH subjects AS (
  COALESCE(p.email,s.email) AS email,p.customer_type,p.legal_name,p.contact_name,p.billing_email,p.merchant_id,p.accounting_reference,
  COALESCE(p.version,0) AS version,COALESCE(p.default_strategy,'direct') AS default_strategy,
  COALESCE(p.permitted_strategies,'{direct}') AS permitted_strategies,
+ ($6::boolean AND p.merchant_id IS NOT NULL AND p.default_strategy='direct' AND 'direct'=ANY(p.permitted_strategies)
+ AND NOT EXISTS(SELECT FROM workspaces w WHERE s.kind='workspace' AND w.application_id=$1 AND w.id=s.id AND w.billing_review_required)) AS can_charge_catalog,
  CASE WHEN NULLIF(p.tax_id,'') IS NOT NULL OR jsonb_array_length(p.tax_ids)>0 THEN '****' END AS masked_tax_id,
  CASE WHEN a.id IS NOT NULL THEN json_build_object('id',a.id,'version',a.version,'name',a.name,'line1',a.line1,
  'line2',a.line2,'city',a.city,'region',a.region,'postal_code',a.postal_code,'country_code',a.country_code) END AS address
@@ -173,7 +175,8 @@ func (s *Server) billingCustomers(w http.ResponseWriter, r *http.Request) {
 		kernel.WriteProblem(w, r, 422, "invalid_search", "Shorten the search or cursor.")
 		return
 	}
-	rows, err := s.app.DB.Query(r.Context(), customerQuery, app, kind, id, q, cursor)
+	recent := actor(r).Type == "control_user" && s.paymentAuthority(r, "charge", false)
+	rows, err := s.app.DB.Query(r.Context(), customerQuery, app, kind, id, q, cursor, recent)
 	if err != nil {
 		billingUnavailable(w, r)
 		return

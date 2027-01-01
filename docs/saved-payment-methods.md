@@ -24,8 +24,9 @@ asking for an affirmative action. Do not preselect agreement. For example,
 > EUR 50 per charge. No funds are reserved. I can withdraw permission for
 > future charges by removing the card.
 
-For subscriptions specify each subscription renewal instead. Only
-`invoice` with `on_due_date`, or `subscription` with `on_renewal`, is accepted.
+For subscriptions specify each subscription renewal instead. The schedules are
+`invoice` with `on_due_date`, `subscription` with `on_renewal`, or
+[`catalog` with `once` and a specific price](catalog-charges.md).
 Changing the terms requires new consent. Collect card details only on Stripe.
 
 ```ts
@@ -76,7 +77,7 @@ Temporary cleanup failures return 503 for redelivery. If delivery retries
 are exhausted or the provider connection has changed, verify the original
 setup at Stripe and detach any remaining card from its setup customer there.
 
-These routes never initiate collection. Future charge code must independently
+Saving or selecting a method never initiates collection. Charge code must independently
 authorize the actor, establish the obligation and due date, and call
 `platform.LockOffSessionMethod` with those trusted terms inside the transaction
 reserving each charge. Verify the current provider customer association before
