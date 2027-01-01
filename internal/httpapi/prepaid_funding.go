@@ -74,10 +74,7 @@ func (s *Server) settlePayment(ctx context.Context, tx pgx.Tx, app, connection, 
  AND pay.currency=s.currency AND pay.amount_received_minor=pay.amount_minor AND s.total_minor>0
  AND (pay.amount_minor=s.total_minor OR (o.policy_snapshot->>'automatic_tax'='true' AND pay.amount_minor>s.total_minor))
  AND EXISTS(SELECT FROM billing_customers b WHERE b.application_id=s.application_id AND b.id=pay.billing_customer_id
- AND b.subject_type=s.subject_type AND b.subject_id=s.subject_id AND b.provider_connection_id=a.provider_connection_id AND b.provider_customer_id=pay.provider_customer_id)
- AND (o.fulfillment_source_id IS NOT NULL OR (
- NOT EXISTS(SELECT FROM refunds WHERE application_id=$1 AND provider_connection_id=$2 AND provider_payment_id=$5 AND status NOT IN ('failed','canceled'))
- AND NOT EXISTS(SELECT FROM disputes WHERE application_id=$1 AND provider_connection_id=$2 AND provider_payment_id=$5))))
+ AND b.subject_type=s.subject_type AND b.subject_id=s.subject_id AND b.provider_connection_id=a.provider_connection_id AND b.provider_customer_id=pay.provider_customer_id))
  FROM checkout_sessions a JOIN billing_orders o ON o.application_id=a.application_id AND o.id=a.order_id
  JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
  JOIN payments pay ON pay.application_id=a.application_id AND pay.provider_connection_id=a.provider_connection_id AND pay.checkout_session_id=a.id
@@ -103,6 +100,15 @@ func (s *Server) settlePayment(ctx context.Context, tx pgx.Tx, app, connection, 
 		(event != "" && event != "payment_intent.succeeded") || (method != "automatic" && method != "automatic_async") {
 		return errStripeAssociation
 	}
+	if charge := stripeObjectID(object["latest_charge"]); charge != "" {
+		tag, err := tx.Exec(ctx, `UPDATE payments SET funding_charge_id=$3 WHERE application_id=$1 AND id=$2 AND (funding_charge_id IS NULL OR funding_charge_id=$3)`, app, payment, charge)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errStripeAssociation
+		}
+	}
 	if fulfilled {
 		_, err = billingorder.Observe(ctx, tx, app, connection, checkout, true, intent, "")
 		if errors.Is(err, billingorder.ErrConflict) {
@@ -121,7 +127,10 @@ func (s *Server) settlePayment(ctx context.Context, tx pgx.Tx, app, connection, 
 		return err
 	}
 	_, err = billingorder.Observe(ctx, tx, app, connection, checkout, true, intent, entry.String())
-	return err
+	if err != nil {
+		return err
+	}
+	return s.priorReturns(ctx, tx, app, connection, intent)
 }
 
 func requireBalanceAdjustment(next http.Handler) http.Handler {

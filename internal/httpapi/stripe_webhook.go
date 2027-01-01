@@ -74,6 +74,8 @@ var stripeNormalizers = map[string]stripeNormalizer{
 	"charge.dispute.created":                   (*Server).normalizeStripeDisputeTx,
 	"charge.dispute.updated":                   (*Server).normalizeStripeDisputeTx,
 	"charge.dispute.closed":                    (*Server).normalizeStripeDisputeTx,
+	"charge.dispute.funds_withdrawn":           (*Server).normalizeStripeDisputeTx,
+	"charge.dispute.funds_reinstated":          (*Server).normalizeStripeDisputeTx,
 }
 
 func stripeCheckoutCompleted(s *Server, ctx context.Context, tx pgx.Tx, app, connection string, object map[string]any) error {

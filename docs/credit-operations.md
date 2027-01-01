@@ -23,7 +23,9 @@ Choose one target:
 - **Money:** supply only an `order_id` for a backend-created [prepaid order](billing-orders.md).
   The router reads seller, subject, amount and precision from the immutable
   order. Active holds block competing collection. Capture settles the full
-  total, never part of it. Release does not settle the order. The endpoint
+  total, never part of it. Order reads show a held attempt as `pending`,
+  then `charged`, `released` or `expired` under the same attempt ID.
+  Only capture settles a reservation. The endpoint
   cannot change strategy or replace a denied attempt.
 - **Service:** supply a `service` account and a positive decimal string
   `amount` except on release. The account must already be configured with

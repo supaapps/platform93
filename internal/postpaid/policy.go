@@ -29,9 +29,19 @@ type Terms struct {
 	GracePeriodDays   *int   `json:"grace_period_days,omitempty"`
 }
 
+// CurrencyExponent is the scale of both the approved credit limit and
+// postpaid ledger entries. Use accounting minor units, not cash rounding.
+func CurrencyExponent(code string) (int, error) {
+	unit, err := currency.ParseISO(code)
+	if err != nil || unit.String() != code || code == "XXX" || code == "XTS" {
+		return 0, ErrCurrency
+	}
+	digits, _ := currency.Standard.Rounding(unit)
+	return digits, nil
+}
+
 func (t Terms) Valid() bool {
-	unit, err := currency.ParseISO(t.Currency)
-	if err != nil || unit.String() != t.Currency || t.Currency == "XXX" || t.Currency == "XTS" {
+	if _, err := CurrencyExponent(t.Currency); err != nil {
 		return false
 	}
 	if t.InvoiceCycle != "weekly" && t.InvoiceCycle != "monthly" {

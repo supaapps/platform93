@@ -30,7 +30,7 @@ func (s *Server) writeBillingResource(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	var value []byte
-	err := s.app.DB.QueryRow(r.Context(), fmt.Sprintf(`SELECT to_jsonb(resource) FROM %s resource
+	err := s.app.DB.QueryRow(r.Context(), fmt.Sprintf(`SELECT to_jsonb(resource)-'funding_charge_id' FROM %s resource
 WHERE resource.id=$1 AND resource.application_id=$2`, table), chi.URLParam(r, parameter), chi.URLParam(r, "application_id")).Scan(&value)
 	if err != nil {
 		kernel.WriteProblem(w, r, http.StatusNotFound, "billing_resource_not_found", "The billing resource was not found.")

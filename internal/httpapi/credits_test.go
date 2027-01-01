@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -102,7 +103,19 @@ func TestCreditOperations(t *testing.T) {
 			t.Fatal(totals)
 		}
 	}
-	check(f.customerAdmin("GET", f.path+"/credits", nil, 200))
+	history := f.customerAdmin("GET", f.path+"/credits", nil, 200)
+	check(history)
+	cursor := history["items"].([]any)[0].(map[string]any)["id"].(string)
+	check(f.customerAdmin("GET", f.path+"/credits?cursor="+cursor, nil, 200))
+	for _, invalid := range []string{"not-an-id", uuid.NewString(), cursor} {
+		r := httptest.NewRequest("GET", "/v1/applications/"+f.application+"/me/billing/credits?cursor="+invalid, nil)
+		r.Header.Set("Authorization", "Bearer "+user)
+		w := httptest.NewRecorder()
+		f.billingReviewFixture.router.ServeHTTP(w, r)
+		if w.Code != 422 || !strings.Contains(w.Body.String(), "invalid_credit_query") {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
 	for path, auth := range map[string]string{"/subjects/workspace/" + f.workspace + "/billing/credits": token, "/workspaces/" + f.workspace + "/billing/credits": user, "/me/billing/credits": user} {
 		r := httptest.NewRequest("GET", "/v1/applications/"+f.application+path, nil)
 		r.Header.Set("Authorization", "Bearer "+auth)
@@ -214,6 +227,100 @@ func TestCreditDeadline(t *testing.T) {
 	}
 	delete(body, "hold_id")
 	f.credit("consume", body, token, "timeout-consume", 200)
+}
+
+func TestCreditOrderAttemptHistory(t *testing.T) {
+	f := newRouteFixture(t, "prepaid")
+	token := f.machineToken()
+	f.fund("20", "extra")
+	w := f.jsonCall("/billing/orders", f.input(), token, "history-order")
+	var order struct{ ID string }
+	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &order) != nil {
+		t.Fatal(w.Code, w.Body)
+	}
+	body := map[string]any{"order_id": order.ID, "reason": "Service", "external_reference": "history-ref"}
+	var ids []string
+	check := func(statuses ...string) {
+		t.Helper()
+		get := f.profileCall("GET", "/billing/orders/"+order.ID, token, nil, 200)
+		page := f.profileCall("GET", "/billing/orders", token, nil, 200)
+		if !reflect.DeepEqual(page["items"], []any{get}) {
+			t.Fatal("list/get mismatch", page, get)
+		}
+		attempts := get["attempts"].([]any)
+		if len(attempts) != len(statuses) {
+			t.Fatal(attempts, statuses)
+		}
+		for i, want := range statuses {
+			a := attempts[i].(map[string]any)
+			if a["id"] != ids[i] || a["strategy"] != "prepaid" || a["status"] != want || len(a["payment_ids"].([]any)) != 0 {
+				t.Fatal(a, ids[i], want)
+			}
+		}
+		if len(statuses) > 0 && statuses[len(statuses)-1] == "charged" {
+			if get["settlement_status"] != "settled" || get["settled_attempt_id"] != ids[len(ids)-1] {
+				t.Fatal(get)
+			}
+		} else if get["settlement_status"] != "pending" || get["settled_attempt_id"] != nil {
+			t.Fatal(get)
+		}
+	}
+	reserve := func(key string) {
+		t.Helper()
+		delete(body, "hold_id")
+		body["ttl_seconds"] = 60
+		receipt := f.credit("reserve", body, token, key, 200)
+		if !reflect.DeepEqual(receipt, f.credit("reserve", body, token, key, 200)) {
+			t.Fatal("unstable reservation")
+		}
+		delete(body, "ttl_seconds")
+		body["hold_id"] = receipt["hold_id"]
+		var id string
+		if err := f.app.DB.QueryRow(f.ctx, "SELECT attempt_id FROM billing_ledger_entries WHERE application_id=$1 AND id=$2", f.application, body["hold_id"]).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	check()
+	reserve("first-hold")
+	check("pending")
+	for range 2 {
+		f.credit("release", body, token, "release-first", 200)
+	}
+	f.credit("capture", body, token, "after-release", 409)
+	check("released")
+
+	f.exec(`CREATE FUNCTION short_hold() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN NEW.ttl_ms:=1; RETURN NEW; END $$`)
+	f.exec("CREATE TRIGGER fast_expiry BEFORE INSERT ON billing_holds FOR EACH ROW EXECUTE FUNCTION short_hold()")
+	reserve("second-hold")
+	f.exec("DROP TRIGGER fast_expiry ON billing_holds")
+	f.exec("SELECT pg_sleep(0.01)")
+	for _, want := range []int{1, 0} {
+		if n, err := f.router.Book.ExpireDue(f.ctx, 1); err != nil || n != want {
+			t.Fatal(n, err)
+		}
+	}
+	check("released", "expired")
+	reserve("third-hold")
+	check("released", "expired", "pending")
+	results := make(chan int, 2)
+	for _, key := range []string{"capture-first", "capture-second"} {
+		go func() { results <- f.jsonCall("/billing/credits/capture", body, token, key).Code }()
+	}
+	a, b := <-results, <-results
+	if !(a == 200 && b == 409 || a == 409 && b == 200) {
+		t.Fatal(a, b)
+	}
+	check("released", "expired", "charged")
+	f.credit("release", body, token, "after-capture", 409)
+	delete(body, "hold_id")
+	f.credit("consume", body, token, "after-consume", 409)
+	check("released", "expired", "charged")
+	var count int
+	if err := f.app.DB.QueryRow(f.ctx, `SELECT count(*) FROM billing_ledger_entries WHERE application_id=$1 AND order_id=$2 AND kind='charge'`, f.application, order.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
 }
 
 func TestCreditOrders(t *testing.T) {

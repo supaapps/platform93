@@ -176,7 +176,10 @@ rechecks the policy and capacity under the profile lock.
 - Prepaid uses [unexpired, unreserved money lots](prepaid-lots.md) of matching
   currency and precision. A shortfall returns `insufficient_balance`. Recharge
   separately, never combine a partial spend with a card charge.
-- [Postpaid](postpaid-policy.md) requires active business approval and a trusted
+- [Postpaid](postpaid-policy.md) uses the currency's standard minor-unit
+  exponent for limits and charges. Catalog and custom orders must match it;
+  mismatched amounts are rejected rather than rounded or rescaled.
+  Postpaid requires active business approval and a trusted
   invoicing and suspension check. A finite ceiling includes held and outstanding
   amounts. Insufficient capacity returns `credit_limit_exceeded`. Without that
   integration, routing fails closed and postpaid is not offered as a choice.

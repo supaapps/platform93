@@ -69,6 +69,80 @@ func (f *routeFixture) exposure(reserved, charged, grants int) {
 	}
 }
 
+func TestPostpaidOrderPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		code          string
+		digits, wrong int
+	}{{"JPY", 0, 2}, {"EUR", 2, 0}, {"KWD", 3, 2}, {"CLF", 4, 3}} {
+		t.Run(tc.code, func(t *testing.T) {
+			f := newRouteFixture(t, "postpaid")
+			token := f.machineToken()
+			f.p.Unit = tc.code
+			req := approval(1, 5000)
+			req["terms"].(map[string]any)["currency"] = tc.code
+			f.customerAdmin("PUT", f.path+"/postpaid", req, 204)
+			f.readiness(true, nil)
+			f.exec("UPDATE prices SET currency=$1,currency_exponent=$2 WHERE id=$3", tc.code, tc.wrong, f.price)
+			catalog, custom := f.input(), f.input()
+			catalog["currency"], custom["currency"] = tc.code, tc.code
+			line := map[string]any{"description": "Service", "unit": "job", "quantity": 1, "unit_amount_minor": 5000,
+				"currency_exponent": tc.wrong, "tax_behavior": "unspecified"}
+			custom["lines"] = []any{line}
+			for _, w := range []*httptest.ResponseRecorder{
+				f.jsonCall("/billing/orders", catalog, token, "bad-catalog"),
+				f.jsonCall("/billing/orders", custom, token, "bad-custom"),
+				f.jsonCall("/billing/checkout-sessions", f.checkoutBody(true), f.accessToken(false), "bad-legacy"),
+			} {
+				if w.Code != 409 || !strings.Contains(w.Body.String(), "order_routing_required") {
+					t.Fatal(w.Code, w.Body)
+				}
+			}
+			f.noCollection()
+			f.exec("UPDATE prices SET currency_exponent=$1 WHERE id=$2", tc.digits, f.price)
+			line["currency_exponent"] = tc.digits
+			first := f.servicePath(token, catalog)
+			second := f.servicePath(token, custom)
+			id := uuid.NewString()
+			f.operation(token, first, "reserve", id, 200)
+			if !strings.Contains(f.operation(token, second, "purchase", uuid.NewString(), 409), "credit_limit_exceeded") {
+				t.Fatal("missing limit denial")
+			}
+			for range 2 {
+				f.operation(token, first, "capture", id, 200)
+			}
+			f.exposure(0, 5000, 1)
+		})
+	}
+}
+
+func TestPostpaidPriorPrecisionMismatch(t *testing.T) {
+	f, token := readyAccount(t)
+	path, id := f.servicePath(token, f.input()), uuid.NewString()
+	unattempted := f.servicePath(token, f.input())
+	f.operation(token, path, "reserve", id, 200)
+	// Reproduce a pre-upgrade reservation in this disposable database.
+	f.exec("ALTER TABLE billing_snapshots DISABLE TRIGGER snapshot_guard")
+	f.exec(`UPDATE billing_snapshots SET lines=jsonb_set(lines,'{0,currency_exponent}','0') WHERE source_type='order'`)
+	f.exec("ALTER TABLE billing_snapshots ENABLE TRIGGER snapshot_guard")
+	f.operation(token, path, "reserve", id, 200)
+	for _, response := range []string{
+		f.operation(token, path, "capture", id, 409),
+		f.operation(token, unattempted, "purchase", uuid.NewString(), 409),
+		f.operation(token, unattempted, "reserve", uuid.NewString(), 409),
+	} {
+		if !strings.Contains(response, "order_routing_required") {
+			t.Fatal(response)
+		}
+	}
+	order := f.profileCall("GET", strings.TrimSuffix(unattempted, "/postpaid"), token, nil, 200)
+	if len(order["attempts"].([]any)) != 0 {
+		t.Fatal(order)
+	}
+	f.exposure(5000, 0, 0)
+	f.operation(token, path, "release", id, 200)
+	f.exposure(0, 0, 0)
+}
+
 func TestPostpaidOrderRace(t *testing.T) {
 	f, token := readyAccount(t)
 	paths := []string{f.servicePath(token, f.input()), f.servicePath(token, f.input())}

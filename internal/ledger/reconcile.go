@@ -37,9 +37,11 @@ func (s Service) Reconcile(ctx context.Context, applicationID uuid.UUID, report 
 		}
 		rows, err := tx.Query(ctx, `WITH activity AS (
  SELECT e.merchant_id,e.subject_type,e.subject_id,e.unit,leg.account,
- CASE WHEN e.kind='reversal' AND original.kind='reservation' THEN 'release' ELSE e.kind END AS category,
+ CASE WHEN e.kind='reversal' AND original.kind='reservation' THEN 'release'
+      ELSE coalesce(a.category,e.kind) END AS category,
  sum(leg.delta) AS amount
  FROM billing_ledger_entries e
+ LEFT JOIN prepaid_accounting a ON a.application_id=e.application_id AND a.entry_id=e.id
  LEFT JOIN billing_ledger_entries original ON original.application_id=e.application_id AND original.id=e.original_id
  CROSS JOIN LATERAL (VALUES(e.from_account,-e.amount),(e.to_account,e.amount)) leg(account,delta)
  WHERE e.application_id=$1
