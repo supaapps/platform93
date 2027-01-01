@@ -126,6 +126,7 @@ CREATE TABLE public.billing_prepaid_returns (
     id uuid PRIMARY KEY,
     application_id uuid NOT NULL REFERENCES public.applications(id),
     lot_id uuid NOT NULL REFERENCES public.billing_ledger_entries(id),
+    legacy_entry_id uuid UNIQUE REFERENCES public.billing_ledger_entries(id),
     payment_id uuid NOT NULL REFERENCES public.payments(id),
     provider_connection_id uuid NOT NULL REFERENCES public.provider_connections(id),
     provider_payment_id text NOT NULL,
@@ -152,18 +153,40 @@ CREATE TRIGGER immutable_tenant BEFORE UPDATE OF application_id ON public.billin
 -- A historical refund may have only the local payment FK. Quarantine
 -- unmatched historical losses instead of inventing a compensating posting.
 INSERT INTO public.billing_prepaid_returns(id,application_id,lot_id,payment_id,provider_connection_id,
-    provider_payment_id,kind,provider_id,amount_minor,atoms,state,status)
+    provider_payment_id,kind,provider_id,amount_minor,atoms,state,status,legacy_entry_id)
 SELECT gen_random_uuid(),p.application_id,o.fulfillment_source_id,p.id,p.provider_connection_id,
-    p.provider_payment_id,r.kind,r.provider_id,r.amount_minor,0,'review',r.status
+    p.provider_payment_id,r.kind,r.provider_id,r.amount_minor,coalesce(d.amount,0),
+    CASE WHEN d.id IS NULL THEN 'review' ELSE 'posted' END,r.status,d.id
 FROM public.payments p JOIN public.billing_orders o ON o.application_id=p.application_id
     AND o.settled_connection_id=p.provider_connection_id AND o.provider_intent_id=p.provider_payment_id
 JOIN (
     SELECT application_id,provider_connection_id,payment_id,provider_payment_id,provider_refund_id AS provider_id,
-        amount_minor,status,'refund' AS kind FROM public.refunds WHERE status NOT IN ('failed','canceled')
+        amount_minor,currency,status,'refund' AS kind FROM public.refunds WHERE status NOT IN ('failed','canceled')
     UNION ALL SELECT application_id,provider_connection_id,payment_id,provider_payment_id,provider_dispute_id,
-        amount_minor,status,'chargeback' FROM public.disputes WHERE status NOT IN ('won','warning_closed','prevented')
+        amount_minor,currency,status,'chargeback' FROM public.disputes WHERE status NOT IN ('won','warning_closed','prevented')
 ) r ON r.application_id=p.application_id AND r.provider_connection_id=p.provider_connection_id
     AND (r.payment_id=p.id OR (r.payment_id IS NULL AND r.provider_payment_id=p.provider_payment_id))
+-- Stock prepaid accounts rejected generic payment compensations. For imported
+-- history require actual lot consumption, not just a matching cash reference.
+LEFT JOIN LATERAL (
+    SELECT (array_agg(e.id))[1] AS id,max(e.amount) AS amount
+    FROM public.billing_ledger_entries l
+    JOIN public.billing_prepaid_allocations a ON a.lot_id=l.id AND a.application_id=l.application_id
+    JOIN public.billing_ledger_entries e ON e.id=a.entry_id AND e.amount=a.amount
+    WHERE l.id=o.fulfillment_source_id AND l.application_id=p.application_id
+      AND l.kind='prepaid_credit' AND l.from_account='purchased'
+      AND l.order_id=o.id AND l.attempt_id=o.settled_attempt_id AND l.attempt_id=p.checkout_session_id
+      AND (e.application_id,e.merchant_id,e.subject_type,e.subject_id,e.unit,e.order_id,e.attempt_id)=
+          (l.application_id,l.merchant_id,l.subject_type,l.subject_id,l.unit,l.order_id,l.attempt_id)
+      AND e.kind='original_payment_refund' AND e.from_account='customer' AND e.to_account=r.kind
+      AND e.external_reference=r.provider_id AND (r.kind,r.status) IN (('refund','succeeded'),('chargeback','lost'))
+      AND p.status='succeeded' AND r.currency=p.currency AND r.amount_minor BETWEEN 1 AND p.amount_received_minor
+      AND (r.provider_payment_id IS NULL OR r.provider_payment_id=p.provider_payment_id)
+      AND e.amount=ceil(l.amount::numeric*r.amount_minor/nullif(p.amount_received_minor,0))
+      AND NOT EXISTS (SELECT FROM public.billing_prepaid_allocations x WHERE x.entry_id=e.id AND x.lot_id<>l.id)
+      AND NOT EXISTS (SELECT FROM public.billing_ledger_entries x WHERE x.original_id=e.id)
+    HAVING count(*)=1
+) d ON true
 WHERE o.purpose='recharge' AND o.fulfillment_source_id IS NOT NULL AND r.amount_minor>0;
 
 -- +goose StatementBegin
@@ -236,7 +259,8 @@ BEGIN
       AND r.atoms=NEW.amount AND r.provider_id=NEW.external_reference
       AND ((NEW.kind='original_payment_refund' AND NEW.from_account='customer' AND NEW.to_account=r.kind AND r.state='posted')
         OR (NEW.kind='reversal' AND r.state='released' AND EXISTS (
-            SELECT FROM public.billing_ledger_entries x WHERE x.id=NEW.original_id AND x.return_id=r.id)));
+            SELECT FROM public.billing_ledger_entries x WHERE x.id=NEW.original_id
+              AND (x.return_id=r.id OR x.id=r.legacy_entry_id))));
     IF NEW.kind='original_payment_refund' THEN
         IF NOT EXISTS (SELECT FROM public.prepaid_unheld(NEW.application_id,NEW.merchant_id,
             NEW.subject_type,NEW.subject_id,NEW.unit,clock_timestamp()) WHERE lot_id=target AND available>=NEW.amount) THEN
@@ -267,12 +291,13 @@ SELECT e.application_id,e.merchant_id,e.subject_type,e.subject_id,e.unit,e.id AS
                        WHEN e.kind='reversal' THEN r.amount_minor ELSE -r.amount_minor END AS cash_minor
 FROM public.billing_ledger_entries e
 JOIN public.billing_prepaid_accounts a USING(application_id,merchant_id,subject_type,subject_id,unit)
-LEFT JOIN public.billing_prepaid_returns r ON r.application_id=e.application_id AND r.id=e.return_id
+LEFT JOIN public.billing_prepaid_returns r ON r.application_id=e.application_id
+    AND (r.id=e.return_id OR r.legacy_entry_id=e.id)
 LEFT JOIN public.billing_orders o ON o.id=e.order_id AND o.application_id=e.application_id
     AND o.purpose='recharge' AND o.fulfillment_source_id=coalesce(r.lot_id,e.id)
 LEFT JOIN public.payments p ON p.application_id=e.application_id AND p.provider_connection_id=o.settled_connection_id
     AND p.provider_payment_id=o.provider_intent_id
-WHERE e.kind IN ('prepaid_credit','charge') OR e.return_id IS NOT NULL;
+WHERE e.kind IN ('prepaid_credit','charge') OR r.id IS NOT NULL;
 
 -- +goose Down
 -- +goose StatementBegin

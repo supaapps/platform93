@@ -28,10 +28,15 @@ Metadata correlates a pending request, never selects a payment.
 Inspect `billing_prepaid_returns` under the application's database scope:
 
 - `held`: unavailable to spend. A pending refund or open dispute is not a
-  posted refund. After a timeout, retry with the same key and payload within
-  23 hours. After that, reconcile with the provider rather than resubmitting.
+  posted refund. After a timeout retry as the same administrator on the same
+  payment path with the original key and payload. Within 23 hours of the
+  reservation this can repeat the provider POST with its original key.
+  After that an unacknowledged request only lists refunds for the original
+  PaymentIntent on its provider connection. Never switch keys to recover
+  a timeout: that would request a new refund.
 - `posted`: a successful refund or lost dispute allocated its debit only to
-  the original lot. Its journal entry links to the case via `return_id`.
+  the original lot. Its journal entry links to the case via `return_id`
+  (or the case points to an imported debit via `legacy_entry_id`).
 - `released`: a failed or canceled refund or won dispute releases the hold.
   If already posted, an exact reversal links to the debit via `original_id`.
   Delayed nonterminal updates cannot reopen it.
@@ -44,8 +49,26 @@ Inspect `billing_prepaid_returns` under the application's database scope:
   reversal clears the affected claim. Unresolved losses stay under review;
   there is no automatic debt collection or manual override.
 
-Migration 00034 quarantines historical active returns on linked funding
-payments rather than synthesizing debits. Reconcile existing provider records
+The read-only retry requires a complete list (at most ten pages of 100),
+one matching request key, matching local payment metadata, amount, currency
+and a recognized status. No match, ambiguous results, incomplete pagination
+or a provider error leave the reservation in place. A lookup failure returns
+502; retry later or investigate with the provider. Neither elapsed time nor
+absence from a list proves rejection. There is no expiry job.
+
+For a known provider object, verify its status and replay the signed event
+or run `POST /v1/control/applications/{application_id}/billing/providers/{provider_id}/reconciliation-runs`.
+Only a failed or canceled refund or a dispute reported as `won`,
+`warning_closed` or `prevented` clears review. If the provider confirms a
+final loss, escalate for accounting investigation; this API cannot write it
+off. Adding credit or rerunning reconciliation cannot override that decision.
+
+Migration 00034 quarantines active historical returns rather than inventing
+debits. Stock prepaid accounts rejected generic payment compensations.
+For imported successful refunds or lost disputes the upgrade recognizes
+only a unique, unreversed debit with the exact provider reference, partition,
+order, attempt and proportional atoms already allocated to the purchased lot.
+A cash entry alone is not proof of credit removal. Reconcile existing records
 before enabling refunds. Downgrade refuses to discard return history.
 
 ## Accounting export
