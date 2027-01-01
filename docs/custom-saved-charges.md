@@ -118,7 +118,7 @@ Revocation queued behind dispatch cannot retract it. A timeout or failed
 commit after submission can return HTTP 200 `pending`, not evidence of
 rejection. Do not start a replacement payment.
 
-### Operator review of a stranded reservation
+### Administrative review of a stranded reservation
 
 A crash after reservation but before submission looks like a lost response.
 The attempt can remain pending indefinitely and its single-use agreement
@@ -131,7 +131,7 @@ stays consumed. Replay the original request first. If still unresolved:
    same-key replay. Escalate incomplete or conflicting evidence to the
    provider. Neither elapsed time nor an empty search proves non-submission.
 3. Only after authoritative confirmation that no payment can settle, record
-   that evidence in the operator case before seeking fresh payer approval
+   that evidence in the support case before seeking fresh payer approval
    with a new reference and key. The original reservation remains pending;
    there is no administrative reset or reuse of its agreement.
 
