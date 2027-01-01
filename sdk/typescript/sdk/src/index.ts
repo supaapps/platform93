@@ -287,7 +287,18 @@ export type CheckoutInput = { price_id: string; provider_id?: string; subject_ty
 export type CheckoutSession = { id: string; status: string; checkout_uri: string; provider_session_id: string; external_reference?: string | null };
 export type LocalEntitlementRequest = { id: string; status: string; external_reference?: string | null; product_snapshot: Record<string, unknown>; price_snapshot: Record<string, unknown>; feature_snapshot: Record<string, unknown>; address_snapshot: Record<string, unknown> | null; history?: Array<Record<string, unknown>> };
 export type EffectiveEntitlements = { effective: Record<string, boolean | number | unknown>; provenance: Record<string, Array<Record<string, unknown>>>; sources: Array<Record<string, unknown>> };
-export type BillingProfile = { id: string; subject_type: "user" | "workspace"; subject_id: string; name: string; email: string | null; tax_id: string | null; version: number };
+export type BillingProfile = {
+  id: string; subject_type: "user" | "workspace"; subject_id: string; name: string; email: string | null; tax_id: string | null; version: number;
+  customer_type?: "individual" | "business" | null;
+  legal_name?: string | null;
+  contact_name?: string | null;
+  billing_email?: string | null;
+  locale?: string | null;
+  tax_ids?: Array<{ type: string; value: string }>;
+  merchant_id?: string | null;
+  accounting_reference?: string | null;
+  default_address_id?: string | null;
+};
 export type WorkspaceOwnershipTransferResult = { workspace_id: string; owner_user_id: string; previous_owner_user_id: string; previous_owner_disposition: "member" | "remove" };
 export type BillingAddress = { id: string; name: string; line1: string; line2: string; city: string; region: string; postal_code: string; country_code: string; tax_id?: string | null; active: boolean; version: number };
 export type PublishCustomEvent<T extends Record<string, unknown> = Record<string, unknown>> = { type: string; subject: string; data: T; correlation_id?: string; causation_id?: string };
