@@ -297,7 +297,8 @@ export type PaymentMethodAgreement = {
     merchant_id: string;
     provider_id: string;
     agreement_version: 'off_session_v1';
-    purpose: 'invoice' | 'subscription' | 'catalog';
+    purpose: 'invoice' | 'subscription' | 'catalog' | 'custom';
+    custom_order?: CustomCheckoutCreate;
     timing: 'on_due_date' | 'on_renewal' | 'once';
     /**
      * Required for one catalog purchase only.
@@ -323,7 +324,7 @@ export type SavedPaymentMethod = {
     merchant_id: string;
     provider_id: string;
     agreement_version: 'off_session_v1';
-    purpose: 'invoice' | 'subscription' | 'catalog';
+    purpose: 'invoice' | 'subscription' | 'catalog' | 'custom';
     timing: 'on_due_date' | 'on_renewal' | 'once';
     /**
      * Required for one catalog purchase only.
@@ -333,8 +334,8 @@ export type SavedPaymentMethod = {
     max_amount_minor: number;
     brand: string;
     last_four: string;
-    exp_month: number;
-    exp_year: number;
+    exp_month?: number;
+    exp_year?: number;
     is_default: boolean;
 };
 
@@ -1539,6 +1540,25 @@ export type CreditHistory = {
     }>;
 };
 
+/**
+ * Use the exact immediate order approved at setup. Manual capture, partial capture and capture on expiry are not available for saved charges.
+ */
+export type CustomChargeRequest = {
+    payment_method_id: Uuid;
+    order: CustomCheckoutCreate;
+};
+
+/**
+ * Collection of one approved custom order. A pending result is not proof of payment and must not trigger collection through another method.
+ */
+export type CustomCharge = {
+    order_id: Uuid;
+    attempt_id: Uuid;
+    status: 'pending' | 'declined' | 'action_required' | 'succeeded';
+    amount_minor: number;
+    currency: string;
+};
+
 export type CustomCheckoutCreate = {
     merchant_id: Uuid;
     subject_type: 'user' | 'workspace';
@@ -1552,6 +1572,18 @@ export type CustomCheckoutCreate = {
     success_uri: string;
     cancel_uri: string;
     payment_method: 'card' | 'sepa_debit';
+    /**
+     * Immediate by default. Manual requires an enabled custom card policy and never grants access.
+     */
+    capture_method?: 'automatic' | 'manual';
+    /**
+     * Permit one final partial collection on an eligible manual order. Defaults to false.
+     */
+    allow_partial_capture?: boolean;
+    /**
+     * Attest the payer explicitly agreed to full collection before expiry. Requires manual capture and application permission. Otherwise release.
+     */
+    agree_to_expiry_capture?: boolean;
     lines: Array<CustomCheckoutLine>;
 };
 
@@ -1652,6 +1684,14 @@ export type BillingOrder = {
     subject_id: Uuid;
     currency: string;
     total_minor: number;
+    /**
+     * Actual collection for a manual custom order. Lines remain the original approval, not a prorated allocation.
+     */
+    captured_minor?: number;
+    /**
+     * Manual custom capture only. Partial collection requires separate tax review.
+     */
+    tax_recording?: 'pending' | 'recorded' | 'review_required';
     external_reference?: string;
     id: Uuid;
     snapshot_id: Uuid;
@@ -2010,6 +2050,9 @@ export type BillingChoicePolicy = {
         currency: 'EUR' | 'USD' | 'GBP' | 'CHF';
         minimum_minor: number;
         maximum_minor: number;
+        allow_manual_capture?: boolean;
+        allow_partial_capture?: boolean;
+        saved_charges_enabled?: boolean;
     }>;
     version: number;
     /**
@@ -10752,6 +10795,98 @@ export type ServiceGetPaymentAuthorizationResponses = {
 };
 
 export type ServiceGetPaymentAuthorizationResponse = ServiceGetPaymentAuthorizationResponses[keyof ServiceGetPaymentAuthorizationResponses];
+
+export type ServiceChargeCustomData = {
+    body: CustomChargeRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/applications/{application_id}/billing/custom-charges';
+};
+
+export type ServiceChargeCustomErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type ServiceChargeCustomError = ServiceChargeCustomErrors[keyof ServiceChargeCustomErrors];
+
+export type ServiceChargeCustomResponses = {
+    /**
+     * Current collection status, not proof of settlement unless succeeded.
+     */
+    200: CustomCharge;
+};
+
+export type ServiceChargeCustomResponse = ServiceChargeCustomResponses[keyof ServiceChargeCustomResponses];
+
+export type AdminChargeCustomData = {
+    body: CustomChargeRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        application_id: Uuid;
+    };
+    query?: never;
+    url: '/v1/control/applications/{application_id}/billing/custom-charges';
+};
+
+export type AdminChargeCustomErrors = {
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    400: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    403: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    409: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    422: Problem;
+    /**
+     * RFC 9457 problem. Authentication endpoints may return code authentication_restarted when recovery invalidates an in-flight proof; start a fresh sign-in instead of reusing old credentials.
+     */
+    default: Problem;
+};
+
+export type AdminChargeCustomError = AdminChargeCustomErrors[keyof AdminChargeCustomErrors];
+
+export type AdminChargeCustomResponses = {
+    /**
+     * Current collection status, not proof of settlement unless succeeded.
+     */
+    200: CustomCharge;
+};
+
+export type AdminChargeCustomResponse = AdminChargeCustomResponses[keyof AdminChargeCustomResponses];
 
 export type ServiceListCatalogChargesData = {
     body?: never;

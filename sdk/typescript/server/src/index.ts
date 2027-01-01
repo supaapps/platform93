@@ -233,6 +233,9 @@ export class Platform93MachineClient {
     const query = cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
     return this.request<generated.CreditHistory>("GET", `/subjects/${subjectType}/${encodeURIComponent(subjectId)}/billing/credits` + query);
   }
+  chargeCustom(input: generated.CustomChargeRequest, idempotencyKey: string) {
+    return this.request<generated.CustomCharge>("POST", "/billing/custom-charges", input, idempotencyKey);
+  }
   chargeCatalog(input: generated.CatalogChargeRequest, idempotencyKey: string) {
     return this.request<generated.CatalogCharge>("POST", "/billing/catalog-charges", input, idempotencyKey);
   }

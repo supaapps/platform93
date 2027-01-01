@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { chooseSelect } from "./select-control";
 
-test("billing customers separate contact edits, application choice and account policy", async ({ page }) => {
+for (const manual of [false, true]) test(`billing customers separate contact edits, application choice and account policy: ${manual ? "manual" : "immediate"} checkout`, async ({ page }) => {
   const org = "01900000-0000-7000-8000-000000000311";
   const app = "01900000-0000-7000-8000-000000000312";
   const customer = {
@@ -11,6 +11,7 @@ test("billing customers separate contact edits, application choice and account p
     permitted_strategies: ["direct"], default_strategy: "direct",
   };
   const writes: unknown[] = [];
+  const savedRequests: unknown[] = [];
   let approval: Record<string, unknown> = { approved: false, version: 0 };
   const base = "/v1/control/applications/" + app;
   const application = { id: app, name: "Example", organization_id: org, slug: "example", version: 1 };
@@ -41,6 +42,14 @@ test("billing customers separate contact edits, application choice and account p
       return r.fulfill({ json: row });
     }
     if (r.request().method() !== "GET") {
+      if (path.endsWith("/custom-charges")) {
+        expect(r.request().headers()["idempotency-key"]).toBe("saved-retry");
+        const request = r.request().postDataJSON();
+        expect(request).toMatchObject({ payment_method_id: "agreement", order: { total_minor: 250, currency: "EUR", external_reference: "saved-quote" } });
+        expect(request.order.capture_method).toBeUndefined();
+        savedRequests.push(request);
+        return r.fulfill({ json: { attempt_id: "attempt", status: "action_required" } });
+      }
       writes.push([path, r.request().postDataJSON()]);
       if (path.endsWith("/custom-checkouts")) {
         expect(r.request().headers()["idempotency-key"]).toBe("checkout-retry");
@@ -81,7 +90,7 @@ test("billing customers separate contact edits, application choice and account p
       if (writes.length < 6) return r.fulfill({ json: { version: 1, allowlist: ["postpaid"] } });
       return r.fulfill({ json: {
         version: 3, allowlist: ["postpaid"], default_expiry_action: "capture", allow_capture_on_expiry: true,
-        custom_checkout_limits: [{ currency: "EUR", minimum_minor: 50, maximum_minor: 5000 }],
+        custom_checkout_limits: [{ currency: "EUR", minimum_minor: 50, maximum_minor: 5000, allow_manual_capture: manual, allow_partial_capture: manual, saved_charges_enabled: true }],
       } });
     }
     if (writes.length >= 6) return r.fulfill({ json: { items: [{ ...customer, merchant_id: "seller", can_charge_catalog: true,
@@ -180,17 +189,50 @@ test("billing customers separate contact edits, application choice and account p
   await catalog.getByRole("button", { name: "Latest charges" }).click();
   await expect(catalog).toContainText("EUR 500 minor units");
   const form = page.locator("details").filter({ hasText: "Payment-only Checkout" });
-  for (const [label, value] of Object.entries({
-    "Order reference": "quote", "Retry key": "checkout-retry", Reason: "Approved quote",
-    "Success URL": "https://example.test/ok", "Cancel URL": "https://example.test/back",
-    Description: "Setup", Quantity: "2", "Unit amount": "125", "Stripe tax code": "txcd_10000000",
-    "Line tax": "0", "Approved total including tax (EUR)": "250",
-  })) await form.getByLabel(label, { exact: true }).fill(value);
+  const fillOrder = async (reference: string, key: string) => {
+    for (const [label, value] of Object.entries({
+      "Order reference": reference, "Retry key": key, Reason: "Approved quote",
+      "Success URL": "https://example.test/ok", "Cancel URL": "https://example.test/back",
+      Description: "Setup", Quantity: "2", "Unit amount": "125", "Stripe tax code": "txcd_10000000",
+      "Line tax": "0", "Approved total including tax (EUR)": "250",
+    })) await form.getByLabel(label, { exact: true }).fill(value);
+  };
+  await fillOrder("saved-quote", "saved-retry");
+  await expect(form.getByLabel("Use one-time saved agreement")).not.toBeChecked();
+  await form.getByLabel("Use one-time saved agreement").check();
+  await expect(form.getByRole("switch", { name: "Authorize card now, capture later" })).toHaveCount(0);
+  await form.getByLabel("Approved payment method ID").fill("agreement");
+  await form.getByRole("button", { name: "Charge approved order" }).click();
+  await expect(form.getByRole("status")).toContainText("original payer");
+  await expect(form.getByRole("button", { name: "Approve and create Checkout" })).toHaveCount(0);
+  await form.getByRole("button", { name: "Reconcile payment" }).click();
+  await expect.poll(() => savedRequests.length).toBe(2);
+  expect(savedRequests[1]).toEqual(savedRequests[0]);
+  await page.getByRole("button", { name: "Back to customers" }).click();
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await page.getByText("Payment-only Checkout", { exact: true }).click();
+  const authorize = form.getByRole("switch", { name: "Authorize card now, capture later" });
+  if (manual) {
+    await expect(authorize).not.toBeChecked();
+    await authorize.check();
+    await expect(form.getByLabel("Use one-time saved agreement")).toHaveCount(0);
+    await form.getByRole("switch", { name: "Allow one final partial capture" }).check();
+    const agreement = form.getByRole("switch", { name: /payer agreed/ });
+    await expect(agreement).not.toBeChecked();
+    await agreement.check();
+    await form.locator(".ui-select-trigger").nth(1).click();
+    await expect(page.getByRole("option", { name: "SEPA Direct Debit" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  } else {
+    await expect(authorize).toHaveCount(0);
+  }
+  await fillOrder("quote", "checkout-retry");
   await form.getByRole("button", { name: "Approve and create Checkout" }).click();
   await expect(form.getByRole("link", { name: "Open Checkout" })).toHaveAttribute("href", "https://checkout.example.test/");
   await expect.poll(() => writes[6]).toEqual([base + "/billing/custom-checkouts", {
     merchant_id: "seller", subject_type: "workspace", subject_id: customer.subject_id, address_id: "address", address_version: 2,
     reason: "Approved quote", external_reference: "quote", payment_method: "card", total_minor: 250, currency: "EUR",
+    ...(manual && { capture_method: "manual", allow_partial_capture: true, agree_to_expiry_capture: true }),
     success_uri: "https://example.test/ok", cancel_uri: "https://example.test/back",
     lines: [{ description: "Setup", quantity: 2, unit_amount_minor: 125, tax_minor: 0, tax_code: "txcd_10000000",
       currency: "EUR", tax_behavior: "inclusive" }],

@@ -278,6 +278,9 @@ class CustomCheckoutLine(TypedDict):
 
 
 class CustomCheckoutCreate(TypedDict):
+    capture_method: NotRequired[Literal["automatic", "manual"]]
+    allow_partial_capture: NotRequired[bool]
+    agree_to_expiry_capture: NotRequired[bool]
     merchant_id: str
     subject_type: Literal["user", "workspace"]
     subject_id: str
@@ -291,6 +294,19 @@ class CustomCheckoutCreate(TypedDict):
     payment_method: Literal["card", "sepa_debit"]
     success_uri: str
     cancel_uri: str
+
+
+class CustomChargeRequest(TypedDict):
+    payment_method_id: str
+    order: CustomCheckoutCreate
+
+
+class CustomCharge(TypedDict):
+    order_id: str
+    attempt_id: str
+    status: Literal["pending", "action_required", "succeeded", "declined"]
+    amount_minor: int
+    currency: str
 
 
 class CustomCheckout(TypedDict):
@@ -395,6 +411,8 @@ class BillingOrderCreate(_OrderTerms):
 
 
 class BillingOrder(_OrderTerms):
+    tax_recording: NotRequired[Literal["pending", "recorded", "review_required"]]
+    captured_minor: NotRequired[int]
     purpose: NotRequired[Literal["purchase", "recharge"]]
     id: str
     snapshot_id: str
@@ -665,6 +683,9 @@ class MachineClient:
 
     def get_entitlements(self, subject_type: str, subject_id: str) -> EntitlementPage:
         return cast(EntitlementPage, self._request("GET", f"/subjects/{self._subject(subject_type, subject_id)}/entitlements"))
+
+    def charge_custom(self, request: CustomChargeRequest, idempotency_key: str) -> CustomCharge:
+        return cast(CustomCharge, self._request("POST", "/billing/custom-charges", dict(request), idempotency_key))
 
     def charge_catalog(self, request: CatalogChargeRequest, idempotency_key: str) -> CatalogCharge:
         return cast(CatalogCharge, self._request("POST", "/billing/catalog-charges", dict(request), idempotency_key))

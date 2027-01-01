@@ -22,7 +22,8 @@ type StripeMethod struct{ Customer, Method string }
 // LockOffSessionMethod must run inside the transaction that reserves the
 // charge, including for automatic retries. A default is not authorization.
 func LockOffSessionMethod(ctx context.Context, tx pgx.Tx, id uuid.UUID, use OffSessionUse) (StripeMethod, error) {
-	if use.AmountMinor <= 0 {
+	// A custom agreement also requires the exact order digest and a one-use reservation.
+	if use.AmountMinor <= 0 || use.Purpose == "custom" {
 		return StripeMethod{}, ErrPayerConsent
 	}
 	var method StripeMethod

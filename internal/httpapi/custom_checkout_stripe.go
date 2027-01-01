@@ -134,7 +134,7 @@ func (s *Server) dispatchCustom(ctx context.Context, a kernel.Actor, terms billi
 	out.OrderId = uuid.MustParse(order)
 	var rejected bool
 	err = pgx.BeginFunc(ctx, s.app.DB, func(tx pgx.Tx) error {
-		provider, e := customPolicy(ctx, tx, a, terms)
+		provider, _, e := customPolicy(ctx, tx, a, terms, in)
 		if e != nil {
 			return e
 		}
@@ -212,7 +212,23 @@ func (s *Server) dispatchCustom(ctx context.Context, a kernel.Actor, terms billi
 			ID, URL, Currency, Status, Mode string
 			Total                           int64 `json:"amount_total"`
 		}
-		if e = c.post(ctx, "checkout/sessions", customForm(app, attempt, currency, in, lines), &session); e != nil {
+		form := customForm(app, attempt, currency, in, lines)
+		if customManual(in) {
+			var data billingsnapshot.Customer
+			if e = tx.QueryRow(ctx, `SELECT coalesce(s.customer->>'legal_name',s.customer->>'name',''),
+ coalesce(s.customer->>'billing_email',s.customer->>'email',''),s.customer->'address'
+ FROM billing_snapshots s JOIN billing_orders o ON o.snapshot_id=s.id AND o.application_id=s.application_id
+ WHERE o.application_id=$1 AND o.id=$2`, app, order).Scan(&data.Name, &data.Email, &data.Address); e != nil {
+				return e
+			}
+			customer, e := s.stripeCustomer(ctx, app, provider, terms.SubjectType, terms.SubjectID, c.secret, c.version, &data)
+			if e != nil || customer == "" {
+				return errCustomProvider
+			}
+			form.Set("customer", customer)
+			form.Set("payment_intent_data[capture_method]", "manual")
+		}
+		if e = c.post(ctx, "checkout/sessions", form, &session); e != nil {
 			return e
 		}
 		if !strings.HasPrefix(session.ID, "cs_") || !strings.HasPrefix(session.URL, "https://") || session.Mode != "payment" || session.Status != "open" || session.Total != terms.TotalMinor || session.Currency != currency {
@@ -224,6 +240,14 @@ func (s *Server) dispatchCustom(ctx context.Context, a kernel.Actor, terms billi
 			return e
 		}
 		_, e = tx.Exec(ctx, `UPDATE custom_checkouts SET session_id=$3,url_ciphertext=$4,calculation_id=$5 WHERE application_id=$1 AND order_id=$2`, app, order, session.ID, encrypted, calculation)
+		if e == nil && customManual(in) {
+			_, e = tx.Exec(ctx, `INSERT INTO checkout_sessions
+ (application_id,order_id,id,provider_connection_id,provider_session_id,subject_type,subject_id,custom_customer_id,
+ payment_methods,policy_snapshot,success_uri,cancel_uri,external_reference,status,expiry_capture_actor)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,ARRAY['card'],(SELECT policy_snapshot FROM billing_orders WHERE application_id=$1 AND id=$2),$9,$10,$11,'open',CASE WHEN $12 THEN $13::uuid END)`,
+				app, order, attempt, provider, session.ID, terms.SubjectType, terms.SubjectID, form.Get("customer"),
+				in.SuccessUri, in.CancelUri, in.ExternalReference, in.AgreeToExpiryCapture != nil && *in.AgreeToExpiryCapture, a.ID)
+		}
 		return e
 	})
 	if err == nil && rejected {

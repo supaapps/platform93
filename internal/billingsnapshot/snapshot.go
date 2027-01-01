@@ -65,6 +65,11 @@ type Snapshot struct {
 
 var ErrInvalid = errors.New("invalid billing obligation")
 
+// ValidateTotal checks approval arithmetic without persisting an obligation.
+func (o Obligation) ValidateTotal() error {
+	return validate(o.Currency, o.TotalMinor, o.Lines)
+}
+
 func validate(currency string, total int64, lines []Line) error {
 	if len(lines) == 0 || len(currency) != 3 || total < 0 {
 		return ErrInvalid

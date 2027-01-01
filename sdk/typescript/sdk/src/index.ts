@@ -233,6 +233,9 @@ export class ApplicationClient {
   private methodPath(subject: PaymentMethodSubject) {
     return this.path(`/subjects/${subject.subject_type}/${encodeURIComponent(subject.subject_id)}/billing/payment-methods`);
   }
+  authenticateCustomCharge(subject: PaymentMethodSubject, methodId: string, attemptId: string) {
+    return this.authenticateCatalogCharge(subject, methodId, attemptId);
+  }
   authenticateCatalogCharge(subject: PaymentMethodSubject, methodId: string, attemptId: string) {
     return this.client.request<import("./generated/types.gen.js").CatalogChallenge>("POST",
       this.methodPath(subject) + "/" + encodeURIComponent(methodId) + "/authenticate", { attempt_id: attemptId });

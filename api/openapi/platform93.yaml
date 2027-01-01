@@ -4653,6 +4653,60 @@ paths:
         '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '503': {$ref: '#/components/responses/Problem'}
+  /v1/applications/{application_id}/billing/custom-charges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: serviceChargeCustom
+      tags: [Billing]
+      summary: Collect one payer-approved custom order
+      description: Requires saved charge authority and custom amount authorization. Replay only reconciles the original attempt.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomChargeRequest'}
+      responses:
+        '200':
+          description: Current collection status, not proof of settlement unless succeeded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomCharge'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/control/applications/{application_id}/billing/custom-charges:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationID'
+    post:
+      operationId: adminChargeCustom
+      tags: [Billing]
+      summary: Collect one payer-approved custom order
+      description: Requires saved charge authority and custom amount authorization. Replay only reconciles the original attempt.
+      security: [{controlCookie: []}]
+      parameters:
+        - $ref: '#/components/parameters/RequiredIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomChargeRequest'}
+      responses:
+        '200':
+          description: Current collection status, not proof of settlement unless succeeded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomCharge'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
   /v1/applications/{application_id}/billing/catalog-charges:
     parameters:
       - $ref: '#/components/parameters/ApplicationID'
@@ -12640,7 +12694,8 @@ components:
         merchant_id: {type: string, format: uuid}
         provider_id: {type: string, format: uuid}
         agreement_version: {type: string, enum: [off_session_v1]}
-        purpose: {type: string, enum: [invoice, subscription, catalog]}
+        purpose: {type: string, enum: [invoice, subscription, catalog, custom]}
+        custom_order: {$ref: '#/components/schemas/CustomCheckoutCreate'}
         timing: {type: string, enum: [on_due_date, on_renewal, once]}
         catalog_price_id: {type: [string, 'null'], format: uuid, description: Required for one catalog purchase only.}
         currency: {type: string, pattern: '^[A-Z]{3}$'}
@@ -12660,14 +12715,14 @@ components:
     SavedPaymentMethod:
       type: object
       additionalProperties: false
-      required: [id, agreed_at, merchant_id, provider_id, agreement_version, purpose, timing, currency, max_amount_minor, brand, last_four, exp_month, exp_year, is_default]
+      required: [id, agreed_at, merchant_id, provider_id, agreement_version, purpose, timing, currency, max_amount_minor, brand, last_four, is_default]
       properties:
         id: {type: string, format: uuid}
         agreed_at: {type: string, format: date-time}
         merchant_id: {type: string, format: uuid}
         provider_id: {type: string, format: uuid}
         agreement_version: {type: string, enum: [off_session_v1]}
-        purpose: {type: string, enum: [invoice, subscription, catalog]}
+        purpose: {type: string, enum: [invoice, subscription, catalog, custom]}
         timing: {type: string, enum: [on_due_date, on_renewal, once]}
         catalog_price_id: {type: [string, 'null'], format: uuid, description: Required for one catalog purchase only.}
         currency: {type: string, pattern: '^[A-Z]{3}$'}
@@ -15227,6 +15282,25 @@ components:
               amount: {type: string}
               hold_status: {type: string}
               expires_at: {type: string, format: date-time}
+    CustomChargeRequest:
+      description: Use the exact immediate order approved at setup. Manual capture, partial capture and capture on expiry are not available for saved charges.
+      type: object
+      additionalProperties: false
+      required: [payment_method_id, order]
+      properties:
+        payment_method_id: {$ref: '#/components/schemas/UUID'}
+        order: {$ref: '#/components/schemas/CustomCheckoutCreate'}
+    CustomCharge:
+      description: Collection of one approved custom order. A pending result is not proof of payment and must not trigger collection through another method.
+      type: object
+      additionalProperties: false
+      required: [order_id, attempt_id, status, amount_minor, currency]
+      properties:
+        order_id: {$ref: '#/components/schemas/UUID'}
+        attempt_id: {$ref: '#/components/schemas/UUID'}
+        status: {type: string, enum: [pending, declined, action_required, succeeded]}
+        amount_minor: {type: integer, format: int64}
+        currency: {type: string}
     CustomCheckoutCreate:
       type: object
       additionalProperties: false
@@ -15244,6 +15318,16 @@ components:
         success_uri: {type: string, format: uri}
         cancel_uri: {type: string, format: uri}
         payment_method: {type: string, enum: [card, sepa_debit]}
+        capture_method:
+          type: string
+          enum: [automatic, manual]
+          description: Immediate by default. Manual requires an enabled custom card policy and never grants access.
+        allow_partial_capture:
+          type: boolean
+          description: Permit one final partial collection on an eligible manual order. Defaults to false.
+        agree_to_expiry_capture:
+          type: boolean
+          description: Attest the payer explicitly agreed to full collection before expiry. Requires manual capture and application permission. Otherwise release.
         lines: {type: array, minItems: 1, maxItems: 99, items: {$ref: '#/components/schemas/CustomCheckoutLine'}}
     CustomCheckoutLine:
       type: object
@@ -15355,6 +15439,15 @@ components:
         subject_id: {$ref: '#/components/schemas/UUID'}
         currency: {type: string, pattern: '^[A-Z]{3}$'}
         total_minor: {type: integer, format: int64, minimum: 0}
+        captured_minor:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Actual collection for a manual custom order. Lines remain the original approval, not a prorated allocation.
+        tax_recording:
+          type: string
+          enum: [pending, recorded, review_required]
+          description: Manual custom capture only. Partial collection requires separate tax review.
         external_reference: {type: string, minLength: 1, maxLength: 255}
         id: {$ref: '#/components/schemas/UUID'}
         snapshot_id: {$ref: '#/components/schemas/UUID'}
@@ -15995,6 +16088,9 @@ components:
               currency: {type: string, enum: [EUR, USD, GBP, CHF]}
               minimum_minor: {type: integer, format: int64}
               maximum_minor: {type: integer, format: int64}
+              allow_manual_capture: {type: boolean}
+              allow_partial_capture: {type: boolean}
+              saved_charges_enabled: {type: boolean}
         version: {type: integer, format: int64, minimum: 0}
         allowlist:
           description: Empty disables customer choice. Does not change any account default.

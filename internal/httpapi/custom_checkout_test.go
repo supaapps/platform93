@@ -53,6 +53,7 @@ type customProvider struct {
 	tax                               int
 	method                            string
 	wrongTotal                        bool
+	manual                            bool
 	onCalculate                       func()
 }
 
@@ -91,8 +92,13 @@ func (p *customProvider) install(t *testing.T) {
 			check("line_items[0][quantity]", "2")
 			check("line_items[2][price_data][unit_amount]", "20")
 			check("automatic_tax[enabled]", "false")
-			check("customer", "")
-			check("payment_intent_data[capture_method]", "")
+			if p.manual {
+				check("customer", "cus_user")
+				check("payment_intent_data[capture_method]", "manual")
+			} else {
+				check("customer", "")
+				check("payment_intent_data[capture_method]", "")
+			}
 			check("payment_intent_data[setup_future_usage]", "")
 			check("payment_intent_data[metadata][platform93_custom_attempt]", r.FormValue("client_reference_id"))
 			if p.wrongTotal {
@@ -284,7 +290,7 @@ func TestCustomCheckoutDenied(t *testing.T) {
 	check(mixed, token, "mixed-order", 400)
 	delete(mixed["lines"].([]any)[0].(map[string]any), "price_id")
 	mixed["capture_method"] = "manual"
-	check(mixed, token, "manual-custom", 400)
+	check(mixed, token, "manual-custom", 403)
 	delete(mixed, "capture_method")
 	delete(mixed["lines"].([]any)[0].(map[string]any), "tax_minor")
 	check(mixed, token, "missing-tax", 422)

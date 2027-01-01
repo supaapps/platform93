@@ -30,9 +30,11 @@ test("saved methods keep subject, explicit agreement and pending detach status",
   assert.equal((await app.setupPaymentMethod(subject, terms, "setup-key")).funds_reserved, false);
   assert.deepEqual(await app.listSavedPaymentMethods(subject), { items: [] });
   assert.equal((await app.authenticateCatalogCharge(subject, "m/1", "attempt")).status, "requires_action");
+  assert.equal((await app.authenticateCustomCharge(subject, "m/1", "attempt")).status, "requires_action");
   await app.defaultPaymentMethod(subject, "m/1");
   assert.equal((await app.removePaymentMethod(subject, "m/1")).detach_pending, true);
   assert.deepEqual(calls, [
-    ["POST", path + "/setup"], ["GET", path], ["POST", path + "/m%2F1/authenticate"], ["PUT", path + "/m%2F1/default"], ["DELETE", path + "/m%2F1"],
+    ["POST", path + "/setup"], ["GET", path], ["POST", path + "/m%2F1/authenticate"], ["POST", path + "/m%2F1/authenticate"],
+    ["PUT", path + "/m%2F1/default"], ["DELETE", path + "/m%2F1"],
   ]);
 });

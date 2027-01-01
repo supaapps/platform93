@@ -24,7 +24,7 @@ use RuntimeException;
  * @phpstan-type BillingOrderCreate array{strategy?:'direct'|'prepaid'|'postpaid',merchant_id:string,subject_type:'user'|'workspace',subject_id:string,currency:string,total_minor:int,external_reference?:string,lines:list<BillingOrderItem>}
  * @phpstan-type BillingOrderLine array{fulfillment_mode?:'entitlement'|'payment_only'|'credit_balance',credit_balance?:array{denomination:'currency'|'service',unit:string,precision:int,amount:string},tax_code?:string,tax_minor?:int,id:string,unit:string,quantity:int,description:string,unit_amount_minor:int,currency:string,currency_exponent:int,tax_behavior:'inclusive'|'exclusive'|'unspecified',product_id?:string,price_id?:string,reference?:string,invoice_line_reference?:string,service_start?:string,service_end?:string,product_name?:string,product_key?:string,price_key?:string,mode?:string,interval_unit?:string,interval_count?:int,validity_seconds?:int,grace_seconds?:int}
  * @phpstan-type BillingOrderAttempt array{strategy?:'direct'|'prepaid'|'postpaid',previous_id?:string,denial_code?:string,id:string,status:string,payment_ids:list<string>}
- * @phpstan-type BillingOrder array{purpose?:'purchase'|'recharge',id:string,snapshot_id:string,created_at:string,merchant_id?:string,subject_type:'user'|'workspace',subject_id:string,currency:string,total_minor:int,external_reference?:string,strategy:'direct'|'prepaid'|'postpaid',status:'open'|'completed',settlement_status:'pending'|'settled',fulfillment_status:'pending'|'fulfilled'|'not_required',settled_attempt_id?:string,fulfillment_source_id?:string,lines:list<BillingOrderLine>,attempts:list<BillingOrderAttempt>}
+ * @phpstan-type BillingOrder array{purpose?:'purchase'|'recharge',id:string,snapshot_id:string,created_at:string,merchant_id?:string,subject_type:'user'|'workspace',subject_id:string,currency:string,total_minor:int,captured_minor?:int,tax_recording?:'pending'|'recorded'|'review_required',external_reference?:string,strategy:'direct'|'prepaid'|'postpaid',status:'open'|'completed',settlement_status:'pending'|'settled',fulfillment_status:'pending'|'fulfilled'|'not_required',settled_attempt_id?:string,fulfillment_source_id?:string,lines:list<BillingOrderLine>,attempts:list<BillingOrderAttempt>}
  * @phpstan-type BillingOrderPage array{items:list<BillingOrder>,next_cursor:?string}
  * @phpstan-type StepRule array{strength:'mfa'|'passkey',max_age_seconds:int}
  * @phpstan-type StepAction array{operation_id:string,action:string,target:string,requirement:StepRule,workspace_id?:string}
@@ -33,7 +33,7 @@ use RuntimeException;
  * @phpstan-type StepReceipt array{application_id:string,user_id:string,session_id:string,operation:StepOperation,auth_time:int,factor:'passkey_uv'|'totp'}
  * @phpstan-type BillingSummary array{subject_type:'user'|'workspace',subject_id:string,billing_profile:?array{id:string,subject_type:'user'|'workspace',subject_id:string,name:?string,email:?string,tax_id:?string,version:int,merchant_id?:?string,default_address_id?:?string,default_address_version?:?int,payment_options?:array{default_strategy:string,choices:list<string>,checkout_available:bool}},subscriptions:list<Subscription>}
  * @phpstan-type CustomCheckoutLine array{description:string,quantity:int,unit_amount_minor:int,currency:'EUR'|'USD'|'GBP'|'CHF',tax_code:string,tax_behavior:'inclusive'|'exclusive',tax_minor:int,reference?:string}
- * @phpstan-type CustomCheckoutCreate array{merchant_id:string,subject_type:'user'|'workspace',subject_id:string,address_id:string,address_version:int,currency:'EUR'|'USD'|'GBP'|'CHF',total_minor:int,lines:list<CustomCheckoutLine>,external_reference:string,reason:string,payment_method:'card'|'sepa_debit',success_uri:string,cancel_uri:string}
+ * @phpstan-type CustomCheckoutCreate array{merchant_id:string,subject_type:'user'|'workspace',subject_id:string,address_id:string,address_version:int,currency:'EUR'|'USD'|'GBP'|'CHF',total_minor:int,lines:list<CustomCheckoutLine>,external_reference:string,reason:string,capture_method?:'automatic'|'manual',allow_partial_capture?:bool,agree_to_expiry_capture?:bool,payment_method:'card'|'sepa_debit',success_uri:string,cancel_uri:string}
  * @phpstan-type CustomCheckout array{order_id:string,attempt_id:string,provider_session_id:string,url:string}
  * @phpstan-type CustomEventInput array{type:string,subject:string,data:array<string,mixed>,correlation_id?:string,causation_id?:string}
  * @phpstan-type PublishedEvent array{id:string,specversion:string,source:string,type:string,subject:string,schema_version:string,data:array<string,mixed>}
@@ -290,6 +290,15 @@ final class MachineClient
     public function createCustomCheckout(array $input, string $idempotencyKey): array
     {
         return $this->request('POST', '/billing/custom-checkouts', $input, $idempotencyKey);
+    }
+
+    /**
+     * @param array{payment_method_id:string,order:CustomCheckoutCreate} $input
+     * @return array{order_id:string,attempt_id:string,status:'pending'|'action_required'|'succeeded'|'declined',amount_minor:int,currency:string}
+     */
+    public function chargeCustom(array $input, string $idempotencyKey): array
+    {
+        return $this->request('POST', '/billing/custom-charges', $input, $idempotencyKey);
     }
 
     /** @param array<string,string> $input @return array<string,mixed> */

@@ -112,17 +112,31 @@ func (s *Server) readAuthorization(ctx context.Context, tx pgx.Tx, app, connecti
 	var a cardAuthorization
 	var currency string
 	var partial bool
-	err := tx.QueryRow(ctx, `SELECT s.id,s.currency,s.external_reference,(o.policy_snapshot->>'allow_partial_capture')::boolean
- FROM checkout_sessions c JOIN prices p ON p.application_id=c.application_id AND p.id=c.price_id
+	var customer *string
+	var total int64
+	err := tx.QueryRow(ctx, `SELECT s.id,s.currency,s.external_reference,(o.policy_snapshot->>'allow_partial_capture')::boolean,c.custom_customer_id,s.total_minor
+ FROM checkout_sessions c LEFT JOIN prices p ON p.application_id=c.application_id AND p.id=c.price_id
  JOIN billing_orders o ON o.application_id=c.application_id AND o.id=c.order_id
  JOIN billing_snapshots s ON s.application_id=o.application_id AND s.id=o.snapshot_id
- WHERE c.application_id=$1 AND c.provider_connection_id=$2 AND c.id=$3 AND p.capture_method='manual'
- AND o.policy_snapshot->>'capture_method'='manual' AND o.strategy='direct' FOR UPDATE OF c,o`, app, connection, *checkout).Scan(&a.snapshot, &currency, &a.reference, &partial)
+ WHERE c.application_id=$1 AND c.provider_connection_id=$2 AND c.id=$3 AND (p.capture_method='manual' OR c.custom_attempt_id IS NOT NULL)
+ AND o.policy_snapshot->>'capture_method'='manual' AND o.strategy='direct' FOR UPDATE OF c,o`, app, connection, *checkout).Scan(&a.snapshot, &currency, &a.reference, &partial, &customer, &total)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
+	}
+	if customer != nil {
+		methods, _ := intent["payment_method_types"].([]any)
+		if stripeObjectID(intent["customer"]) != *customer || intent["amount"] != float64(total) || intent["invoice"] != nil ||
+			intent["capture_method"] != "manual" || len(methods) != 1 || methods[0] != "card" || metadataString(intent, "platform93_checkout_id") != "" {
+			return nil, false, errStripeAssociation
+		}
+		for _, k := range []string{"amount_received", "amount_capturable"} {
+			if v, ok := intent[k].(float64); !ok || v != float64(int64Number(v)) {
+				return nil, false, errStripeAssociation
+			}
+		}
 	}
 	var old string
 	var previous *int64

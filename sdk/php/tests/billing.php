@@ -12,11 +12,18 @@ $input = ['merchant_id' => 'seller', 'subject_type' => 'user', 'subject_id' => '
     'cancel_uri' => 'https://example.test/back', 'lines' => [['description' => 'Setup', 'quantity' => 2,
     'unit_amount_minor' => 125, 'currency' => 'EUR', 'tax_code' => 'txcd_10000000', 'tax_behavior' => 'inclusive', 'tax_minor' => 0]]];
 $client = new MachineClient('https://platform93.example', 'app', 'machine', 'fixture', [],
-    static function (string $method, string $url, array $headers, ?string $body) use ($input): array {
+    static function (string $method, string $url, array $headers, ?string $body) use (&$input): array {
         if (str_ends_with($url, '/oidc/token')) return ['access_token' => 'machine', 'expires_in' => 300];
         if (str_ends_with($url, '/v1/applications/app/billing/catalog-charges')) {
             if ($method === 'GET') return ['items' => []];
             if (!in_array('Idempotency-Key: charge-once', $headers, true)) throw new RuntimeException('Missing key');
+            return ['status' => 'pending'];
+        }
+        if (str_ends_with($url, '/v1/applications/app/billing/custom-charges')) {
+            if ($method !== 'POST' || !in_array('Idempotency-Key: saved-order', $headers, true)
+                || json_decode((string) $body, true, 32, JSON_THROW_ON_ERROR) !== ['payment_method_id' => 'method', 'order' => $input]) {
+                throw new RuntimeException('Invalid custom charge request.');
+            }
             return ['status' => 'pending'];
         }
         if (str_ends_with($url, '/v1/applications/app/billing/custom-checkouts')) {
@@ -50,8 +57,15 @@ if ($summary['subscriptions'][0]['provider_subscription_id'] !== 'sub_fixture') 
 $client->cancelWorkspaceBilling('workspace', 'cancel-key', false);
 if ($client->chargeCatalog(['price_id' => 'price'], 'charge-once')['status'] !== 'pending'
     || $client->listCatalogCharges()['items'] !== []) throw new RuntimeException('Catalog collection failed.');
+if ($client->chargeCustom(['payment_method_id' => 'method', 'order' => $input], 'saved-order')['status'] !== 'pending') {
+    throw new RuntimeException('Unexpected custom charge result.');
+}
 if ($client->createCustomCheckout($input, 'custom-order')['order_id'] !== 'order') {
     throw new RuntimeException('Missing order.');
+}
+$input += ['capture_method' => 'manual', 'allow_partial_capture' => true, 'agree_to_expiry_capture' => false];
+if ($client->createCustomCheckout($input, 'custom-order')['order_id'] !== 'order') {
+    throw new RuntimeException('Missing manual order.');
 }
 
 $requests = [];

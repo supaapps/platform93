@@ -71,6 +71,8 @@ type BillingOrderAttempt struct {
 }
 
 type BillingOrder struct {
+	TaxRecording        string                `json:"tax_recording,omitempty"`
+	CapturedMinor       *int64                `json:"captured_minor,omitempty"`
 	ID                  string                `json:"id"`
 	SnapshotID          string                `json:"snapshot_id"`
 	CreatedAt           time.Time             `json:"created_at"`
@@ -103,19 +105,41 @@ type CustomCheckoutLine struct {
 }
 
 type CustomCheckoutCreate struct {
-	MerchantID        string               `json:"merchant_id"`
-	SubjectType       string               `json:"subject_type"`
-	SubjectID         string               `json:"subject_id"`
-	AddressID         string               `json:"address_id"`
-	AddressVersion    int64                `json:"address_version"`
-	Currency          string               `json:"currency"`
-	TotalMinor        int64                `json:"total_minor"`
-	ExternalReference string               `json:"external_reference"`
-	Reason            string               `json:"reason"`
-	SuccessURI        string               `json:"success_uri"`
-	CancelURI         string               `json:"cancel_uri"`
-	PaymentMethod     string               `json:"payment_method"`
-	Lines             []CustomCheckoutLine `json:"lines"`
+	CaptureMethod        string               `json:"capture_method,omitempty"`
+	AllowPartialCapture  bool                 `json:"allow_partial_capture,omitempty"`
+	AgreeToExpiryCapture bool                 `json:"agree_to_expiry_capture,omitempty"`
+	MerchantID           string               `json:"merchant_id"`
+	SubjectType          string               `json:"subject_type"`
+	SubjectID            string               `json:"subject_id"`
+	AddressID            string               `json:"address_id"`
+	AddressVersion       int64                `json:"address_version"`
+	Currency             string               `json:"currency"`
+	TotalMinor           int64                `json:"total_minor"`
+	ExternalReference    string               `json:"external_reference"`
+	Reason               string               `json:"reason"`
+	SuccessURI           string               `json:"success_uri"`
+	CancelURI            string               `json:"cancel_uri"`
+	PaymentMethod        string               `json:"payment_method"`
+	Lines                []CustomCheckoutLine `json:"lines"`
+}
+
+type CustomChargeRequest struct {
+	PaymentMethodID string               `json:"payment_method_id"`
+	Order           CustomCheckoutCreate `json:"order"`
+}
+
+type CustomCharge struct {
+	OrderID     string `json:"order_id"`
+	AttemptID   string `json:"attempt_id"`
+	Status      string `json:"status"`
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
+}
+
+func (c *Client) ChargeCustom(ctx context.Context, input CustomChargeRequest, key string) (CustomCharge, error) {
+	var charge CustomCharge
+	err := c.request(ctx, http.MethodPost, "/billing/custom-charges", input, key, &charge)
+	return charge, err
 }
 
 type CustomCheckout struct {

@@ -4,6 +4,10 @@ Ordinary Checkout does not require setup or any new permission. Saving a card
 is a separate, optional flow. **No funds are reserved.** Setup does not create
 a charge, debt, ledger entry, entitlement or subscription.
 
+For one exact payment-only order use the separate
+[custom agreement](custom-saved-charges.md). Only that purpose supports
+SEPA Direct Debit in this flow; its method summary has no card expiry.
+
 ## Ask before redirecting
 
 Use a direct application user session with `billing:payment_methods:manage`

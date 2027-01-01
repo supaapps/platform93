@@ -171,6 +171,16 @@ AND (pc.application_id IS NULL OR a.deleted_at IS NULL)`, chi.URLParam(r, "conne
 		s.methodWebhook(w, r, applicationID, connectionID, event)
 		return
 	}
+	if strings.HasPrefix(event.Type, "payment_intent.") && metadataString(event.Data.Object, "platform93_custom_attempt") != "" {
+		// Authentication retrieves a fresh secret directly from the provider.
+		delete(event.Data.Object, "client_secret")
+		event.Data.Previous = nil
+		body, err = json.Marshal(event)
+		if err != nil {
+			methodUnavailable(w, r)
+			return
+		}
+	}
 	cipher, err := s.app.Vault.Encrypt(body, "provider-event:"+connectionID+":"+event.ID)
 	if err != nil {
 		kernel.WriteProblem(w, r, 500, "webhook_storage_failed", "The webhook event could not be stored.")

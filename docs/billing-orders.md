@@ -153,7 +153,8 @@ payment methods and policy. No catalog ID is required. Only a trusted backend
 authorization decision can set `OverrideAuthorized` for `ExpiryOverride`.
 The override takes precedence but cannot exceed the application bound.
 Persist the returned policy with the approved terms before provider I/O.
-This interface does not enable checkout of custom-priced lines.
+Use [custom Checkout](custom-checkout.md#manual-card-authorization) for
+approved custom-priced lines. Its payment-only flow never accepts a grant.
 
 Subscribe to `payment_intent.amount_capturable_updated`, success, cancellation
 and Checkout completion. A signed hold updates the provider payment, not
@@ -299,7 +300,7 @@ terms and payment operations. It checks the Checkout Session's own
 authorization uses the PaymentIntent and the latest Charge's
 `payment_method_details.card.capture_before`, not the Checkout expiry.
 
-Release is the default. For scheduled full capture, allow it in application
+Release is the default. For scheduled full capture on a catalog order, allow it in application
 policy, resolve the order's expiry action to `capture`, and obtain affirmative
 agreement from the payer. Only then include `"agree_to_expiry_capture": true`
 in the existing checkout request, from a direct user session. The parameter
